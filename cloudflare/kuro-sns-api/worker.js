@@ -374,10 +374,11 @@ async function resolveUserId(env,value,token){
  return row?String(row.id):null;
 }
 async function broadcast(env,userId,event){
- if(!env.REALTIME)return;
+ if(!env.REALTIME||!userId||!event||typeof event!=="object")return;
  try{
+  const packet={...event,eventId:String(event.eventId||id())};
   const stub=env.REALTIME.get(env.REALTIME.idFromName("user:"+userId));
-  await stub.fetch("https://realtime.internal/publish",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(event)});
+  await stub.fetch("https://realtime.internal/publish",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(packet)});
  }catch(error){console.warn("[kuro-sns-worker] realtime publish failed",{userId,error:String(error&&error.message||error)});}
 }
 async function blocked(env,a,b){
@@ -903,7 +904,21 @@ async function route(request,env,u,ctx){
   await run(stmt(env.DB_POSTS,"INSERT INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",postId,u.id,b.parent||null,quotePostId||null,text,JSON.stringify(media),"{}",ts,ts));
   if(b.parent){
    const parentPost=await first(stmt(env.DB_POSTS,"SELECT author_id FROM posts WHERE id=?",String(b.parent)));
-   if(parentPost)await notify(env,parentPost.author_id,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:String(b.parent),replyPostId:postId,handle:u.handle,snippet:text.slice(0,180)});
+   if(parentPost){
+    await notify(env,parentPost.author_id,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:String(b.parent),replyPostId:postId,handle:u.handle,snippet:text.slice(0,180)});
+    if(String(parentPost.author_id)!==String(u.id))await broadcast(env,String(parentPost.author_id),{type:"post_reply",postId:String(b.parent),replyId:postId,eventId:id()});
+   }
+  }else{
+   // 投稿イベントは作者のフォロワーにだけ配信する。ブロック関係は配信前に除外する。
+   const followers=await all(stmt(env.DB_SOCIAL,
+    "SELECT f.follower_id AS user_id FROM follows f WHERE f.followed_id=? AND f.follower_id<>? " +
+    "AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=f.follower_id AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=f.follower_id)) " +
+    "ORDER BY f.created_at DESC LIMIT 1000",
+    u.id,u.id,u.id,u.id
+   ));
+   const postEvent={type:"post",eventId:id(),post:{id:postId,uid:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",bio:u.bio||"",text,media,img:media[0]?.url||"",ts,likes:0,reposts:0,liked:false,reposted:false,mine:false,replies:0,quotePostId:quotePostId||null}};
+   const fanout=Promise.allSettled(followers.map(row=>broadcast(env,String(row.user_id),postEvent)));
+   if(ctx&&typeof ctx.waitUntil==="function")ctx.waitUntil(fanout);else await fanout;
   }
   await notifyMentions(env,u,text,{postId});
   let quotedPost=null;
@@ -955,7 +970,9 @@ async function route(request,env,u,ctx){
     first(stmt(env.DB_LIKES,"SELECT 1 AS liked FROM post_reactions WHERE user_id=? AND post_id=? AND reaction='like' LIMIT 1",u.id,postId)),
     first(stmt(env.DB_LIKES,"SELECT COUNT(*) AS n FROM post_reactions WHERE post_id=? AND reaction='like'",postId))
    ]);
-   return json({ok:true,liked:!!existing,likes:Number(count?.n||0)});
+   const likes=Number(count?.n||0);
+   await broadcast(env,String(post.author_id),{type:"post_reaction",postId,likes,eventId:id()});
+   return json({ok:true,liked:!!existing,likes});
   }else if(kind==="repost"){
    const post=await first(stmt(env.DB_POSTS,"SELECT author_id FROM posts WHERE id=?",postId));
    if(!post)return bad("投稿が見つかりません",404);
@@ -989,7 +1006,10 @@ async function route(request,env,u,ctx){
    const parentComment=await first(stmt(env.DB_COMMENTS,"SELECT author_id FROM comments WHERE id=? AND post_id=?",String(b.parent),x[1]));
    if(parentComment)recipients.add(String(parentComment.author_id));
   }
-  for(const recipientId of recipients)await notify(env,recipientId,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:x[1],commentId:cid,handle:u.handle,snippet:commentText.slice(0,180)});
+  for(const recipientId of recipients){
+   await notify(env,recipientId,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:x[1],commentId:cid,handle:u.handle,snippet:commentText.slice(0,180)});
+   if(String(recipientId)!==String(u.id))await broadcast(env,recipientId,{type:"post_comment",postId:String(x[1]),commentId:cid,eventId:id()});
+  }
   await notifyMentions(env,u,commentText,{postId:x[1],commentId:cid});
   return json({id:cid,postId:x[1],uid:u.id,text:commentText,ts,mine:true},201);
  }
@@ -1003,6 +1023,7 @@ async function route(request,env,u,ctx){
    const inserted=await first(stmt(env.DB_LIKES,"INSERT OR IGNORE INTO comment_reactions(user_id,comment_id,reaction,created_at) VALUES(?,?,?,?) RETURNING user_id",u.id,x[1],"like",now()));
    if(inserted)await notify(env,comment.author_id,u.id,"like",u.name+"さんがあなたの返信にいいねしました",{postId:comment.post_id,commentId:x[1],handle:u.handle});
   }else await run(stmt(env.DB_LIKES,"DELETE FROM comment_reactions WHERE user_id=? AND comment_id=? AND reaction='like'",u.id,x[1]));
+  await broadcast(env,String(comment.author_id),{type:"comment_reaction",postId:String(comment.post_id),commentId:String(x[1]),eventId:id()});
   return json({ok:true});
  }
  if(p==="/stories"&&m==="GET"){
@@ -2605,7 +2626,13 @@ export class RealtimeHub {
    });
    return consumed?json({success:true,source:"durable-object"}):json({success:false,error:"auth_gate_token_invalid",message:"認証の有効期限が切れたか、確認情報が無効です。もう一度お試しください。"},403);
   }
-  if(request.method==="POST"&&path==="/publish"){const event=await request.json();const packet=JSON.stringify({...event,at:Date.now()});for(const socket of this.sessions.keys())if(socket.readyState===1)try{socket.send(packet)}catch{}return json({ok:true});}
+  if(request.method==="POST"&&path==="/publish"){
+   const event=await request.json().catch(()=>null);
+   if(!event||typeof event!=="object"||Array.isArray(event))return json({ok:false,error:"invalid_event"},400);
+   const packet=JSON.stringify({...event,eventId:String(event.eventId||id()),at:Date.now()});
+   for(const socket of this.sessions.keys())if(socket.readyState===1)try{socket.send(packet)}catch{}
+   return json({ok:true});
+  }
   if(request.headers.get("Upgrade")!=="websocket")return new Response("WebSocket required",{status:426});
   const pair=new WebSocketPair(),client=pair[0],server=pair[1];server.accept();
   const userId=new URL(request.url).searchParams.get("userId")||"anonymous";
