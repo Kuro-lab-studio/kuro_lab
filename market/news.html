@@ -61,7 +61,8 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-
  </aside>
 </div>
 </main>
-<footer>KURO MARKET · KURO ECONOMY NEWS <span class="source-label">／ D1 market snapshot</span></footer>
+<footer>KURO MARKET · KURO ECONOMY NEWS <span class="source-label">／ Turso public market snapshot</span></footer>
+<script src="/market/market-data.js?v=20261213-turso-public-read"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -156,9 +157,13 @@ async function load(){
  $("articles").innerHTML='<div class="empty">KURO MARKETのニュースを読み込んでいます…</div>';
  $("reload").disabled=true;
  try{
-  const response=await fetch("/api/kuro-market/news",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-  const data=await response.json().catch(()=>null);
-  if(!response.ok||!data||!data.ok)throw new Error(data&&data.error||"ニュースを取得できませんでした");
+  let data=null;
+  try{data=await window.KuroMarketPublicData?.load()}catch(error){console.warn("KURO MARKET news Turso read unavailable; using Worker fallback",error)}
+  if(!Array.isArray(data?.articles)){
+   const response=await fetch("/api/kuro-market/news",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+   data=await response.json().catch(()=>null);
+   if(!response.ok||!data||!data.ok)throw new Error(data&&data.error||"ニュースを取得できませんでした");
+  }
   render(data.articles,data.summary,data.marketData);
  }catch(error){
   $("articles").innerHTML='<div class="empty"><strong>ニュースを読み込めませんでした</strong>'+esc(error.message||"通信エラー")+'<p><a href="/market/">市場トップへ戻る</a></p></div>';
