@@ -5,6 +5,26 @@ const PULL_RPC = "/rest/v1/rpc/kuro_cloudflare_sync_pull";
 const ACK_RPC = "/rest/v1/rpc/kuro_cloudflare_sync_ack";
 const BATCH_SIZE = 1000;
 
+const schemaInitializationCache = new WeakMap();
+
+function ensureSchemaOnce(db, key, initialize) {
+  if (!db || (typeof db !== "object" && typeof db !== "function")) {
+    return Promise.reject(new Error("A D1 database binding is required"));
+  }
+  let initialized = schemaInitializationCache.get(db);
+  if (!initialized) {
+    initialized = new Map();
+    schemaInitializationCache.set(db, initialized);
+  }
+  if (initialized.has(key)) return initialized.get(key);
+  const pending = Promise.resolve().then(initialize).catch(error => {
+    initialized.delete(key);
+    throw error;
+  });
+  initialized.set(key, pending);
+  return pending;
+}
+
 const SYNC_TARGETS = Object.freeze({
   "profiles": [
     "APP",
@@ -209,6 +229,7 @@ function json(data, status = 200) {
 
 
 async function ensureEconomySchema(db) {
+  return ensureSchemaOnce(db, "economy-schema", async () => {
   const statements = [
     "CREATE TABLE IF NOT EXISTS kuro_economy_pending_events (id TEXT PRIMARY KEY, event_type TEXT NOT NULL, source_table TEXT NOT NULL, source_id TEXT NOT NULL, user_id TEXT NOT NULL, game_id TEXT, mode TEXT, submission_id TEXT, cpu_difficulty TEXT, verified_score INTEGER, result TEXT, created_at TEXT NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS kuro_economy_pending_event_source_uq ON kuro_economy_pending_events(event_type, source_table, source_id)",
@@ -256,8 +277,10 @@ async function ensureEconomySchema(db) {
       "INSERT INTO kuro_economy_schema_meta(id,version,updated_at) VALUES(1,5,datetime('now')) ON CONFLICT(id) DO UPDATE SET version=excluded.version,updated_at=excluded.updated_at"
     ).run();
   }
+  });
 }
 async function ensureStateTable(db) {
+  return ensureSchemaOnce(db, "sync-state", async () => {
   await db.prepare(`
     CREATE TABLE IF NOT EXISTS __kuro_cloudflare_sync_state (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -272,6 +295,7 @@ async function ensureStateTable(db) {
   await db.prepare(
     "INSERT OR IGNORE INTO __kuro_cloudflare_sync_state (id, last_batch_size, total_events) VALUES (1, 0, 0)"
   ).run();
+  });
 }
 
 function quoteIdentifier(value) {
@@ -364,6 +388,7 @@ async function updateSyncState(db, values) {
 
 export async function ensureProfilesMirrorSchema(db) {
   if (!db) throw new Error("ADMIN D1 database is required for profiles schema checks");
+  return ensureSchemaOnce(db, "profiles-mirror-schema", async () => {
   const readColumns = async () => {
     const result = await db.prepare("PRAGMA table_info(profiles)").all();
     return new Set((Array.isArray(result?.results) ? result.results : []).map(column => String(column.name || "")));
@@ -384,9 +409,14 @@ export async function ensureProfilesMirrorSchema(db) {
       if (!columns.has(name)) throw error;
     }
   }
+  });
 }
 
 async function runSync(env, scheduledAt) {
+  if (!env?.KURO_SYNC_SECRET || env.KURO_SYNC_SECRET.length < 40) {
+    console.warn("KURO mirror sync is not activated: KURO_SYNC_SECRET is missing");
+    return { skipped: true, reason: "secret_not_configured" };
+  }
   const databases = {
     APP: env?.KURO_APP_DB,
     ADMIN: env?.KURO_ADMIN_DB,
@@ -405,10 +435,6 @@ async function runSync(env, scheduledAt) {
   // This must run before pulling events so one schema mismatch cannot stall the whole ordered queue.
   for (const db of Object.values(databases)) {
     await ensureProfilesMirrorSchema(db);
-  }
-  if (!env.KURO_SYNC_SECRET || env.KURO_SYNC_SECRET.length < 40) {
-    console.warn("KURO mirror sync is not activated: KURO_SYNC_SECRET is missing");
-    return { skipped: true, reason: "secret_not_configured" };
   }
   try {
     const events = await callSyncRpc(PULL_RPC, env.KURO_SYNC_SECRET, { p_limit: BATCH_SIZE });

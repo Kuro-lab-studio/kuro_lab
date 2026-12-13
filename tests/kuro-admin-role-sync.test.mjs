@@ -28,13 +28,28 @@ test("all D1 destinations receive the profile schema preflight before sync", () 
   assert.match(source, /for \(const db of Object\.values\(databases\)\)\s*\{\s*await ensureProfilesMirrorSchema\(db\);/);
 });
 
+test("data sync caches D1 schema initialization per binding and avoids preflight reads on every cron run", () => {
+  assert.match(source, /const schemaInitializationCache = new WeakMap\(\)/);
+  assert.match(source, /return ensureSchemaOnce\(db, "economy-schema"/);
+  assert.match(source, /return ensureSchemaOnce\(db, "sync-state"/);
+  assert.match(source, /return ensureSchemaOnce\(db, "profiles-mirror-schema"/);
+  const runSyncStart = source.indexOf("async function runSync");
+  const databasesStart = source.indexOf("const databases", runSyncStart);
+  assert.ok(runSyncStart >= 0 && databasesStart > runSyncStart);
+  assert.match(source.slice(runSyncStart, databasesStart), /KURO_SYNC_SECRET/);
+});
+
 test("ADMIN D1 profile mirror adds missing Supabase social columns idempotently", async () => {
   const columns = new Set(["id", "username", "display_name", "bio", "avatar_url", "created_at", "updated_at", "official_follow_initialized", "kuro_id"]);
   const statements = [];
+  let schemaReads = 0;
   const db = {
     prepare(sql) {
       return {
-        all: async () => ({ results: Array.from(columns, name => ({ name })) }),
+        all: async () => {
+          schemaReads++;
+          return { results: Array.from(columns, name => ({ name })) };
+        },
         run: async () => {
           statements.push(sql);
           const match = sql.match(/ADD COLUMN ([a-z_]+)/i);
@@ -45,8 +60,11 @@ test("ADMIN D1 profile mirror adds missing Supabase social columns idempotently"
       };
     }
   };
-  await ensureProfilesMirrorSchema(db);
-  await ensureProfilesMirrorSchema(db);
+  await Promise.all([
+    ensureProfilesMirrorSchema(db),
+    ensureProfilesMirrorSchema(db)
+  ]);
+  assert.equal(schemaReads, 1, "profile schema PRAGMA should run once per D1 binding per isolate");
   assert.equal(columns.has("website"), true);
   assert.equal(columns.has("social_links"), true);
   assert.equal(statements.length, 2);
