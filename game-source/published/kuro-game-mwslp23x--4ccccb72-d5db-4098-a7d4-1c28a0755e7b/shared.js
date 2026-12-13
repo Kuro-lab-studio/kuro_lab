@@ -855,6 +855,9 @@ function sevensPreserveHumanReservation(){
   });
 }
 async function sevensTryAiFallback(){
+  // AI fallback matchmaking is disabled; leave the human matchmaking queue untouched.
+  SEVENS_AI_MATCH_FALLBACK_BLOCKED=true;
+  return;
   if(M.state!=='search'||SEVENS_AI_MATCH_FALLBACK_PENDING||SEVENS_AI_MATCH_FALLBACK_BLOCKED)return;
   if(!SEVENS_AI_MATCH_STARTED_AT)SEVENS_AI_MATCH_STARTED_AT=Date.now();
   if(Date.now()-SEVENS_AI_MATCH_STARTED_AT<SEVENS_AI_MATCH_WAIT_MS)return;
