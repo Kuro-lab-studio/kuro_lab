@@ -169,14 +169,14 @@ export async function handleKuroD1AdminActivity(request, env) {
 
     if (action === "support-overview") {
       const suspension = await readOwnAccountSuspension(auth.token, auth.user.id, { includeHistory: true });
-      if (!suspension) return json({ suspension: null, appeal: null, messages: [], source: "supabase" }, 200, origin);
+      if (!suspension) return json({ suspension: null, appeal: null, messages: [], suspension_source: "supabase", support_source: "cloudflare-d1" }, 200, origin);
       const appeal = await db.prepare("SELECT id,user_id,suspension_id,subject,status,created_at,updated_at FROM account_suspension_appeals WHERE user_id = ? AND suspension_id = ? LIMIT 1")
         .bind(auth.user.id, suspension.id).first();
       const messageResult = appeal
         ? await db.prepare("SELECT id,appeal_id,sender_id,sender_role,message,created_at FROM account_suspension_appeal_messages WHERE appeal_id = ? ORDER BY created_at ASC LIMIT 200")
           .bind(appeal.id).all()
         : { results: [] };
-      return json({ suspension, appeal: appeal || null, messages: messageResult?.results || [], source: "supabase" }, 200, origin);
+      return json({ suspension, appeal: appeal || null, messages: messageResult?.results || [], suspension_source: "supabase", support_source: "cloudflare-d1" }, 200, origin);
     }
 
     if (action === "support-create-appeal") {
