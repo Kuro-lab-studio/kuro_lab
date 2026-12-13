@@ -1,3 +1,4 @@
+import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
 const SUPABASE_KEY = "sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 import { mirrorKuroSnsNotification, deleteKuroSnsNotificationCopies } from "./kuro-sns-notifications-d1.js";
@@ -80,13 +81,12 @@ async function authenticate(request) {
       String(claims.sub || "") !== String(user.id || "") || claims.is_anonymous === true) {
     throw new KuroChatError(401, "KUROアカウントでログインしてください。", "AUTH_INVALID");
   }
+  Object.defineProperty(user, "__kuroAccessToken", { value: token, enumerable: false });
   return user;
 }
 
-async function ensureActiveAccount(db, userId) {
-  const suspension = await db.prepare(
-    "SELECT id FROM account_suspensions WHERE user_id=? AND revoked_at IS NULL AND datetime(starts_at)<=datetime('now') AND datetime(ends_at)>datetime('now') LIMIT 1"
-  ).bind(userId).first();
+async function ensureActiveAccount(token, userId) {
+  const suspension = await readOwnAccountSuspension(token, userId);
   if (suspension) throw new KuroChatError(403, "このアカウントは一時停止中のため、チャットを利用できません。", "ACCOUNT_SUSPENDED");
 }
 
@@ -684,7 +684,7 @@ async function handleQuery(request,env,user) {
   const operation = String(body.operation || "select");
   if (!TABLES[table]) throw new KuroChatError(400,"未対応のチャットテーブルです。","INVALID_TABLE");
   if (!["select","insert","update","delete","upsert"].includes(operation)) throw new KuroChatError(400,"操作が正しくありません。","INVALID_OPERATION");
-  if (operation !== "select") await ensureActiveAccount(db,user.id);
+  if (operation !== "select") await ensureActiveAccount(user.__kuroAccessToken,user.id);
   let data = null;
   if (operation === "select") data = await executeSelect(db,table,user.id,body);
   else if (operation === "insert") data = await insertRows(db,table,user.id,body,env);

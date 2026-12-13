@@ -144,7 +144,7 @@ The preview is not a replacement for XP award/ledger routines. Those writes rema
 
 ## KURO SNS profile, follows and notifications cutover — 2026-11-29
 
-- KURO SNS profile editing and authenticated profile reads now use Cloudflare D1. The Worker verifies the current Supabase Auth session, derives the user ID from that session, checks temporary account suspension, enforces the existing username and bio limits, and updates the legacy `display_name` alias with `username`.
+- KURO SNS profile editing and the authenticated `my-profile` endpoint use Supabase `public.profiles` as the canonical account record. The Worker verifies the current Supabase Auth session, reads and updates only the caller's profile through PostgREST/RLS, and updates the legacy `display_name` alias with `username`. D1 `profiles` rows remain an outbox-fed projection for service joins, leaderboards, and historical reads; they are not the write authority.
 - Profile edits propagate to all six active D1 profile mirrors. Case-insensitive username uniqueness is enforced by indexes on all six D1 databases. Supabase outbox replay compares `updated_at` to prevent an older profile event from reverting a newer D1 edit.
 - Follow/unfollow, follow counts/lists and first-login official-account follow now use the authenticated Cloudflare social API. Supabase follow events are no longer replayed over the SNS D1 follow table.
 - Notifications are read, marked read and deleted from SNS D1. New follow, post-like, reply, direct-message and group-mention notifications are copied with the same ID to Backend, Admin and Store D1. Read/delete changes are applied to those mirrors too.

@@ -125,21 +125,24 @@ test("Shop Studio cannot demote or deactivate the last active owner", async () =
   );
 });
 
-test("Shop Studio blocks membership grants to suspended accounts", async () => {
+test("Shop Studio membership assignment does not use the D1 suspension projection", async () => {
   const db = mockDb({
     first: async sql => {
       if (/kuro_store_studio_members/.test(sql) && /is_active=1/.test(sql)) return member();
+      if (/SELECT user_id,role,is_active,created_at,updated_at FROM kuro_store_studio_members/.test(sql)) {
+        return { ...member("editor"), user_id: TARGET, role: "editor", is_active: 1 };
+      }
       if (/FROM profiles/.test(sql)) return { id: TARGET, username: "target", display_name: "Target", kuro_id: "KURO-ABC123" };
-      if (/FROM account_suspensions/.test(sql)) return { id: "suspended" };
       return null;
     }
   });
-  await assert.rejects(
-    handleKuroD1StoreStudioAction("studio_set_member", {
-      kuroId: "KURO-ABC123", role: "editor", isActive: true
-    }, db, { id: OWNER }),
-    error => error.status === 403 && /利用停止中/.test(error.message)
-  );
+  const result = await handleKuroD1StoreStudioAction("studio_set_member", {
+    kuroId: "KURO-ABC123", role: "editor", isActive: true
+  }, db, { id: OWNER });
+  assert.equal(result.member.user_id, TARGET);
+  assert.equal(db.calls.some(call => /FROM account_suspensions/.test(call.sql)), false);
+  assert.equal(db.calls.some(call => /INSERT INTO kuro_store_studio_members/.test(call.sql)), true);
+  // Supabase's shared account gate denies the suspended account when it attempts to use the service.
 });
 
 test("Shop Studio item updates retain D1 metadata and the existing item key", async () => {

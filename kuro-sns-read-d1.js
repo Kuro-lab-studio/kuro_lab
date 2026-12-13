@@ -1,5 +1,19 @@
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const PROFILE_FIELDS = "id,username,display_name,kuro_id,avatar_url,bio,created_at";
+const PROFILE_FIELDS = "id,username,display_name,kuro_id,avatar_url,bio,social_links,created_at";
+
+function normalizeSocialLinks(value) {
+  let links = value;
+  if (typeof links === "string") {
+    try { links = JSON.parse(links); } catch (_) { links = {}; }
+  }
+  if (!links || typeof links !== "object" || Array.isArray(links)) links = {};
+  return {
+    x_url: links.x_url || null,
+    instagram_url: links.instagram_url || null,
+    discord_url: links.discord_url || null,
+    line_url: links.line_url || null
+  };
+}
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -55,20 +69,16 @@ export async function handleKuroD1PublicProfiles(request, env) {
   if (viewerId && !UUID_RE.test(viewerId)) return json({ error: "閲覧者IDが正しくありません。" }, 400);
 
   try {
-    const [profile, followers, following, relation, links] = await Promise.all([
+    const [profile, followers, following, relation] = await Promise.all([
       db.prepare(`SELECT ${PROFILE_FIELDS} FROM profiles WHERE id = ? LIMIT 1`).bind(id).first(),
       db.prepare("SELECT COUNT(*) AS total FROM follows WHERE following_id = ?").bind(id).first(),
       db.prepare("SELECT COUNT(*) AS total FROM follows WHERE follower_id = ?").bind(id).first(),
       viewerId && viewerId !== id
         ? db.prepare("SELECT 1 AS is_following FROM follows WHERE follower_id = ? AND following_id = ? LIMIT 1").bind(viewerId, id).first()
-        : Promise.resolve(null),
-      db.prepare("SELECT x_url,instagram_url,discord_url,line_url FROM sns_profile_links WHERE user_id=? LIMIT 1").bind(id).first()
+        : Promise.resolve(null)
     ]);
     return json({
-      profile: profile ? {...profile,social_links:{
-        x_url:links?.x_url||null,instagram_url:links?.instagram_url||null,
-        discord_url:links?.discord_url||null,line_url:links?.line_url||null
-      }} : null,
+      profile: profile ? {...profile,social_links:normalizeSocialLinks(profile.social_links)} : null,
       counts: {
         followers: Number(followers?.total || 0),
         following: Number(following?.total || 0)

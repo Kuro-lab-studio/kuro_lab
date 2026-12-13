@@ -1,4 +1,5 @@
 import { handleKuroD1SecurityGate } from "./kuro-security-d1.js";
+import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { handleKuroD1StoreStudioAction, KURO_D1_STORE_STUDIO_ACTIONS } from "./kuro-store-studio-d1.js";
 import { sendKuroD1PushForNotification, shouldAutoPushKuroSnsNotification } from "./kuro-push-d1.js";
 const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
@@ -56,10 +57,7 @@ async function authenticate(request, db, env, options = {}) {
     throw new KuroEconomyError(401, "KUROアカウントでログインしてください。");
   }
 
-  const now = isoNow();
-  const suspension = await db.prepare(
-    "SELECT id FROM account_suspensions WHERE user_id = ? AND revoked_at IS NULL AND starts_at <= ? AND ends_at > ? LIMIT 1"
-  ).bind(user.id, now, now).first();
+  const suspension = await readOwnAccountSuspension(token, user.id);
   if (suspension && !options.allowSuspended) {
     throw new KuroEconomyError(403, "このアカウントは一時停止中のため、経済機能を利用できません。");
   }

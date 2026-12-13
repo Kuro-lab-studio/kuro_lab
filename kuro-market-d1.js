@@ -6,6 +6,7 @@ const FX_SPREAD = 0.0004;
 const MARKET_TICK_MS = 3000;
 const MARKET_LIMIT = 0.2;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 const ALLOWED_ORIGINS = new Set([
   "https://kurolab.cc.cd", "https://www.kurolab.cc.cd", "https://admin.kurolab.cc.cd"
 ]);
@@ -205,10 +206,7 @@ async function authenticate(request, env, { optional = false } = {}) {
   }
   const db = env?.KURO_BACKEND_DB;
   if (!db) throw Object.assign(new Error("市場データベースに接続できません。"), { status: 503 });
-  const now = new Date().toISOString();
-  const suspension = await db.prepare(
-    "SELECT id FROM account_suspensions WHERE user_id=? AND revoked_at IS NULL AND starts_at<=? AND ends_at>? LIMIT 1"
-  ).bind(user.id, now, now).first();
+  const suspension = await readOwnAccountSuspension(token, user.id);
   if (suspension) throw Object.assign(new Error("このアカウントは一時停止中のため、市場を利用できません。"), { status: 403 });
   return { user, token };
 }
@@ -2392,16 +2390,14 @@ async function ensureMarketExchangeSchema(db) {
     )
   `).run();
 }
-async function ensureKcExchangeWriteAccess(db, userId) {
+async function ensureKcExchangeWriteAccess(db, token, userId) {
   const control = await db.prepare(
     "SELECT d1_write_authority FROM __kuro_economy_mirror_control WHERE id=1"
   ).first();
   if (Number(control?.d1_write_authority || 0) !== 1) {
     throw Object.assign(new Error("KURO COINの書き込み準備中です。時間をおいて再度お試しください。"), { status: 503 });
   }
-  const suspension = await db.prepare(
-    "SELECT id FROM account_suspensions WHERE user_id=? AND revoked_at IS NULL AND datetime(starts_at)<=datetime('now') AND datetime(ends_at)>datetime('now') LIMIT 1"
-  ).bind(userId).first();
+  const suspension = await readOwnAccountSuspension(token, userId);
   if (suspension) throw Object.assign(new Error("このアカウントは一時停止中のため、ポイント交換を利用できません。"), { status: 403 });
 }
 async function readExchangeLedger(db, exchangeId, userId, expectedAmount) {
@@ -2497,7 +2493,7 @@ async function handleMarketExchangeRequest(request, env, db, origin) {
   const kcDb = env?.KURO_STORE_DB;
   if (!kcDb) throw Object.assign(new Error("KURO COINデータベースに接続できません。"), { status: 503 });
   await ensureMarketExchangeSchema(db);
-  await ensureKcExchangeWriteAccess(kcDb, auth.user.id);
+  await ensureKcExchangeWriteAccess(kcDb, auth.token, auth.user.id);
   if (request.method === "GET") {
     const pending = await getAll(db.prepare(
       "SELECT * FROM market_currency_exchanges WHERE user_id=? AND status IN ('pending','kco_debited') ORDER BY created_at ASC LIMIT 20"

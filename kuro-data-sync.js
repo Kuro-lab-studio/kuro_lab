@@ -7,6 +7,7 @@ const BATCH_SIZE = 1000;
 
 const SYNC_TARGETS = Object.freeze({
   "profiles": [
+    "APP",
     "BACKEND",
     "ADMIN",
     "GAME_DATA",
@@ -387,6 +388,7 @@ export async function ensureProfilesMirrorSchema(db) {
 
 async function runSync(env, scheduledAt) {
   const databases = {
+    APP: env?.KURO_APP_DB,
     ADMIN: env?.KURO_ADMIN_DB,
     GAME_DATA: env?.KURO_GAME_DATA_DB,
     GAME_ONLINE: env?.KURO_GAME_ONLINE_DB,

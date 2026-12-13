@@ -90,7 +90,8 @@ test("Private D1 player game stats require the matching authenticated account", 
   assert.match(worker, /async function handleKuroD1PlayerGameStats/);
   assert.match(worker, /authResponse = await fetch\(SUPABASE_URL \+ "\/auth\/v1\/user"/);
   assert.match(worker, /authUser\?\.id !== userId/);
-  assert.match(worker, /account_suspensions/);
+  assert.match(worker, /readOwnAccountSuspension\(token, userId\)/);
+  assert.doesNotMatch(worker, /FROM account_suspensions/);
   const page = read("games/mypage/index.html");
   assert.match(page, /Authorization:"Bearer "\+accessToken/);
 });

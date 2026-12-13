@@ -1,3 +1,4 @@
+import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
 const SUPABASE_KEY = "sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 import { mirrorKuroSnsNotification } from "./kuro-sns-notifications-d1.js";
@@ -90,18 +91,12 @@ async function authenticate(request, optional = false) {
       String(claims.sub || "") !== String(user.id || "") || claims.is_anonymous === true) {
     throw new KuroSnsError(401, "KUROアカウントでログインしてください。");
   }
+  Object.defineProperty(user, "__kuroAccessToken", { value: token, enumerable: false });
   return user;
 }
 
-async function ensureActiveAccount(db, userId) {
-  const suspension = await db.prepare(`
-    SELECT id, ends_at FROM account_suspensions
-    WHERE user_id = ?
-      AND revoked_at IS NULL
-      AND datetime(starts_at) <= datetime('now')
-      AND datetime(ends_at) > datetime('now')
-    ORDER BY ends_at DESC LIMIT 1
-  `).bind(userId).first();
+async function ensureActiveAccount(token, userId) {
+  const suspension = await readOwnAccountSuspension(token, userId);
   if (suspension) throw new KuroSnsError(403, "このアカウントは一時停止中のため、投稿操作を利用できません。");
 }
 
@@ -685,7 +680,7 @@ export async function handleKuroD1SnsPosts(request, env) {
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new KuroSnsError(400, "JSONが正しくありません。");
 
     const user = await authenticate(request, false);
-    await ensureActiveAccount(db, user.id);
+    await ensureActiveAccount(user.__kuroAccessToken, user.id);
     const action = String(body.action || "");
     let data;
     if (action === "create-post") data = await createPost(db, user, body);

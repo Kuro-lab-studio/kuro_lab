@@ -8,7 +8,7 @@ import {
 test("Turso migration stays idle when source market databases are not bound", async () => {
   assert.deepEqual(
     await runKuroMarketTursoMigration({}),
-    { skipped: true, reason: "source_database_unavailable" }
+    { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" }
   );
 });
 
