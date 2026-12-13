@@ -296,26 +296,39 @@ async function requireSnsAdmin(db, user) {
   if (!permission) throw new KuroSnsError(403, "このアカウントには管理者権限がありません。");
 }
 
-async function getAdminSnsSummary(db, user) {
+async function getAdminSnsSummary(db, user, url) {
   await requireSnsAdmin(db, user);
-
+  // Admin gets a bounded page instead of downloading up to 10,000 rows at once.
+  const rawLimit = Number(url.searchParams.get("limit") || 50);
+  const limit = Math.max(1, Math.min(100, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50));
+  const parseOffset = key => {
+    const value = Number(url.searchParams.get(key) || 0);
+    return Math.max(0, Math.min(10000000, Number.isFinite(value) ? Math.floor(value) : 0));
+  };
+  const postsOffset = parseOffset("posts_offset");
+  const repliesOffset = parseOffset("replies_offset");
   const [postCount, replyCount, likeCount, posts, replies] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS total FROM posts").first(),
     db.prepare("SELECT COUNT(*) AS total FROM post_replies").first(),
     db.prepare("SELECT COUNT(*) AS total FROM post_likes").first(),
-    db.prepare("SELECT id,user_id,content,hashtags,created_at FROM posts ORDER BY created_at DESC LIMIT 10000").all(),
-    db.prepare("SELECT id,post_id,user_id,content,created_at FROM post_replies ORDER BY created_at DESC LIMIT 10000").all()
+    db.prepare("SELECT id,user_id,content,hashtags,created_at FROM posts ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(limit, postsOffset).all(),
+    db.prepare("SELECT id,post_id,user_id,content,created_at FROM post_replies ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(limit, repliesOffset).all()
   ]);
   const postRows = Array.isArray(posts?.results) ? posts.results : [];
   const replyRows = Array.isArray(replies?.results) ? replies.results : [];
+  const totalPosts = Number(postCount?.total || 0);
+  const totalReplies = Number(replyCount?.total || 0);
   return {
     posts: postRows.map(row => ({ ...row, hashtags: parseJson(row.hashtags, []) })),
     replies: replyRows,
-    post_count: Number(postCount?.total || 0),
-    reply_count: Number(replyCount?.total || 0),
+    post_count: totalPosts,
+    reply_count: totalReplies,
     likes_total: Number(likeCount?.total || 0),
-    posts_truncated: Number(postCount?.total || 0) > postRows.length,
-    replies_truncated: Number(replyCount?.total || 0) > replyRows.length,
+    posts_offset: postsOffset,
+    replies_offset: repliesOffset,
+    page_size: limit,
+    posts_has_more: postsOffset + postRows.length < totalPosts,
+    replies_has_more: repliesOffset + replyRows.length < totalReplies,
     source: "cloudflare-d1"
   };
 }
@@ -328,22 +341,45 @@ async function getAdminSnsActivity(db, user, url) {
     throw new KuroSnsError(400, "集計開始日時が正しくありません。");
   }
   const sinceIso = sinceDate.toISOString();
-  const [postCount, postRangeCount, replyRangeCount, likeRangeCount, posts, replies] = await Promise.all([
+  // Return SQL aggregates only. The previous implementation transferred up to
+  // 50,000 timestamps for both posts and replies on every analytics refresh.
+  const [
+    postCount, postRangeCount, replyRangeCount, likeRangeCount,
+    postsByDay, repliesByDay, likesByDay, topHashtags, topContributors
+  ] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS total FROM posts").first(),
     db.prepare("SELECT COUNT(*) AS total FROM posts WHERE created_at>=?").bind(sinceIso).first(),
     db.prepare("SELECT COUNT(*) AS total FROM post_replies WHERE created_at>=?").bind(sinceIso).first(),
     db.prepare("SELECT COUNT(*) AS total FROM post_likes WHERE created_at>=?").bind(sinceIso).first(),
-    db.prepare("SELECT created_at FROM posts WHERE created_at>=? ORDER BY created_at ASC LIMIT 50000").bind(sinceIso).all(),
-    db.prepare("SELECT created_at FROM post_replies WHERE created_at>=? ORDER BY created_at ASC LIMIT 50000").bind(sinceIso).all()
+    db.prepare("SELECT date(datetime(created_at,'+9 hours')) AS date,COUNT(*) AS total FROM posts WHERE created_at>=? GROUP BY date(datetime(created_at,'+9 hours')) ORDER BY date").bind(sinceIso).all(),
+    db.prepare("SELECT date(datetime(created_at,'+9 hours')) AS date,COUNT(*) AS total FROM post_replies WHERE created_at>=? GROUP BY date(datetime(created_at,'+9 hours')) ORDER BY date").bind(sinceIso).all(),
+    db.prepare("SELECT date(datetime(created_at,'+9 hours')) AS date,COUNT(*) AS total FROM post_likes WHERE created_at>=? GROUP BY date(datetime(created_at,'+9 hours')) ORDER BY date").bind(sinceIso).all(),
+    db.prepare("SELECT trim(CAST(j.value AS TEXT)) AS tag,COUNT(*) AS total FROM posts p,json_each(CASE WHEN json_valid(p.hashtags) THEN p.hashtags ELSE '[]' END) j WHERE p.created_at>=? AND trim(CAST(j.value AS TEXT))<>'' GROUP BY tag ORDER BY total DESC,tag ASC LIMIT 6").bind(sinceIso).all(),
+    db.prepare("SELECT user_id,COUNT(*) AS total FROM posts WHERE created_at>=? GROUP BY user_id ORDER BY total DESC,user_id ASC LIMIT 5").bind(sinceIso).all()
   ]);
+  const byDate = new Map();
+  for (const row of Array.isArray(postsByDay?.results) ? postsByDay.results : []) {
+    byDate.set(row.date, { date: row.date, posts: Number(row.total || 0), replies: 0, likes: 0 });
+  }
+  for (const row of Array.isArray(repliesByDay?.results) ? repliesByDay.results : []) {
+    const point = byDate.get(row.date) || { date: row.date, posts: 0, replies: 0, likes: 0 };
+    point.replies = Number(row.total || 0);
+    byDate.set(row.date, point);
+  }
+  for (const row of Array.isArray(likesByDay?.results) ? likesByDay.results : []) {
+    const point = byDate.get(row.date) || { date: row.date, posts: 0, replies: 0, likes: 0 };
+    point.likes = Number(row.total || 0);
+    byDate.set(row.date, point);
+  }
   return {
     post_count: Number(postCount?.total || 0),
     posts_in_range: Number(postRangeCount?.total || 0),
     replies_in_range: Number(replyRangeCount?.total || 0),
     likes_in_range: Number(likeRangeCount?.total || 0),
-    posts: Array.isArray(posts?.results) ? posts.results : [],
-    replies: Array.isArray(replies?.results) ? replies.results : [],
-    source: "cloudflare-d1"
+    daily: Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date)),
+    top_hashtags: (Array.isArray(topHashtags?.results) ? topHashtags.results : []).map(row => ({ tag: String(row.tag || ""), count: Number(row.total || 0) })),
+    top_contributors: (Array.isArray(topContributors?.results) ? topContributors.results : []).map(row => ({ user_id: String(row.user_id || ""), count: Number(row.total || 0) })),
+    source: "cloudflare-d1-aggregated"
   };
 }
 
@@ -587,7 +623,7 @@ export async function handleKuroD1SnsPosts(request, env) {
       if (action === "admin-sns-summary" || action === "admin-activity") {
         const admin = await authenticate(request, false);
         const data = action === "admin-sns-summary"
-          ? await getAdminSnsSummary(db, admin)
+          ? await getAdminSnsSummary(db, admin, new URL(request.url))
           : await getAdminSnsActivity(db, admin, new URL(request.url));
         return json(data, 200, origin);
       }
