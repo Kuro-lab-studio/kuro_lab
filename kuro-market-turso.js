@@ -1,4 +1,5 @@
 import { buildKuroMarketPublicSnapshot } from "./kuro-market-d1.js";
+import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 function tursoHttpUrl(value) {
   const raw = String(value || "").trim();
   if (!raw) return "";
@@ -32,7 +33,7 @@ export function getKuroMarketPublicConfig(env) {
 export async function publishKuroMarketPublicSnapshot(env) {
   const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
   const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (!url || !token || !db) return { skipped: true, reason: "turso_not_configured" };
   const snapshot = await buildKuroMarketPublicSnapshot(db);
   if (!snapshot) return { skipped: true, reason: "market_state_missing" };
