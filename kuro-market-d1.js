@@ -780,7 +780,7 @@ export async function buildKuroMarketPublicSnapshot(db) {
 
 
 async function verifyCompanySession(env, user, symbol, token) {
-  const adminDb = env?.KURO_ADMIN_DB;
+  const adminDb = await getKuroMarketAuthDb(env);
   if (!adminDb) throw Object.assign(new Error("会社認証データベースに接続できません。"), { status: 503 });
   if (typeof token !== "string" || token.length < 30 || token.length > 256) {
     throw Object.assign(new Error("会社ログインを確認できません。"), { status: 401 });
@@ -2336,7 +2336,7 @@ async function publishMarketNewsToSns(db, env) {
   return { skipped: false, queued: eligible.length, attempted: pending.length, delivered, chatDelivered, failed, postEnabled, chatEnabled };
 }
 export async function handleKuroMarketScheduledNews(env, { periodic = false } = {}) {
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
   try {
     const monitor = await runMarketNewsMonitor(db);
@@ -2443,14 +2443,13 @@ async function processMarketExchange(db, kcDb, exchange) {
     await writeExchangeCoinLedger(kcDb, exchange, userId, -Number(exchange.kc_amount));
     const now = new Date().toISOString();
     const account = await ensureUserAccount(db, userId);
-    const result = await db.batch([
+    const nextAccount = { ...account, cash: Number(account.cash) + Number(exchange.kco_amount), updated_at: now };
+    const accountUpdate = await marketAccountPrepareUpdate(db, nextAccount, Number(account.version));
+    const result = await guardedBatch(db, [
       db.prepare(
-        "UPDATE market_user_accounts SET cash=cash+?,version=version+1,updated_at=? " +
-        "WHERE user_id=? AND version=? AND EXISTS(SELECT 1 FROM market_currency_exchanges WHERE id=? AND status='pending')"
-      ).bind(Number(exchange.kco_amount), now, userId, Number(account.version), exchange.id),
-      db.prepare(
-        "UPDATE market_currency_exchanges SET status='completed',updated_at=? WHERE id=? AND status='pending' AND changes()=1"
-      ).bind(now, exchange.id)
+        "UPDATE market_currency_exchanges SET status='completed',updated_at=? WHERE id=? AND status='pending'"
+      ).bind(now, exchange.id),
+      accountUpdate
     ]);
     if (Number(result?.[0]?.meta?.changes || 0) !== 1 || Number(result?.[1]?.meta?.changes || 0) !== 1) {
       const latest = await db.prepare("SELECT * FROM market_currency_exchanges WHERE id=?").bind(exchange.id).first();
@@ -2464,14 +2463,13 @@ async function processMarketExchange(db, kcDb, exchange) {
         throw Object.assign(new Error("KCO残高が不足しています。"), { status: 400 });
       }
       const now = new Date().toISOString();
-      const result = await db.batch([
+      const nextAccount = { ...account, cash: Number(account.cash) - Number(exchange.kco_amount), updated_at: now };
+      const accountUpdate = await marketAccountPrepareUpdate(db, nextAccount, Number(account.version));
+      const result = await guardedBatch(db, [
         db.prepare(
-          "UPDATE market_user_accounts SET cash=cash-?,version=version+1,updated_at=? " +
-          "WHERE user_id=? AND version=? AND cash>=? AND EXISTS(SELECT 1 FROM market_currency_exchanges WHERE id=? AND status='pending')"
-        ).bind(Number(exchange.kco_amount), now, userId, Number(account.version), Number(exchange.kco_amount), exchange.id),
-        db.prepare(
-          "UPDATE market_currency_exchanges SET status='kco_debited',updated_at=? WHERE id=? AND status='pending' AND changes()=1"
-        ).bind(now, exchange.id)
+          "UPDATE market_currency_exchanges SET status='kco_debited',updated_at=? WHERE id=? AND status='pending'"
+        ).bind(now, exchange.id),
+        accountUpdate
       ]);
       if (Number(result?.[0]?.meta?.changes || 0) !== 1 || Number(result?.[1]?.meta?.changes || 0) !== 1) {
         const latest = await db.prepare("SELECT * FROM market_currency_exchanges WHERE id=?").bind(exchange.id).first();
@@ -2508,7 +2506,7 @@ async function handleMarketExchangeRequest(request, env, db, origin) {
     const [balance, history, account] = await Promise.all([
       kcDb.prepare("SELECT balance FROM kuro_coin_balances WHERE user_id=? LIMIT 1").bind(auth.user.id).first(),
       getAll(db.prepare("SELECT id,direction,kc_amount,kco_amount,status,created_at,updated_at FROM market_currency_exchanges WHERE user_id=? ORDER BY created_at DESC LIMIT 30").bind(auth.user.id)),
-      db.prepare("SELECT cash FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(auth.user.id).first()
+      marketAccountGet(db, auth.user.id)
     ]);
     return json({ ok: true, rate: MARKET_EXCHANGE_RATE, kcBalance: Number(balance?.balance || 0), kcoBalance: Number(account?.cash || 0), history }, 200, origin);
   }
@@ -2547,7 +2545,7 @@ async function handleMarketExchangeRequest(request, env, db, origin) {
   }
   const [balance, account] = await Promise.all([
     kcDb.prepare("SELECT balance FROM kuro_coin_balances WHERE user_id=? LIMIT 1").bind(auth.user.id).first(),
-    db.prepare("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(auth.user.id).first()
+    marketAccountGet(db, auth.user.id)
   ]);
   return json({
     ok: exchange?.status === "completed", exchangeId: id, status: exchange?.status,
@@ -2585,7 +2583,7 @@ export async function handleKuroMarketRequest(request, env) {
     if (!marketNewsSafeHexEqual(expected, supplied)) return json({ ok: false }, 401, origin);
     return json({ ok: true }, 200, origin);
   }
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (!db) return json({ error: "市場データベースに接続できません。" }, 503, origin);
   try {
     if (url.pathname === "/api/kuro-market/exchange") {
@@ -2825,7 +2823,7 @@ export async function handleKuroMarketRequest(request, env) {
       }
       let latestShared = sharedMarketChanged ? await getSharedRow(db) : null;
       if (latestShared) latestShared = await executePendingOrders(db, latestShared);
-      const updated = await db.prepare("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(auth.user.id).first();
+      const updated = await marketAccountGet(db, auth.user.id);
       const latestState = latestShared ? sharedStateForClient(latestShared) : null;
       const shareInventory = latestState ? await getClientShareInventory(db, latestState.state) : null;
       return json({
