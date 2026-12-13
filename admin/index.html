@@ -1528,7 +1528,7 @@ let snsProfiles=[],snsPosts=[],snsReplies=[],snsChatMessages=[],snsTab="posts",s
 let snsRealtimeChannel=null,snsReloadTimer=null,analyticsRefreshTimer=null,snsLikesTotal=0,snsFollowsTotal=0;
 let snsProfilesCount=0,snsChatCount=0,snsProfilesOffset=0,snsChatOffset=0,snsPostsOffset=0,snsRepliesOffset=0;
 let snsProfilesMore=false,snsChatMore=false,snsPostsMore=false,snsRepliesMore=false,snsLoadingMore=false;
-let snsLoading=false,snsAnalyticsLoading=false;
+let snsLoading=false,snsAnalyticsLoading=false,snsIncrementalRefreshing=false,snsLastSyncAt="";
 let opsReadCache=new Map(),opsReadInFlight=new Map(),opsCacheUserId="";
 let opsCosmeticsCache=new Map();
 const labels={pending:"未対応",reviewing:"確認中",done:"対応済み"};
@@ -1636,6 +1636,7 @@ async function fetchD1AdminSnsActivity(since){
 async function loadSns(){
  if(snsLoading||activeProduct!=="sns"||document.visibilityState==="hidden")return;
  snsLoading=true;
+ const initialCursor=new Date(Date.now()-15000).toISOString();
  const panels=["#snsPostsPanel","#snsRepliesPanel","#snsUsersPanel","#snsChatPanel"];
  panels.forEach(s=>$(s).innerHTML='<div class="empty">読み込み中…</div>');
  try{
@@ -1652,11 +1653,62 @@ async function loadSns(){
   snsProfilesCount=Number(profileCount.count||0);snsChatCount=Number(chatCount.count||0);
   snsProfilesOffset=snsProfiles.length;snsChatOffset=snsChatMessages.length;snsPostsOffset=snsPosts.length;snsRepliesOffset=snsReplies.length;
   snsProfilesMore=snsProfilesOffset<snsProfilesCount;snsChatMore=snsChatOffset<snsChatCount;snsPostsMore=d1Sns.posts_has_more===true;snsRepliesMore=d1Sns.replies_has_more===true;
-  snsLikesTotal=Number(d1Sns.likes_total||0);snsFollowsTotal=follows.count||0;
-  $("#snsUsersCount").textContent=snsProfilesCount;$("#snsPostsCount").textContent=Number(d1Sns.post_count||0);$("#snsRepliesCount").textContent=Number(d1Sns.reply_count||0);$("#snsChatCount").textContent=snsChatCount;$("#snsLikesCount").textContent=snsLikesTotal;$("#snsFollowsCount").textContent=snsFollowsTotal;
-  $("#snsConnection").textContent="最新50件を表示 · 続きは必要時に読み込み";renderSns();
- }catch(error){const message=esc(error.message||"読み込みに失敗しました。");panels.forEach(s=>$(s).innerHTML='<div class="error">読み込みに失敗しました：'+message+'</div>');$("#snsConnection").textContent="通信エラー";}
- finally{snsLoading=false;}
+  snsLikesTotal=Number(d1Sns.likes_total||0);snsFollowsTotal=follows.count||0;snsLastSyncAt=initialCursor;
+  $("#snsUsersCount").textContent=snsProfilesCount;$("#snsPostsCount").textContent=Number(d1Sns.post_count||0);
+  $("#snsRepliesCount").textContent=Number(d1Sns.reply_count||0);$("#snsChatCount").textContent=snsChatCount;
+  $("#snsLikesCount").textContent=snsLikesTotal;$("#snsFollowsCount").textContent=snsFollowsTotal;
+  $("#snsConnection").textContent="最新50件を表示 · 以降は5分ごとの差分更新";renderSns();
+ }catch(error){
+  const message=esc(error.message||"読み込みに失敗しました。");
+  panels.forEach(s=>$(s).innerHTML='<div class="error">読み込みに失敗しました：'+message+'</div>');
+  $("#snsConnection").textContent="通信エラー";
+ }finally{snsLoading=false;}
+}
+function mergeSnsRows(existing,incoming){
+ const rows=new Map();
+ for(const row of incoming||[])if(row?.id)rows.set(row.id,row);
+ for(const row of existing||[])if(row?.id&&!rows.has(row.id))rows.set(row.id,row);
+ return Array.from(rows.values()).sort((a,b)=>{
+  const dateOrder=String(b.created_at||"").localeCompare(String(a.created_at||""));
+  return dateOrder||String(b.id||"").localeCompare(String(a.id||""));
+ });
+}
+async function refreshSnsIncremental(){
+ if(!snsLastSyncAt)return loadSns();
+ if(snsLoading||snsIncrementalRefreshing||activeProduct!=="sns"||document.visibilityState==="hidden")return;
+ snsIncrementalRefreshing=true;
+ const overlapSince=new Date(Math.max(0,Date.parse(snsLastSyncAt)-20000)).toISOString();
+ const nextCursor=new Date().toISOString();
+ try{
+  const [profilesResult,chatsResult,d1Sns,follows,profileCount,chatCount]=await Promise.all([
+   db.from("profiles").select("id,username,display_name,bio,avatar_url,created_at").gte("created_at",overlapSince).order("created_at",{ascending:false}).limit(100),
+   db.from("public_chat_messages").select("id,nickname,content,created_at").gte("created_at",overlapSince).order("created_at",{ascending:false}).limit(100),
+   fetchD1AdminSnsSummary({limit:100,posts_since:overlapSince,replies_since:overlapSince}),
+   db.from("follows").select("follower_id",{count:"exact",head:true}),
+   db.from("profiles").select("id",{count:"exact",head:true}),
+   db.from("public_chat_messages").select("id",{count:"exact",head:true})
+  ]);
+  for(const result of [profilesResult,chatsResult,follows,profileCount,chatCount])if(result.error)throw result.error;
+  const incomingProfiles=profilesResult.data||[],incomingChats=chatsResult.data||[];
+  const incomingPosts=Array.isArray(d1Sns.posts)?d1Sns.posts:[],incomingReplies=Array.isArray(d1Sns.replies)?d1Sns.replies:[];
+  const countNew=(oldRows,newRows)=>{const ids=new Set((oldRows||[]).map(row=>row.id));return (newRows||[]).filter(row=>row?.id&&!ids.has(row.id)).length;};
+  const addedProfiles=countNew(snsProfiles,incomingProfiles),addedChats=countNew(snsChatMessages,incomingChats);
+  const addedPosts=countNew(snsPosts,incomingPosts),addedReplies=countNew(snsReplies,incomingReplies);
+  snsProfiles=mergeSnsRows(snsProfiles,incomingProfiles);snsChatMessages=mergeSnsRows(snsChatMessages,incomingChats);
+  snsPosts=mergeSnsRows(snsPosts,incomingPosts);snsReplies=mergeSnsRows(snsReplies,incomingReplies);
+  snsProfilesCount=Number(profileCount.count||0);snsChatCount=Number(chatCount.count||0);
+  snsProfilesOffset+=addedProfiles;snsChatOffset+=addedChats;snsPostsOffset+=addedPosts;snsRepliesOffset+=addedReplies;
+  snsProfilesMore=snsProfilesOffset<snsProfilesCount;snsChatMore=snsChatOffset<snsChatCount;
+  snsLikesTotal=Number(d1Sns.likes_total||snsLikesTotal);snsFollowsTotal=Number(follows.count||0);
+  $("#snsUsersCount").textContent=snsProfilesCount;$("#snsPostsCount").textContent=Number(d1Sns.post_count||0);
+  $("#snsRepliesCount").textContent=Number(d1Sns.reply_count||0);$("#snsChatCount").textContent=snsChatCount;
+  $("#snsLikesCount").textContent=snsLikesTotal;$("#snsFollowsCount").textContent=snsFollowsTotal;
+  snsLastSyncAt=nextCursor;
+  const changed=addedProfiles+addedChats+addedPosts+addedReplies;
+  $("#snsConnection").textContent=changed?"差分更新："+changed+" 件の新着データを追加":"差分更新済み · 新着なし";
+  if(changed)renderSns();else updateSnsLoadMoreButton();
+ }catch(error){$("#snsConnection").textContent="差分更新に失敗："+(error.message||"通信エラー");}
+ finally{snsIncrementalRefreshing=false;}
 }
 
 function analyticsDateKey(value){
@@ -4113,7 +4165,7 @@ function startAdminPolling(){
  refreshTimer=setInterval(()=>{
   if($("#appView").hidden||document.visibilityState!=="visible")return;
   if(activeProduct==="lab")load();
-  else if(activeProduct==="sns"){if(snsTab==="analytics")loadAnalytics();else loadSns();loadSnsAnnouncements();}
+  else if(activeProduct==="sns"){if(snsTab==="analytics")loadAnalytics();else refreshSnsIncremental();loadSnsAnnouncements();}
   else if(activeProduct==="ops"){
    if(opsView==="overview")loadOpsOverview();
    else if(opsView==="users")loadOpsUsers();
