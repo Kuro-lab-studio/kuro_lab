@@ -30,15 +30,19 @@ test("all KURO MARKET Supabase SDK clients send Supabase traffic through the sam
   assert.match(worker, /url\.pathname === "\/api\/cloudflare-relay"/);
 });
 
-test("public market SQL reads go straight to Turso with no cookies or Supabase relay", () => {
-  assert.match(reader, /fetch\(endpointFor\(config\.url\)/);
-  assert.match(reader, /mode:\s*"cors"/);
-  assert.match(reader, /credentials:\s*"omit"/);
-  assert.doesNotMatch(reader, /cloudflare-relay|supabase-proxy/);
+test("public market reads use the same-origin Worker cache without exposing database credentials", () => {
+  assert.match(reader, /fetch\\(SNAPSHOT_PATH/);
+  assert.match(reader, /SNAPSHOT_PATH = "\/api\/kuro-market\/public-snapshot"/);
+  assert.match(reader, /credentials:\\s*"same-origin"/);
+  assert.doesNotMatch(reader, /Authorization|TURSO_|market_public_snapshot/);
+  assert.match(worker, /readKuroMarketPublicSnapshot/);
+  assert.match(worker, /\/api\/kuro-market\/public-snapshot/);
+  assert.doesNotMatch(worker, /TURSO_PUBLIC_READONLY_TOKEN/);
 });
 
-test("Turso public connection settings are cached in the browser to reduce Worker config calls", () => {
-  assert.match(reader, /CONFIG_CACHE_MS = 300000/);
-  assert.match(reader, /async function getConfig\(\)/);
-  assert.match(worker, /"Cache-Control": "public, max-age=300"/);
+test("Worker caches public market snapshots and the browser keeps a short local cache", () => {
+  assert.match(reader, /CACHE_MS = 5000/);
+  assert.match(worker, /"Cache-Control": "public, max-age=5, s-maxage=10, stale-while-revalidate=30"/);
+  assert.match(worker, /readKuroMarketPublicSnapshot/);
+  assert.doesNotMatch(worker, /config\.token/);
 });
