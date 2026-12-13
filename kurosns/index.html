@@ -5839,11 +5839,13 @@ async function loadChMsgs(options={}){
     const messages=communityMessagesCache;
     if(!olderPage)notifyCommunityMessageUpdates(pageItems,cur(),ch);
     const channelLastReadAt=Number(ch&&ch.lastReadAt||0)||Date.parse(ch&&ch.lastReadAt||'')||0;
-    const hasUnreadCommunity=!olderPage&&pageItems.some(message=>{
-      if(!message||message.mine)return false;
-      const messageTime=Number(message.ts||message.created_at||0)||Date.parse(message.ts||message.created_at||'')||0;
-      return !channelLastReadAt||messageTime>channelLastReadAt;
-    });
+    const hasUnreadCommunity=!olderPage&&(Number(ch&&ch.unread||0)>0||(
+      channelLastReadAt>0&&pageItems.some(message=>{
+        if(!message||message.mine)return false;
+        const messageTime=Number(message.ts||message.created_at||0)||Date.parse(message.ts||message.created_at||'')||0;
+        return messageTime>channelLastReadAt;
+      })
+    ));
     if(hasUnreadCommunity&&typeof API.markChannelRead==='function'){
       try{
         const readResult=await API.markChannelRead(channelId),readAt=Number(readResult&&readResult.lastReadAt)||Date.now();
@@ -7464,11 +7466,13 @@ async function loadMsgs(options={}){
     await markChatNotificationsRead({kind:conv&&conv.group?'group':'direct',id:String(selectedConversationId)});
     return;
   }
-  const hasUnreadIncoming=!olderPage&&pageItems.some(message=>{
-    if(!message||message.mine)return false;
-    const messageTime=Number(message.ts||message.created_at||0)||Date.parse(message.ts||message.created_at||'')||0;
-    return !lastReadAt||messageTime>lastReadAt;
-  });
+  const hasUnreadIncoming=!olderPage&&(unreadCountAtOpen>0||(
+    lastReadAt>0&&pageItems.some(message=>{
+      if(!message||message.mine)return false;
+      const messageTime=Number(message.ts||message.created_at||0)||Date.parse(message.ts||message.created_at||'')||0;
+      return messageTime>lastReadAt;
+    })
+  ));
   if(hasUnreadIncoming&&typeof API.markRead==='function'){
     try{
       const result=await API.markRead(selectedConversationId),readAt=Number(result&&result.readAt)||Date.now();
