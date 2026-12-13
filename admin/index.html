@@ -1528,6 +1528,7 @@ let snsProfiles=[],snsPosts=[],snsReplies=[],snsChatMessages=[],snsTab="posts",s
 let snsRealtimeChannel=null,snsReloadTimer=null,analyticsRefreshTimer=null,snsLikesTotal=0,snsFollowsTotal=0;
 let snsProfilesCount=0,snsChatCount=0,snsProfilesOffset=0,snsChatOffset=0,snsPostsOffset=0,snsRepliesOffset=0;
 let snsProfilesMore=false,snsChatMore=false,snsPostsMore=false,snsRepliesMore=false,snsLoadingMore=false;
+let snsLoading=false,snsAnalyticsLoading=false;
 let opsReadCache=new Map(),opsReadInFlight=new Map(),opsCacheUserId="";
 let opsCosmeticsCache=new Map();
 const labels={pending:"未対応",reviewing:"確認中",done:"対応済み"};
@@ -1633,7 +1634,8 @@ async function fetchD1AdminSnsActivity(since){
  const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload?.error||"Cloudflare D1からSNS集計を取得できませんでした。");return payload;
 }
 async function loadSns(){
- if(activeProduct!=="sns"||document.visibilityState==="hidden")return;
+ if(snsLoading||activeProduct!=="sns"||document.visibilityState==="hidden")return;
+ snsLoading=true;
  const panels=["#snsPostsPanel","#snsRepliesPanel","#snsUsersPanel","#snsChatPanel"];
  panels.forEach(s=>$(s).innerHTML='<div class="empty">読み込み中…</div>');
  try{
@@ -1654,6 +1656,7 @@ async function loadSns(){
   $("#snsUsersCount").textContent=snsProfilesCount;$("#snsPostsCount").textContent=Number(d1Sns.post_count||0);$("#snsRepliesCount").textContent=Number(d1Sns.reply_count||0);$("#snsChatCount").textContent=snsChatCount;$("#snsLikesCount").textContent=snsLikesTotal;$("#snsFollowsCount").textContent=snsFollowsTotal;
   $("#snsConnection").textContent="最新50件を表示 · 続きは必要時に読み込み";renderSns();
  }catch(error){const message=esc(error.message||"読み込みに失敗しました。");panels.forEach(s=>$(s).innerHTML='<div class="error">読み込みに失敗しました：'+message+'</div>');$("#snsConnection").textContent="通信エラー";}
+ finally{snsLoading=false;}
 }
 
 function analyticsDateKey(value){
@@ -1661,7 +1664,8 @@ function analyticsDateKey(value){
  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 }
 async function loadAnalytics(){
- if(activeProduct!=="sns"||snsTab!=="analytics"||document.visibilityState==="hidden")return;
+ if(snsAnalyticsLoading||activeProduct!=="sns"||snsTab!=="analytics"||document.visibilityState==="hidden")return;
+ snsAnalyticsLoading=true;
  const days=Number($("#snsAnalyticsRange").value)||14,start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()-(days-1));
  const since=start.toISOString();$("#snsAnalyticsUpdated").textContent="集計中…";
  try{
@@ -1691,6 +1695,7 @@ async function loadAnalytics(){
   $("#analyticsDataNote").textContent="日別投稿・返信、人気ハッシュタグ、投稿者ランキングはCloudflare D1上で集計済み。ブラウザーには集計値と上位5件のみ転送します。";
   $("#snsAnalyticsUpdated").textContent="最終更新："+new Date().toLocaleTimeString("ja-JP");
  }catch(error){$("#snsAnalyticsUpdated").textContent="集計に失敗";$("#snsActivityChart").innerHTML='<text x="30" y="110">データを取得できませんでした：'+esc(error.message)+'</text>';}
+ finally{snsAnalyticsLoading=false;}
 }
 
 function stopSnsRealtime(){
