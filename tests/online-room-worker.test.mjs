@@ -1160,7 +1160,7 @@ test("room host role refresh cannot promote a member who is not the database hos
 });
 
 
-test("only the authenticated room host can add the server-owned UNON AI participant", async () => {
+test("new UNON AI joins are disabled while existing AI matches remain supported", async () => {
   const fixture = createRoom();
   fixture.room.loaded = true;
   fixture.room.gameId = "faa155cb-2143-4361-9a96-dc759d334e46";
@@ -1189,19 +1189,13 @@ test("only the authenticated room host can add the server-owned UNON AI particip
     players: [{ id: "host-user", name: "Host", ready: false, start: false, pub: { kty: "EC", crv: "P-256", x: "x", y: "y" } }],
   };
   await fixture.room.onMessage(socket, host, JSON.stringify({
-    type: "unon-ai-join", requestId: "ai-added", difficulty: "hard",
+    type: "unon-ai-join", requestId: "ai-disabled", difficulty: "hard",
   }));
 
-  const ai = fixture.room.data.state.players.find(player => player.id === KURO_AI_PLAYER_ID);
-  assert.ok(ai);
-  assert.equal(ai.name, "KURO AI");
-  assert.equal(ai.ready, true);
-  assert.equal(ai.start, true);
-  assert.equal(ai.pub.kty, "EC");
-  assert.equal(fixture.room.data.state.aiOpponent.difficulty, "hard");
-  assert.equal(sent.at(-1).result.ok, true);
+  assert.equal(sent.at(-1).type, "unon-result");
+  assert.equal(sent.at(-1).result.code, "AI_DISABLED");
+  assert.equal(fixture.room.data.state.players.some(player => player.id === KURO_AI_PLAYER_ID), false);
 });
-
 test("UNON AI plays inside the Durable Object using its authoritative private hand", async () => {
   const fixture = createRoom();
   fixture.room.loaded = true;
