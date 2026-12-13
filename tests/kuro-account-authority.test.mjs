@@ -77,7 +77,10 @@ test("profile update is scoped to the authenticated user and uses PostgREST repr
     assert.equal(new URL(url).searchParams.get("id"), "eq." + USER_ID);
     assert.equal(init.method, "PATCH");
     assert.equal(new Headers(init.headers).get("Prefer"), "return=representation");
-    assert.deepEqual(JSON.parse(init.body), { username: "kuro_user", display_name: "kuro_user" });
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.username, "kuro_user");
+    assert.equal(payload.display_name, "kuro_user");
+    assert.ok(Number.isFinite(Date.parse(payload.updated_at)));
     return new Response(JSON.stringify([{ id: USER_ID, username: "kuro_user", display_name: "kuro_user" }]), { status: 200 });
   }, async () => {
     const updated = await updateOwnSupabaseProfile(tokenFor(), USER_ID, { username: "kuro_user", display_name: "kuro_user" });
