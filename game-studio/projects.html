@@ -8,7 +8,7 @@
 .published-status{color:var(--muted);font-size:11px}.published-card .preview{background:radial-gradient(circle at 50% 30%,#285747,#142a2a 70%)}.published-card .type-tag{color:#a5f0c7}
 </style>
 </head><body>
-<header class="top"><a class="brand" href="/game-studio/projects.html">KURO <b>GAME STUDIO</b></a><span class="crumb">/ プロジェクト</span><span class="spacer"></span><a class="btn" href="/game-studio/online.html">オンライン機能</a><a class="btn" href="/game-studio/manual.html">制作マニュアル</a><a class="btn" href="/?auth=1">KUROアカウント</a><a class="btn" href="/games/">KURO GAMES ↗</a></header>
+<header class="top"><a class="brand" href="/game-studio/projects.html">KURO <b>GAME STUDIO</b></a><span class="crumb">/ プロジェクト</span><span class="spacer"></span><a class="btn" href="/game-studio/online.html">オンライン機能</a><a class="btn" href="/game-studio/manual.html">制作マニュアル</a><a class="btn" href="/?auth=1">KUROアカウント</a><a class="btn" href="https://kurogame.cc.cd/">KURO GAMES ↗</a></header>
 <main class="wrap">
 <section class="hero"><div><div class="eyebrow">YOUR CREATIVE WORKSPACE</div><h1>プロジェクト</h1><p>ゲーム制作をここから始めよう。プロジェクトを作成して、2Dビジュアル編集やコード編集を進められます。</p></div><div class="hero-actions"><button class="btn import-btn" id="importBtn" type="button" title="HTML・CSS・JavaScriptなど複数ファイルをまとめて読み込みます。JSONプロジェクトにも対応">複数ファイル読み込み</button><button class="btn primary" id="createBtn">＋ 新しいプロジェクト</button><input type="file" id="importFile" accept=".json,.html,.htm,.xhtml,.css,.js,.mjs,.jsx,.ts,.tsx,.txt,.xml,.svg,.md,application/json,text/html,text/css,text/javascript,text/plain" multiple hidden></div></section>
 <section class="stats"><div class="stat"><small>すべてのプロジェクト</small><strong id="totalCount">0</strong></div><div class="stat"><small>最近編集したプロジェクト</small><strong id="recentCount">0</strong></div><div class="stat"><small>制作モード</small><strong>2D</strong></div></section>
@@ -104,7 +104,7 @@ async function loadPublishedGames(){
    const actions=document.createElement("div");actions.className="card-actions";
    const edit=document.createElement("a");edit.className="btn primary";edit.textContent="Studioで編集";
    const u=new URL("/game-studio/code-v5.html",location.origin);u.searchParams.set("publishedId",game.id);u.searchParams.set("v","20261123ranking-mode-toggle-v3");edit.href=u.pathname+u.search;
-   const play=document.createElement("a");play.className="btn";play.textContent="ゲームを見る";play.href="/games/play/?id="+encodeURIComponent(game.id);play.target="_blank";play.rel="noopener";
+   const play=document.createElement("a");play.className="btn";play.textContent="ゲームを見る";play.href="https://kurogame.cc.cd/games/play/?id="+encodeURIComponent(game.id);play.target="_blank";play.rel="noopener";
    const del=document.createElement("button");del.className="btn danger";del.textContent="削除";del.dataset.publishedDelete=game.id;actions.append(edit,play,del);
    card.append(preview,body,actions);grid.insertBefore(card,empty);
   });
