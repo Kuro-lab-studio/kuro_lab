@@ -3026,11 +3026,15 @@ export async function handleKuroMarketRequest(request, env) {
             fxh: parseJson(currentAccount.fx_history_json, []),
             version: Number(currentAccount.version) || 0
           } : { cash: 0, hold: {}, wal: {}, ord: [], hist: [], fxh: [], version: 0 };
+          const encryptedBackupAccount = await db.marketAccounts.encryptBackup(
+            backupId,
+            JSON.stringify(backupAccount)
+          );
           backupSnapshot = db.prepare(
             "INSERT INTO market_restore_backups(id,actor_user_id,target_user_id,shared_state_json,shared_version,shared_config_version,account_json,created_at) VALUES(?,?,?,?,?,?,?,?)"
           ).bind(backupId, auth.user.id, targetUserId, sharedRow.state_json,
             Number(sharedRow.version) || 1, Number(sharedRow.config_version) || 1,
-            JSON.stringify(backupAccount), now);
+            encryptedBackupAccount, now);
         } else {
           backupSnapshot = db.prepare(
             "INSERT INTO market_restore_backups (id,actor_user_id,target_user_id,shared_state_json,shared_version,shared_config_version,account_json,created_at) " +
