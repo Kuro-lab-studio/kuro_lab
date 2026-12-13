@@ -1,5 +1,7 @@
 import { handleKuroD1AdminCheck } from "./kuro-security-d1.js";
 
+import { getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
+
 // Cloudflare Workers Web Crypto rejects PBKDF2 iteration counts above 100,000.
 const PASSWORD_ITERATIONS = 100000;
 const PASSWORD_MIN = 10;
@@ -171,7 +173,7 @@ export async function handleKuroMarketCompanyAuth(request, env) {
 
   const auth = await authenticateAdmin(request, env);
   if (auth.response) return auth.response;
-  const db = env?.KURO_ADMIN_DB;
+  const db = await getKuroMarketAuthDb(env);
   if (!db) return json({ error: "会社ログイン用のデータベースに接続できません。" }, 503, origin);
 
   try {
