@@ -1,4 +1,5 @@
 import { mirrorKuroSnsNotification } from "./kuro-sns-notifications-d1.js";
+import { readOwnAccountSuspension, readSupabaseProfile, updateOwnSupabaseProfile, findSupabaseProfileByUsername } from "./kuro-account-authority.js";
 const SUPABASE_URL="https://cprvpphlfpmiegjiutjn.supabase.co";
 const SUPABASE_KEY="sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -16,6 +17,7 @@ async function authenticate(request){
  catch(error){if(error instanceof SocialError)throw error;throw new SocialError(503,"認証サービスに接続できません。","AUTH_UNAVAILABLE");}
  const claims=decodeJwt(token)||{};
  if(!user||!UUID_RE.test(String(user.id||""))||user.is_anonymous===true||String(claims.sub||"")!==String(user.id||"")||claims.is_anonymous===true)throw new SocialError(401,"KUROアカウントでログインしてください。","AUTH_INVALID");
+ Object.defineProperty(user,"__kuroAccessToken",{value:token,enumerable:false});
  return user;
 }
 function getDb(env,name){const value=env?.[name];if(!value||typeof value.prepare!=="function")throw new SocialError(503,"Cloudflare D1に接続できません。","D1_UNAVAILABLE");return value;}
@@ -41,10 +43,7 @@ function normalizeSocialLinks(value) {
  }
  return output;
 }
-async function readSocialLinks(db,userId){
- const row=await db.prepare("SELECT x_url,instagram_url,discord_url,line_url FROM sns_profile_links WHERE user_id=? LIMIT 1").bind(userId).first();
- return normalizeSocialLinks(row||{});
-}
+function readSocialLinks(profile){return normalizeSocialLinks(profile?.social_links||{});}
 function parseStoryMedia(value,userId){
  const rows=Array.isArray(value)?value:[];
  if(rows.length>1)throw new SocialError(400,"ストーリー画像は1枚までです。","TOO_MANY_STORY_IMAGES");
@@ -91,49 +90,45 @@ async function deleteStory(db,user,body){
  return {deleted:true};
 }
 function profileDbs(env){return ["KURO_SNS_DB","KURO_BACKEND_DB","KURO_ADMIN_DB","KURO_GAME_DATA_DB","KURO_GAME_ONLINE_DB","KURO_STORE_DB"].map(name=>getDb(env,name));}
-async function ensureActive(db,userId){const row=await db.prepare("SELECT id FROM account_suspensions WHERE user_id=? AND revoked_at IS NULL AND datetime(starts_at)<=datetime('now') AND datetime(ends_at)>datetime('now') LIMIT 1").bind(userId).first();if(row)throw new SocialError(403,"このアカウントは一時停止中のため、SNSの操作を利用できません。","ACCOUNT_SUSPENDED");}
+async function ensureActive(token,userId){const row=await readOwnAccountSuspension(token,userId);if(row)throw new SocialError(403,"このアカウントは一時停止中のため、SNSの操作を利用できません。","ACCOUNT_SUSPENDED");}
 function safeAvatar(value,userId,current){
  if(value===current)return current;if(value===null||value==="")return null;if(typeof value!=="string"||value.length>2048)return undefined;
  try{const url=new URL(value,"https://kurolab.cc.cd");if(url.protocol!=="https:"||!["kurolab.cc.cd","www.kurolab.cc.cd","cprvpphlfpmiegjiutjn.supabase.co"].includes(url.hostname))return undefined;let path=url.pathname+url.search;try{path=decodeURIComponent(path);}catch(_){}return path.includes(userId)&&path.includes("avatars/")?value:undefined;}catch(_){return undefined;}
 }
 async function updateProfile(env,user,body){
- const mirrors=profileDbs(env),primary=mirrors[0];await ensureActive(primary,user.id);
- const current=await primary.prepare("SELECT id,username,display_name,kuro_id,bio,avatar_url FROM profiles WHERE id=? LIMIT 1").bind(user.id).first();
+ const token=user.__kuroAccessToken;
+ await ensureActive(token,user.id);
+ const current=await readSupabaseProfile(token,user.id);
  if(!current)throw new SocialError(404,"プロフィールが見つかりません。ページを再読み込みしてください。","PROFILE_NOT_FOUND");
- const existingLinks=await readSocialLinks(primary,user.id);
- const socialLinks=body.social_links===undefined?existingLinks:normalizeSocialLinks(body.social_links);
+ const socialLinks=body.social_links===undefined?readSocialLinks(current):normalizeSocialLinks(body.social_links);
  const username=String(body.username??current.username).trim().replace(/^@/,""),bio=body.bio===undefined?String(current.bio||""):String(body.bio).trim();
  if(!USERNAME_RE.test(username))throw new SocialError(400,"ユーザーネームは英数字と_のみ、3〜24文字で入力してください。","INVALID_USERNAME");
  if([...bio].length>160)throw new SocialError(400,"自己紹介は160文字以内で入力してください。","BIO_TOO_LONG");
  const avatar=body.avatar_url===undefined?current.avatar_url:safeAvatar(body.avatar_url,user.id,current.avatar_url);
  if(avatar===undefined)throw new SocialError(400,"プロフィール画像の参照先が正しくありません。","INVALID_AVATAR_URL");
- if(await primary.prepare("SELECT id FROM profiles WHERE lower(username)=lower(?) AND id<>? LIMIT 1").bind(username,user.id).first())throw new SocialError(409,"そのユーザーIDは使用済みです。","USERNAME_TAKEN");
- const timestamp=new Date().toISOString(),sql="UPDATE profiles SET username=?,display_name=?,bio=?,avatar_url=?,updated_at=? WHERE id=?",params=[username,username,bio,avatar,timestamp,user.id];
- try{const result=await primary.prepare(sql).bind(...params).run();if(Number(result?.meta?.changes||0)!==1)throw new SocialError(409,"プロフィールを更新できませんでした。再読み込みしてください。","PROFILE_UPDATE_CONFLICT");}
- catch(error){if(error instanceof SocialError)throw error;if(/UNIQUE constraint failed|idx_profiles_username_lower_unique/i.test(String(error?.message||error)))throw new SocialError(409,"そのユーザーIDは使用済みです。","USERNAME_TAKEN");throw error;}
- const copies=await Promise.allSettled(mirrors.slice(1).map(db=>db.prepare(sql).bind(...params).run())),failed=copies.filter(x=>x.status==="rejected").length;
- if(failed)console.error("KURO SNS profile mirror propagation incomplete",{userId:user.id,failed});
- await primary.prepare("INSERT INTO sns_profile_links(user_id,x_url,instagram_url,discord_url,line_url,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET x_url=excluded.x_url,instagram_url=excluded.instagram_url,discord_url=excluded.discord_url,line_url=excluded.line_url,updated_at=excluded.updated_at")
-  .bind(user.id,socialLinks.x_url,socialLinks.instagram_url,socialLinks.discord_url,socialLinks.line_url,timestamp).run();
- const profile=await primary.prepare("SELECT id,username,display_name,kuro_id,bio,avatar_url,official_follow_initialized,created_at,updated_at FROM profiles WHERE id=? LIMIT 1").bind(user.id).first();
- return {profile:{...profile,social_links:socialLinks},mirrors_updated:copies.length-failed+1,mirrors_total:mirrors.length};
+ const profile=await updateOwnSupabaseProfile(token,user.id,{username,display_name:username,bio,avatar_url:avatar,social_links:socialLinks});
+ return {profile:{...profile,social_links:readSocialLinks(profile)},mirror_sync:"supabase-outbox"};
 }
 async function initializeOfficialFollow(env,user,name){
  const target=["kuro_creator","kuro_admin"].includes(String(name||"").toLowerCase())?String(name).toLowerCase():"kuro_creator";
- const mirrors=profileDbs(env),primary=mirrors[0];await ensureActive(primary,user.id);
- const own=await primary.prepare("SELECT official_follow_initialized FROM profiles WHERE id=? LIMIT 1").bind(user.id).first();
- if(!own)return {initialized:false,pending:true};if(Number(own.official_follow_initialized||0)===1)return {initialized:true,alreadyInitialized:true};
- const official=await primary.prepare("SELECT id FROM profiles WHERE lower(username)=lower(?) LIMIT 1").bind(target).first();if(!official)return {initialized:false,pending:true};
- if(String(official.id)!==String(user.id))await primary.prepare("INSERT OR IGNORE INTO follows(follower_id,following_id,created_at) VALUES(?,?,?)").bind(user.id,String(official.id),new Date().toISOString()).run();
- const timestamp=new Date().toISOString(),results=await Promise.allSettled(mirrors.map(db=>db.prepare("UPDATE profiles SET official_follow_initialized=1,updated_at=? WHERE id=?").bind(timestamp,user.id).run())),failed=results.filter(x=>x.status==="rejected").length;
- if(failed)console.error("KURO SNS official-follow mirror incomplete",{userId:user.id,failed});
+ const token=user.__kuroAccessToken;await ensureActive(token,user.id);
+ const own=await readSupabaseProfile(token,user.id);
+ if(!own)return {initialized:false,pending:true};
+ if(Number(own.official_follow_initialized||0)===1)return {initialized:true,alreadyInitialized:true};
+ const official=await findSupabaseProfileByUsername(token,target);
+ if(!official)return {initialized:false,pending:true};
+ if(String(official.id)!==String(user.id)){
+  const db=getDb(env,"KURO_SNS_DB");
+  await db.prepare("INSERT OR IGNORE INTO follows(follower_id,following_id,created_at) VALUES(?,?,?)").bind(user.id,String(official.id),new Date().toISOString()).run();
+ }
+ await updateOwnSupabaseProfile(token,user.id,{official_follow_initialized:true});
  return {initialized:true,pending:false};
 }
 async function toggleFollow(env,user,targetId){
- const db=getDb(env,"KURO_SNS_DB");await ensureActive(db,user.id);
+ const db=getDb(env,"KURO_SNS_DB");await ensureActive(user.__kuroAccessToken,user.id);
  if(!UUID_RE.test(targetId))throw new SocialError(400,"フォロー先のIDが正しくありません。","INVALID_TARGET");
  if(targetId===user.id)throw new SocialError(400,"自分自身はフォローできません。","SELF_FOLLOW");
- if(!await db.prepare("SELECT id FROM profiles WHERE id=? LIMIT 1").bind(targetId).first())throw new SocialError(404,"ユーザーが見つかりません。","PROFILE_NOT_FOUND");
+ if(!await readSupabaseProfile(user.__kuroAccessToken,targetId))throw new SocialError(404,"ユーザーが見つかりません。","PROFILE_NOT_FOUND");
  const existing=await db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=? LIMIT 1").bind(user.id,targetId).first();
  if(existing)await db.prepare("DELETE FROM follows WHERE follower_id=? AND following_id=?").bind(user.id,targetId).run();
  else{
@@ -205,7 +200,7 @@ export async function handleKuroD1Social(request,env){
   const user=await authenticate(request),db=getDb(env,"KURO_SNS_DB");
   if(request.method==="GET"){
    const url=new URL(request.url),action=String(url.searchParams.get("action")||"");
-   if(action==="my-profile"){const profile=await db.prepare("SELECT id,username,display_name,kuro_id,bio,avatar_url,official_follow_initialized,created_at,updated_at FROM profiles WHERE id=? LIMIT 1").bind(user.id).first();const social_links=await readSocialLinks(db,user.id);return json({profile:profile?{...profile,social_links}:null,source:"cloudflare-d1"},200,origin);}
+   if(action==="my-profile"){const profile=await readSupabaseProfile(user.__kuroAccessToken,user.id);return json({profile:profile?{...profile,social_links:readSocialLinks(profile)}:null,source:"supabase"},200,origin);}
    if(action==="stories")return json({stories:await loadActiveStories(db),source:"cloudflare-d1"},200,origin);
    if(action==="follow-data")return json(await getFollowData(db,user.id),200,origin);
    if(action==="follow-list"){const target=String(url.searchParams.get("userId")||user.id);if(target!==user.id)throw new SocialError(403,"自分のフォロー一覧だけ取得できます。","FORBIDDEN");return json({rows:await getFollowList(db,user.id,String(url.searchParams.get("type")||"")),source:"cloudflare-d1"},200,origin);}
@@ -216,10 +211,10 @@ export async function handleKuroD1Social(request,env){
   let body;try{body=raw?JSON.parse(raw):{};}catch(_){throw new SocialError(400,"JSONが正しくありません。","INVALID_JSON");}
   if(!body||typeof body!=="object"||Array.isArray(body))throw new SocialError(400,"JSONが正しくありません。","INVALID_JSON");
   const action=String(body.action||"");
-  if(action==="update-profile")return json({...await updateProfile(env,user,body),source:"cloudflare-d1"},200,origin);
+  if(action==="update-profile")return json({...await updateProfile(env,user,body),source:"supabase"},200,origin);
   if(action==="create-story")return json({...await createStory(db,user,body),source:"cloudflare-d1"},200,origin);
   if(action==="delete-story")return json({...await deleteStory(db,user,body),source:"cloudflare-d1"},200,origin);
-  if(action==="ensure-official-follow")return json({...await initializeOfficialFollow(env,user,body.targetUsername),source:"cloudflare-d1"},200,origin);
+  if(action==="ensure-official-follow")return json({...await initializeOfficialFollow(env,user,body.targetUsername),source:"supabase"},200,origin);
   if(action==="toggle-follow")return json({...await toggleFollow(env,user,String(body.targetId||"")),source:"cloudflare-d1"},200,origin);
   if(action==="mark-notifications-read"){const ids=Array.isArray(body.ids)?Array.from(new Set(body.ids.map(x=>String(x||"")).filter(x=>UUID_RE.test(x)))):[];if(!ids.length||ids.length>200)throw new SocialError(400,"通知IDを1〜200件で指定してください。","INVALID_NOTIFICATION_IDS");return json({...await updateNotificationCopies(env,user.id,ids,"read"),source:"cloudflare-d1"},200,origin);}
   if(action==="delete-notification"){const id=String(body.id||"");if(!UUID_RE.test(id))throw new SocialError(400,"通知IDが正しくありません。","INVALID_NOTIFICATION_ID");return json({...await updateNotificationCopies(env,user.id,[id],"delete"),deleted:true,source:"cloudflare-d1"},200,origin);}
