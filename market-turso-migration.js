@@ -170,6 +170,37 @@ async function sourceTables(db, sourceName) {
     .filter(row => /^market_[a-z0-9_]+$/i.test(String(row.name || "")))
     .map(row => ({ source: sourceName, name: String(row.name), createSql: String(row.sql || "") }));
 }
+async function assertPublicTokenIsScoped(env) {
+  const publicToken = String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim();
+  if (!publicToken) return;
+  // The browser token must not be able to read any private market table.
+  // Probe a private-only table before copying credentials, audit data or account records.
+  await tursoExec(env, "CREATE TABLE IF NOT EXISTS kuro_private_access_probe (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)");
+  const response = await fetch(httpUrl(env.TURSO_DATABASE_URL), {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + publicToken,
+      "Content-Type": "application/json",
+      Accept: "application/json"
+    },
+    body: JSON.stringify({
+      baton: null,
+      requests: [
+        { type: "execute", stmt: { sql: "SELECT value FROM kuro_private_access_probe WHERE id=1", want_rows: true } },
+        { type: "close" }
+      ]
+    }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const payload = await response.json().catch(() => null);
+  const result = payload?.results?.[0];
+  if (response.ok && result?.type !== "error") {
+    throw new Error("TURSO_PUBLIC_READONLY_TOKEN can read a private-only table; scope it to market_public_snapshot SELECT before migration");
+  }
+  if (!response.ok && response.status !== 401 && response.status !== 403) {
+    throw new Error("Could not verify public Turso token permissions");
+  }
+}
 async function loadOrCreateProgress(env) {
   await ensureProgressSchema(env);
   const existing = (await tursoRows(env, `SELECT * FROM ${PROGRESS_TABLE} WHERE id=1 LIMIT 1`))[0];
@@ -295,6 +326,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
     return { skipped: true, reason: "source_database_unavailable" };
   }
+  await assertPublicTokenIsScoped(env);
   const progress = await loadOrCreateProgress(env);
   if (["copied", "verified"].includes(String(progress.status))) return { skipped: true, status: progress.status };
   const privateKeys = await derivePrivateKeys(env);
