@@ -148,27 +148,57 @@ class KuroMarketTursoDatabase {
   prepare(sql) { return new TursoStatement(this, sql); }
   async batch(statements) {
     if (!Array.isArray(statements) || !statements.length) return [];
-    const steps = statements.map(statement => {
+    const statementSteps = statements.map(statement => {
       if (!(statement instanceof TursoStatement) || statement.db !== this) {
         throw Object.assign(new Error("Turso batch contains a statement from another database"), { status: 400 });
       }
       return statement.toBatchStep();
     });
+    const steps = [
+      { stmt: buildStatement("BEGIN IMMEDIATE", [], false) },
+      ...statementSteps.map((step, index) => ({
+        condition: { type: "ok", step: index },
+        ...step
+      }))
+    ];
+    const commitIndex = steps.length;
+    steps.push({
+      condition: { type: "ok", step: commitIndex - 1 },
+      stmt: buildStatement("COMMIT", [], false)
+    });
+    steps.push({
+      condition: { type: "not", cond: { type: "ok", step: commitIndex } },
+      stmt: buildStatement("ROLLBACK", [], false)
+    });
+
     const response = await postPipeline(this.env, [{
       type: "batch",
       batch: { steps }
     }]);
     const outer = response[0];
     if (outer?.type === "error") throw errorFromHrana(outer.error);
-    const batch = outer?.response?.result;
-    const stepErrors = Array.isArray(batch?.step_errors) ? batch.step_errors : [];
-    const failed = stepErrors.find(Boolean);
-    if (failed) throw errorFromHrana(failed);
-    const results = Array.isArray(batch?.step_results) ? batch.step_results : [];
-    if (results.length !== statements.length) {
-      throw Object.assign(new Error("Turso batch returned an incomplete result set"), { status: 503 });
+    if (outer?.response?.type !== "batch") {
+      throw Object.assign(new Error("Turso returned an invalid transaction batch response"), { status: 503 });
     }
-    return results.map(result => resultFromHrana(result));
+    const batch = outer.response.result;
+    const stepErrors = Array.isArray(batch?.step_errors) ? batch.step_errors : [];
+    const stepResults = Array.isArray(batch?.step_results) ? batch.step_results : [];
+    if (stepErrors.length !== steps.length || stepResults.length !== steps.length) {
+      throw Object.assign(new Error("Turso returned an incomplete transaction result"), { status: 503 });
+    }
+    for (let index = 0; index < statementSteps.length; index++) {
+      const error = stepErrors[index + 1];
+      if (error) throw errorFromHrana(error);
+      if (!stepResults[index + 1]) {
+        throw Object.assign(new Error("Turso skipped a required transaction statement"), { status: 409 });
+      }
+    }
+    if (stepErrors[0]) throw errorFromHrana(stepErrors[0]);
+    if (stepErrors[commitIndex]) throw errorFromHrana(stepErrors[commitIndex]);
+    if (!stepResults[commitIndex]) {
+      throw Object.assign(new Error("Turso transaction did not commit"), { status: 409 });
+    }
+    return stepResults.slice(1, 1 + statements.length).map(result => resultFromHrana(result));
   }
   async privateKeys() {
     const secret = String(this.env?.TURSO_PRIVATE_DATA_KEY || "").trim();
