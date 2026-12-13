@@ -182,8 +182,9 @@ nav{display:none}main{padding-bottom:70px}.bal{display:none}.mode{margin-left:au
 <main id="view"></main>
 <div class="mnav" id="mnav"></div>
 
+<script src="/market/market-data.js?v=20261213-turso-public-read"></script>
 <script>
-/* ===== 市場表示の初期状態。共有設定・価格・ニュースはD1同期データを正本とします ===== */
+/* ===== 市場表示の初期状態。共有設定・価格・ニュースはTurso公開スナップショットを読み取ります ===== */
 const LIMIT=.2,FEE=.001,KEY='kuro_market_v2';
 const $=id=>document.getElementById(id);
 let S=load();
@@ -217,10 +218,20 @@ async function syncServerMarketState(repaint=true){
   const token=await marketAccessToken();
   const headers={Accept:"application/json"};
   if(token)headers.Authorization="Bearer "+token;
-  const response=await fetch("/api/kuro-market/state",{method:"GET",headers,credentials:"same-origin",cache:"no-store"});
-  const data=await response.json().catch(()=>null);
-  if(!response.ok||!data?.state)throw new Error(data?.error||"共通市場データを読み込めませんでした。");
-  const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
+  let directSnapshot=null;
+  try{directSnapshot=await window.KuroMarketPublicData?.load()}catch(error){console.warn("KURO MARKET Turso read unavailable; using Worker fallback",error)}
+  let data=null;
+  if(directSnapshot?.state){
+   const accountResponse=await fetch("/api/kuro-market/state?account=1",{method:"GET",headers,credentials:"same-origin",cache:"no-store"});
+   const accountData=await accountResponse.json().catch(()=>null);
+   if(accountResponse.ok&&accountData)data={...directSnapshot,...accountData};
+   else data={...directSnapshot,account:null,userId:null};
+  }else{
+   const response=await fetch("/api/kuro-market/state",{method:"GET",headers,credentials:"same-origin",cache:"no-store"});
+   data=await response.json().catch(()=>null);
+   if(!response.ok||!data?.state)throw new Error(data?.error||"共通市場データを読み込めませんでした。");
+  }
+const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
   const incomingCompanies=Array.isArray(data.state.cos)?data.state.cos:[];
   const companyMetadataChanged=incomingCompanies.length!==previousCompanies.size||incomingCompanies.some(company=>{
    const previous=previousCompanies.get(company.s);
@@ -717,9 +728,13 @@ async function loadMarketNews(){
  if(marketNewsLoading)return;
  marketNewsLoading=true;
  try{
-  const response=await fetch('/api/kuro-market/news',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-  const data=await response.json().catch(()=>null);
-  if(!response.ok||!data?.ok)throw new Error(data?.error||'ニュースを取得できませんでした');
+  let data=null;
+  try{data=await window.KuroMarketPublicData?.load()}catch(error){console.warn('KURO MARKET public news Turso read unavailable',error)}
+  if(!Array.isArray(data?.articles)){
+   const response=await fetch('/api/kuro-market/news',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+   data=await response.json().catch(()=>null);
+   if(!response.ok||!data?.ok)throw new Error(data?.error||'ニュースを取得できませんでした');
+  }
   marketNewsItems=Array.isArray(data.articles)?data.articles:[];
   renderMarketNews(marketNewsItems);
  }catch(error){

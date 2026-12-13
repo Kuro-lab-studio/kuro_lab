@@ -5,6 +5,7 @@ import { findKuroIpBan } from "./kuro-ip-utils.js";
 import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
 import { handleKuroMarketRequest, handleKuroMarketScheduledNews } from "./kuro-market-d1.js";
+import { getKuroMarketPublicConfig, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
@@ -18,6 +19,14 @@ import { handleKuroD1Studio, handleKuroD1GameSettings, normalizeKuroGameSettings
 import { handleKuroD1GameActivity } from "./kuro-game-activity-d1.js";
 import { SevensD1Error, runKuroD1SevensGameAction, ensureKuroD1SevensMatchRoom } from "./kuro-sevens-game-d1.js";
 import { readKuroD1SevensLeaderboard } from "./kuro-sevens-leaderboard-d1.js";
+
+function queueKuroMarketPublicSnapshot(ctx, env) {
+  const task = publishKuroMarketPublicSnapshot(env).catch(error => {
+    console.error("KURO MARKET Turso public snapshot publish failed", String(error?.message || error).slice(0, 180));
+  });
+  if (ctx?.waitUntil) ctx.waitUntil(task);
+  else return task;
+}
 import { DaifugoD1Error, runKuroD1DaifugoGameAction } from "./kuro-daifugo-game-d1.js";
 import { WerewolfD1Error, runKuroD1WerewolfAction, initializeKuroD1WerewolfRoom, joinKuroD1WerewolfRoom, syncKuroD1WerewolfRoomMembers, readKuroD1WerewolfState } from "./kuro-werewolf-game-d1.js";
 import { runKuroAiD1TurnLoop, KURO_AI_PLAYER_ID } from "./kuro-ai/d1-runner.mjs";
@@ -5677,6 +5686,19 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/kuro-market/public-config") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      const config = getKuroMarketPublicConfig(env);
+      return new Response(JSON.stringify(config), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "public, max-age=60",
+          "Vary": "Origin"
+        }
+      });
+    }
+
     if (url.pathname === "/api/kuro-market/realtime") {
       if (request.method !== "GET" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return json({ error: "websocket_upgrade_required" }, 426);
@@ -5688,7 +5710,9 @@ export default {
 
     if (url.pathname === "/api/kuro-market/company") {
       try {
-        return await handleKuroMarketRequest(request, env);
+        const response = await handleKuroMarketRequest(request, env);
+        if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
+        return response;
       } catch (error) {
         console.error("KURO Market company API failed", error?.message || error);
         return json({ error: error?.message || "会社データを処理できませんでした。" }, Number(error?.status) || 503);
@@ -5696,16 +5720,22 @@ export default {
     }
 
     if (url.pathname === "/api/kuro-market/bots") {
-      return await handleKuroMarketBotsRequest(request, env);
+      const response = await handleKuroMarketBotsRequest(request, env);
+      if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
+      return response;
     }
 
     if (url.pathname === "/api/kuro-market/ai-companies") {
-      return await handleKuroMarketAiCompaniesRequest(request, env);
+      const response = await handleKuroMarketAiCompaniesRequest(request, env);
+      if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
+      return response;
     }
 
     if (["/api/kuro-market/state", "/api/kuro-market/trade", "/api/kuro-market/admin", "/api/kuro-market/admin/official-account", "/api/kuro-market/news", "/api/kuro-market/exchange"].includes(url.pathname)) {
       try {
-        return await handleKuroMarketRequest(request, env);
+        const response = await handleKuroMarketRequest(request, env);
+        if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
+        return response;
       } catch (error) {
         console.error("KURO Market D1 API failed", error?.message || error);
         return json({ error: "市場APIを処理できませんでした。" }, 503);
@@ -6314,6 +6344,12 @@ export default {
         const marketAiCompanies = await handleKuroMarketScheduledAiCompanies(env);
         const marketSupplyReview = await handleKuroMarketSupplyReviewQueue(env);
         const marketEconomy = await handleKuroMarketScheduledEconomy(env);
+        try {
+          const published = await publishKuroMarketPublicSnapshot(env);
+          if (published?.published) console.log("KURO MARKET public Turso snapshot refreshed", published.version);
+        } catch (publishError) {
+          console.error("KURO MARKET scheduled Turso snapshot refresh failed", String(publishError?.message || publishError).slice(0, 180));
+        }
 
         // Emergency AI shutdown: do not load AI runtime settings, inspect bot queues,
         // reconcile permanent pools, create bot matches, or advance AI-only rooms.

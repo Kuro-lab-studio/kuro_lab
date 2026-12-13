@@ -642,6 +642,44 @@ function sharedStateForClient(row) {
   return { state: normalizeMarketState(parseJson(row?.state_json, {})), version: Number(row?.version || 1), configVersion: Number(row?.config_version || 1), updatedAt: row?.updated_at || null };
 }
 
+export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}) {
+  if (!row?.state_json) return null;
+  const state = normalizeMarketState(parseJson(row.state_json, {}));
+  const articles = state.newsArticles.filter(item => item.status === "published");
+  const publicState = {
+    cos: state.cos, fx: state.fx, news: state.news, notice: state.notice,
+    halt: state.halt, peg: state.peg, corp: state.corp, fxUpdatedAt: state.fxUpdatedAt,
+    chartEpoch: state.chartEpoch, priceHistory: state.priceHistory, newsArticles: articles
+  };
+  const quotedCompanies = state.cos.filter(item => Number(item.p) > 0 && Number(item.o) > 0);
+  const summary = {
+    companyCount: state.cos.length,
+    quotedCompanyCount: quotedCompanies.length,
+    risingCount: quotedCompanies.filter(item => Number(item.p) > Number(item.o)).length,
+    fallingCount: quotedCompanies.filter(item => Number(item.p) < Number(item.o)).length,
+    fxCount: state.fx.length,
+    marketHalted: Boolean(state.halt)
+  };
+  return {
+    state: publicState,
+    shareInventory: shareInventory && typeof shareInventory === "object" ? shareInventory : {},
+    version: Number(row.version || 1),
+    configVersion: Number(row.config_version || 1),
+    updatedAt: row.updated_at || null,
+    articles,
+    summary,
+    marketData: buildMarketNewsDisplayData(state, articles)
+  };
+}
+
+export async function buildKuroMarketPublicSnapshot(db) {
+  const row = await getSharedRow(db);
+  if (!row) return null;
+  const state = normalizeMarketState(parseJson(row.state_json, {}));
+  const shareInventory = await getClientShareInventory(db, state);
+  return buildKuroMarketPublicSnapshotFromRow(row, shareInventory);
+}
+
 
 async function verifyCompanySession(env, user, symbol, token) {
   const adminDb = env?.KURO_ADMIN_DB;
@@ -2454,17 +2492,27 @@ export async function handleKuroMarketRequest(request, env) {
     if (url.pathname === "/api/kuro-market/state" && request.method === "GET") {
       let auth = await authenticate(request, env, { optional: true });
       let shared = await ensureSharedState(db);
+      const initialVersion = Number(shared?.version || 1);
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
       shared = await executePendingOrders(db, shared);
-      const state = sharedStateForClient(shared);
-      const shareInventory = await getClientShareInventory(db, state.state);
       let account = null;
       if (auth.user) {
         const row = await ensureUserAccount(db, auth.user.id);
         account = safeAccountForClient(row);
       }
-      return json({ ...state, shareInventory, account, userId: auth.user?.id || null, source: "cloudflare-d1" }, 200, origin);
+      const accountOnly = url.searchParams.get("account") === "1";
+      const state = accountOnly ? null : sharedStateForClient(shared);
+      const shareInventory = accountOnly ? undefined : await getClientShareInventory(db, state.state);
+      const response = json(accountOnly
+        ? { account, userId: auth.user?.id || null, source: "cloudflare-d1-account" }
+        : { ...state, shareInventory, account, userId: auth.user?.id || null, source: "cloudflare-d1" }, 200, origin);
+      if (Number(shared?.version || 1) !== initialVersion) {
+        const headers = new Headers(response.headers);
+        headers.set("X-Kuro-Market-Public-Changed", "1");
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      }
+      return response;
     }
     if (url.pathname === "/api/kuro-market/admin/official-account") {
       const auth = await requireMarketAdmin(request, env);

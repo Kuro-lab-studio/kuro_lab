@@ -137,6 +137,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
 
       # Custom host routes are managed directly in Cloudflare; wrangler.jsonc intentionally omits routes.
+      - name: Check KURO MARKET Turso reader syntax
+        run: node --check kuro-market-turso.js && node --check market/market-data.js
+
       - name: Deploy to Cloudflare
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
         env:
