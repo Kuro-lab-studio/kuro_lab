@@ -320,7 +320,10 @@ async function executePendingOrders(db, sharedRow) {
   if (!sharedRow) return sharedRow;
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) return sharedRow;
-  const rows = await getAll(db.prepare("SELECT * FROM market_user_accounts WHERE orders_json<>'[]' ORDER BY updated_at ASC LIMIT 25"));
+  const rows = db?.marketAccounts?.all
+    ? (await marketAccountAll(db)).filter(row => Array.isArray(parseJson(row.orders_json, [])) && parseJson(row.orders_json, []).length)
+        .sort((a, b) => String(a.updated_at || "").localeCompare(String(b.updated_at || ""))).slice(0, 25)
+    : await getAll(db.prepare("SELECT * FROM market_user_accounts WHERE orders_json<>'[]' ORDER BY updated_at ASC LIMIT 25"));
   if (!rows.length) return sharedRow;
 
   const accountUpdates = [];
@@ -371,10 +374,8 @@ async function executePendingOrders(db, sharedRow) {
     if (!filled) continue;
     account.ord = remaining;
     const now = new Date().toISOString();
-    const values = accountColumns(account);
-    accountUpdates.push(db.prepare(
-      "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
-    ).bind(...values, now, row.user_id, Number(row.version)));
+    const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
+    accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
   }
 
   if (!accountUpdates.length) return sharedRow;
@@ -390,6 +391,11 @@ async function executePendingOrders(db, sharedRow) {
   return await getSharedRow(db);
 }
 async function getHeldStockShares(db, symbol) {
+  if (db?.marketAccounts?.all) {
+    const rows = await marketAccountAll(db);
+    return Math.max(0, rows.reduce((total, row) =>
+      total + Math.max(0, Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0), 0));
+  }
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   const row = await db.prepare(
     "SELECT COALESCE(SUM(CAST(json_extract(holdings_json, ?) AS REAL)),0) AS total " +
@@ -421,6 +427,18 @@ async function getTotalHeldStockShares(db, symbol) {
 }
 
 async function getStockHoldingTotalsBySymbol(db, source) {
+  if (source === "user" && db?.marketAccounts?.all) {
+    const rows = await marketAccountAll(db);
+    const totals = new Map();
+    for (const row of rows) {
+      const holdings = parseJson(row.holdings_json, {});
+      for (const [symbol, holding] of Object.entries(holdings || {})) {
+        const quantity = Number(holding?.q || 0);
+        if (Number.isFinite(quantity) && quantity > 0) totals.set(symbol.toUpperCase(), (totals.get(symbol.toUpperCase()) || 0) + quantity);
+      }
+    }
+    return totals;
+  }
   const table = source === "bot" ? "market_bot_accounts" : "market_user_accounts";
   const sql =
     "SELECT holding.key AS symbol, " +
@@ -618,6 +636,13 @@ function applyStockTrade(account, state, side, symbol, quantity, price, availabl
 }
 async function saveAccount(db, userId, account, expectedVersion) {
   const now = new Date().toISOString();
+  if (db?.marketAccounts?.prepareUpdate) {
+    const existing = await marketAccountGet(db, userId);
+    if (!existing || Number(existing.version) !== Number(expectedVersion)) return false;
+    const next = marketAccountRowFromModel(existing, userId, account, now);
+    const result = await db.batch([await marketAccountPrepareUpdate(db, next, expectedVersion)]);
+    return Number(result?.[0]?.meta?.changes || 0) > 0;
+  }
   const values = accountColumns(account);
   const result = await db.prepare(
     "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
@@ -625,6 +650,36 @@ async function saveAccount(db, userId, account, expectedVersion) {
   return Number(result?.meta?.changes || 0) > 0;
 }
 async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
+  if (db?.marketAccounts?.prepareUpdate) {
+    const rows = await marketAccountAll(db);
+    const updates = [];
+    for (const row of rows) {
+      const account = accountFromRow(row);
+      const holding = account.hold?.[symbol];
+      const hasPosition = Number(holding?.q || 0) > 0;
+      const hasOrder = Array.isArray(account.ord) && account.ord.some(order => order?.sym === symbol);
+      if (!hasPosition && !hasOrder) continue;
+      if (hasPosition) {
+        holding.q = Number(holding.q) * multiplier;
+        if (Number(holding.a) > 0) holding.a = Number(holding.a) / multiplier;
+      }
+      if (hasOrder) {
+        account.ord = account.ord.map(order => order?.sym === symbol
+          ? { ...order, q: Math.floor(Number(order.q) * multiplier), lp: Number(order.lp) / multiplier }
+          : order);
+      }
+      const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
+      updates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
+    }
+    const botUpdate = db.prepare(
+      "UPDATE market_bot_accounts SET holdings_json=CASE WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 " +
+      "THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?) ELSE holdings_json END," +
+      "version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
+    ).bind('$."'+symbol+'".q','$."'+symbol+'".q','$."'+symbol+'".q',multiplier,
+      '$."'+symbol+'".a','$.'+symbol+'.a',multiplier,now,'$."'+symbol+'".q');
+    updates.push(botUpdate);
+    return updates;
+  }
   const root = "$." + symbol;
   const quantityPath = root + ".q";
   const averagePath = root + ".a";
