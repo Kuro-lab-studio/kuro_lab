@@ -6300,9 +6300,9 @@ export default {
         let maintenance = { skipped: !isHourlyMaintenance };
         let marketNews = { skipped: !isHourlyMaintenance };
 
-        // Resumable D1 -> Turso market copy. It never switches live reads/writes;
-        // the public-token permission preflight must pass before any private data is copied.
-        if (env?.KURO_MARKET_TURSO_MIGRATION === "true") {
+        // Warm-copy market data while D1 remains live. The final pass pauses market
+        // requests briefly, recopies the latest source rows, verifies content and then cuts over.
+        if (env?.KURO_MARKET_TURSO_MIGRATION === "true" && controller?.cron === "* * * * *") {
           try {
             const migration = await runKuroMarketTursoMigration(env);
             if (migration?.status) console.log("KURO MARKET Turso migration", migration.status, migration.processedRows || 0);
