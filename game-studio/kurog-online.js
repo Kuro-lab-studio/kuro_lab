@@ -1092,11 +1092,10 @@ async function maybeUseKuroAiAutomaticMatch(kind, rawResult, ruleMode) {
   if (rawResult.status !== "waiting") return { status: "waiting" };
   const state = KURO_AI_MATCH_SEARCH[kind];
   if (!state) return { status: "waiting" };
-  if (!state.startedAt) state.startedAt = Date.now();
-  if (state.enabled === false || state.blocked || state.pending || Date.now() - state.startedAt < state.waitMs) {
-    return { status: "waiting" };
-  }
-  return await tryKuroAiAutomaticMatch(kind, ruleMode);
+  // AI fallback matchmaking is intentionally disabled; keep the human queue active.
+  state.enabled = false;
+  state.blocked = true;
+  return { status: "waiting", autoAiUnavailable: true };
 }
 
 async function connectMatchedMatchmakingResult(result) {
