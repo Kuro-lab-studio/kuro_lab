@@ -1,16 +1,9 @@
 name: Deploy KURO SNS gateway
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "kuro-sns-proxy.js"
-      - "wrangler.jsonc"
-      - "kurosns/index.html"
-      - "kurosns/mobile/index.html"
-      - "kurosns/kuro-sns-config.js"
-
+  # Production Worker and static assets are deployed by deploy-kuro-lab.yml.
+  # Keep this legacy workflow manual-only to prevent duplicate deployments.
+  workflow_dispatch:
 permissions:
   contents: read
 

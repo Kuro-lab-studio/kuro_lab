@@ -43,12 +43,7 @@
     }
   ],
   "d1_databases": [
-    {
-      "binding": "KURO_MIGRATION_DB",
-      "database_name": "kuro-migration-copy",
-      "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-    },
-    {
+{
       "binding": "KURO_APP_DB",
       "database_name": "kuro-app-data-mirror",
       "database_id": "7ed0a9f4-da8b-4e67-b4b5-66480accf080"
@@ -89,46 +84,6 @@
       "database_id": "bae6f3b5-3e96-423f-96e7-50637d255f75"
     }
   ],
-  "previews": {
-    "d1_databases": [
-      {
-        "binding": "KURO_MIGRATION_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_APP_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_SNS_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_ADMIN_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_GAME_DATA_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_GAME_CODE_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_GAME_ONLINE_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_BACKEND_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      },
-      {
-        "binding": "KURO_STORE_DB",
-        "database_id": "40a4610e-548c-4e02-b7b0-53c25d0de8c0"
-      }
-    ]
-  },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
