@@ -4291,6 +4291,7 @@ function stopEvents(){
 let eventsStarting=false;
 async function startEvents(){
   if(!REMOTE||es||eventsStarting||!token||!ME||eventsManuallyStopped)return;
+  if(eventsRetryTimer){clearTimeout(eventsRetryTimer);eventsRetryTimer=null;}
   eventsStarting=true;
   try{
     // WebSocket接続前にSupabase SDKから最新セッションを取得し、期限切れトークンを使わない。
@@ -4304,6 +4305,7 @@ async function startEvents(){
     const socketBase=API_BASE.startsWith('https://')?'wss://'+API_BASE.slice(8):API_BASE.startsWith('http://')?'ws://'+API_BASE.slice(7):API_BASE;
     const socket=new WebSocket(socketBase+'/realtime/user:'+encodeURIComponent(ME.id),['kuro-sns','bearer.'+token]);es=socket;
     socket.onopen=()=>{
+      if(eventsRetryTimer){clearTimeout(eventsRetryTimer);eventsRetryTimer=null;}
       eventsRetryDelay=1000;eventsLastPongAt=Date.now();
       if(eventsHeartbeatTimer)clearInterval(eventsHeartbeatTimer);
       eventsHeartbeatTimer=window.setInterval(()=>{
@@ -4326,10 +4328,12 @@ async function startEvents(){
 function resumeRealtime(){
   if(document.visibilityState==='hidden'||navigator.onLine===false)return;
   if(realtimeConnected()){
+    if(eventsRetryTimer){clearTimeout(eventsRetryTimer);eventsRetryTimer=null;}
     syncActiveData({reason:'realtime-connected'}).catch(error=>console.warn('Realtime resume catch-up failed:',error));
     return;
   }
   if(!es||es.readyState===WebSocket.CLOSED){
+    if(eventsRetryTimer){clearTimeout(eventsRetryTimer);eventsRetryTimer=null;}
     es=null;eventsRetryDelay=1000;startEvents();
   }
 }
@@ -8906,7 +8910,7 @@ let profileLoadId=0;
 async function loadProfile(options={}){
   const preserveScroll=options.preserveScroll===true,scrollRoot=$('#view-profile .profwrap'),oldScrollTop=scrollRoot?scrollRoot.scrollTop:0;
   const requestId=++profileLoadId,requestedHandle=viewHandle;
-  const currentUser=await API.me();
+  const currentUser=ME||await API.me();
   if(requestId!==profileLoadId||!$('#view-profile').classList.contains('active'))return;
   ME=currentUser;if(!ME)return;paintMe();
   const u=await API.user(requestedHandle||ME.handle);
@@ -9094,7 +9098,7 @@ if(oauthLoginRoot){
   }
 }
 
-function enter(){$('#login').hidden=true;$('#compose-fab').hidden=false;paintMe();upd();startEvents();startLiveSync();window.dispatchEvent(new Event('kuro-sns-ready'));go('home');restoreKuroCallFromPush();void refreshKuroPushStatus()}
+function enter(){eventsManuallyStopped=false;eventsRetryDelay=1000;$('#login').hidden=true;$('#compose-fab').hidden=false;paintMe();upd();startEvents();startLiveSync();window.dispatchEvent(new Event('kuro-sns-ready'));go('home');restoreKuroCallFromPush();void refreshKuroPushStatus()}
 let themeMode='s';
 try{const savedTheme=localStorage.getItem('kuro-theme');if(['l','d','s'].includes(savedTheme))themeMode=savedTheme}catch(e){}
 const applyTheme=()=>{const dark=themeMode==='d'||(themeMode==='s'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.classList.toggle('dark',dark)};
