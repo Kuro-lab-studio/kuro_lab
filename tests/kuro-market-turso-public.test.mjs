@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildKuroMarketPublicSnapshotFromRow } from "../kuro-market-d1.js";
+import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot } from "../kuro-market-turso.js";
 
 const source = readFileSync(new URL("../kuro-market-turso.js", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
@@ -38,17 +39,59 @@ test("public market snapshot contains only published news and no user accounts",
   assert.equal(Object.hasOwn(snapshot.state, "newsSettings"), false);
 });
 
-test("browser reader only selects the dedicated public snapshot table", () => {
-  assert.match(reader, /SELECT payload FROM market_public_snapshot WHERE id = 1 LIMIT 1/);
-  assert.match(reader, /credentials:\s*"omit"/);
-  assert.doesNotMatch(reader, /TURSO_AUTH_TOKEN/);
-  assert.match(source, /TURSO_PUBLIC_READONLY_TOKEN/);
+test("browser reader calls only the same-origin cached Worker endpoint", () => {
+  assert.match(reader, /\/api\/kuro-market\/public-snapshot/);
+  assert.match(reader, /credentials:\\s*"same-origin"/);
+  assert.doesNotMatch(reader, /Authorization|market_public_snapshot|TURSO_PUBLIC_READONLY_TOKEN/);
   assert.match(source, /TURSO_AUTH_TOKEN/);
+  assert.doesNotMatch(source, /TURSO_PUBLIC_READONLY_TOKEN/);
   assert.match(source, /market_public_snapshot/);
 });
 
-test("Worker exposes a separate public read-only config without exposing the writer token", () => {
+test("public Worker config never reveals database URL or access tokens", () => {
+  const config = getKuroMarketPublicConfig({
+    TURSO_DATABASE_URL: "libsql://private.example",
+    TURSO_AUTH_TOKEN: "private-db-token",
+    TURSO_PUBLIC_READONLY_TOKEN: "legacy-public-token"
+  });
+  assert.deepEqual(config, { ok: true, enabled: true, transport: "worker-cache" });
+  assert.doesNotMatch(JSON.stringify(config), /private-db-token|legacy-public-token|private.example/);
+});
+
+test("public snapshot fetch uses the private token only inside the Worker", async () => {
+  const previousFetch = globalThis.fetch;
+  let authorization = "";
+  const snapshot = {
+    version: 8,
+    state: { cos: [{ s: "KRTC", p: 10 }] }
+  };
+  globalThis.fetch = async (_url, options) => {
+    authorization = options.headers.Authorization;
+    return new Response(JSON.stringify({
+      baton: null,
+      base_url: null,
+      results: [
+        { type: "ok", response: { type: "execute", result: { rows: [[{ type: "text", value: JSON.stringify(snapshot) }]] } } },
+        { type: "ok", response: { type: "close" } }
+      ]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const result = await readKuroMarketPublicSnapshot({
+      TURSO_DATABASE_URL: "libsql://private.example",
+      TURSO_AUTH_TOKEN: "worker-private-token"
+    }, { force: true });
+    assert.deepEqual(result, snapshot);
+    assert.equal(authorization, "Bearer worker-private-token");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("Worker exposes a cached same-origin snapshot route and a credential-free config", () => {
+  assert.match(worker, /\/api\/kuro-market\/public-snapshot/);
+  assert.match(worker, /readKuroMarketPublicSnapshot/);
   assert.match(worker, /\/api\/kuro-market\/public-config/);
-  assert.match(source, /TURSO_PUBLIC_READONLY_TOKEN/);
-  assert.match(worker, /publishKuroMarketPublicSnapshot/);
+  assert.match(source, /publishKuroMarketPublicSnapshot/);
+  assert.doesNotMatch(source, /TURSO_PUBLIC_READONLY_TOKEN/);
 });
