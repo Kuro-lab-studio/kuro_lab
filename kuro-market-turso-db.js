@@ -297,9 +297,7 @@ export async function getKuroMarketDb(env) {
   if (String(status?.status || "") === "verified" || env?.KURO_MARKET_DB_MODE === "turso") {
     return createKuroMarketTursoDb(env);
   }
-  if (["copying", "copied", "verification_failed"].includes(String(status?.status || ""))) {
-    return null;
-  }
+  if (["copied", "finalizing"].includes(String(status?.status || ""))) return null;
   return d1 || null;
 }
 export async function getKuroMarketAuthDb(env) {
@@ -309,9 +307,7 @@ export async function getKuroMarketAuthDb(env) {
   if (String(status?.status || "") === "verified" || env?.KURO_MARKET_DB_MODE === "turso") {
     return createKuroMarketTursoDb(env);
   }
-  if (["copying", "copied", "verification_failed"].includes(String(status?.status || ""))) {
-    return null;
-  }
+  if (["copied", "finalizing"].includes(String(status?.status || ""))) return null;
   return d1 || null;
 }
 export function getKuroMarketPrivateAccountRowColumns(row) {
