@@ -3736,7 +3736,7 @@ function appendRealtimeChatMessage(event){
   lastChatMessageSignature='';
   if(!isMine){
     const readScope={kind:conv&&conv.group?'group':'direct',id:conversationId};
-    if(typeof API.markRead==='function')API.markRead(conversationId).catch(error=>console.warn('受信メッセージの既読更新に失敗しました',error));
+    scheduleChatReadReceipt(conversationId,m.ts||m.created_at);
     scheduleChatNotificationAutoRead(readScope);
   }
 }
@@ -3769,9 +3769,8 @@ function appendRealtimeCommunityMessage(event){
   box.appendChild(msgEl(incoming,ch));communityMessagesCache.push(incoming);communityLastMessageSignature='';
   if(!incoming.mine){
     const readScope={kind:'community',id:channelId,communityId:String(C.cid||'')};
-    Promise.resolve(typeof API.markChannelRead==='function'?API.markChannelRead(channelId):null)
-      .catch(error=>console.warn('コミュニティの既読更新に失敗しました',error))
-      .then(()=>scheduleChatNotificationAutoRead(readScope));
+    scheduleCommunityReadReceipt(channelId,incoming.ts||incoming.created_at);
+    scheduleChatNotificationAutoRead(readScope);
   }
   if(wasAtBottom)bottom(box);else box.scrollTop=oldTop+(box.scrollHeight-oldHeight);
 }
@@ -5839,19 +5838,25 @@ async function loadChMsgs(options={}){
     if(olderPage||newChannel||!communityMessageNext)communityMessageNext=response&&response.next||null;
     const messages=communityMessagesCache;
     if(!olderPage)notifyCommunityMessageUpdates(pageItems,cur(),ch);
-    if(!olderPage&&typeof API.markChannelRead==='function'){
+    const channelLastReadAt=Number(ch&&ch.lastReadAt||0)||Date.parse(ch&&ch.lastReadAt||'')||0;
+    const hasUnreadCommunity=!olderPage&&pageItems.some(message=>{
+      if(!message||message.mine)return false;
+      const messageTime=Number(message.ts||message.created_at||0)||Date.parse(message.ts||message.created_at||'')||0;
+      return !channelLastReadAt||messageTime>channelLastReadAt;
+    });
+    if(hasUnreadCommunity&&typeof API.markChannelRead==='function'){
       try{
-        await API.markChannelRead(channelId);
+        const readResult=await API.markChannelRead(channelId),readAt=Number(readResult&&readResult.lastReadAt)||Date.now();
         const meId=String(ME&&ME.id||'');
         pageItems.forEach(message=>{
           if(message.mine||!meId)return;
           message.readBy=Array.isArray(message.readBy)?message.readBy:[];
           if(!message.readBy.some(person=>String(person.id)===meId)){
-            message.readBy.push({id:meId,name:ME.name||'あなた',handle:ME.handle||'',avatar:ME.avatar||'',readAt:Date.now()});
+            message.readBy.push({id:meId,name:ME.name||'あなた',handle:ME.handle||'',avatar:ME.avatar||'',readAt});
             message.readCount=Number(message.readCount||0)+1;
           }
         });
-        if(ch){ch.unread=0;ch.lastReadAt=Date.now()}
+        if(ch){ch.unread=0;ch.lastReadAt=Math.max(Number(ch.lastReadAt)||0,readAt)}
         const muteButton=$('#comm-notif-mute');if(muteButton&&ch)updateCommunityNotificationButton(muteButton,ch)
       }catch(error){console.warn('コミュニティの既読更新に失敗しました',error)}
     }
@@ -7071,7 +7076,6 @@ async function selectConv(c){
       }
     }catch(error){console.warn('グループ情報の読み込みに失敗しました',error)}
   }
-  try{await API.markRead(c.id);updateConversationUnreadState(c.id,0)}catch(error){console.warn('トークの既読更新に失敗しました',error)}
   await loadMsgs();
 }
 $('#chback').onclick=()=>$('#view-chat').classList.remove('convopen');
@@ -7460,8 +7464,16 @@ async function loadMsgs(options={}){
     await markChatNotificationsRead({kind:conv&&conv.group?'group':'direct',id:String(selectedConversationId)});
     return;
   }
-  if(typeof API.markRead==='function'){
-    try{await API.markRead(selectedConversationId);if(conv&&String(conv.id)===String(selectedConversationId)){conv.lastReadAt=Date.now();updateConversationUnreadState(selectedConversationId,0)}}catch(error){console.warn('受信メッセージの既読更新に失敗しました',error)}
+  const hasUnreadIncoming=!olderPage&&pageItems.some(message=>{
+    if(!message||message.mine)return false;
+    const messageTime=Number(message.ts||message.created_at||0)||Date.parse(message.ts||message.created_at||'')||0;
+    return !lastReadAt||messageTime>lastReadAt;
+  });
+  if(hasUnreadIncoming&&typeof API.markRead==='function'){
+    try{
+      const result=await API.markRead(selectedConversationId),readAt=Number(result&&result.readAt)||Date.now();
+      if(conv&&String(conv.id)===String(selectedConversationId)){conv.lastReadAt=Math.max(Number(conv.lastReadAt)||0,readAt);updateConversationUnreadState(selectedConversationId,0)}
+    }catch(error){console.warn('受信メッセージの既読更新に失敗しました',error)}
   }
   await markChatNotificationsRead({kind:conv&&conv.group?'group':'direct',id:String(selectedConversationId)},!silent);
   if(chatMessageKey!==lastChatMessageKey)chatMessageDisplayCount=100;
@@ -8258,6 +8270,43 @@ function scheduleChatNotificationAutoRead(scope){
     markChatNotificationsRead(scope,true).catch(error=>console.warn('新着チャット通知の既読更新に失敗しました',error));
   },250);
   chatNotificationReadTimers.set(key,timer);
+}
+let chatReadReceiptTimers=new Map(),communityReadReceiptTimers=new Map();
+function scheduleChatReadReceipt(conversationId,messageTimestamp){
+ const key=String(conversationId||'');if(!key||!REMOTE||typeof API.markRead!=='function')return;
+ const previous=chatReadReceiptTimers.get(key);
+ if(previous)clearTimeout(previous.timer);
+ const latestTime=Math.max(Number(previous&&previous.latestTime)||0,Number(messageTimestamp)||Date.parse(messageTimestamp||'')||0);
+ const timer=setTimeout(async()=>{
+  const entry=chatReadReceiptTimers.get(key);if(!entry||entry.timer!==timer)return;
+  chatReadReceiptTimers.delete(key);
+  if(!$('#view-chat').classList.contains('active')||!$('#view-chat').classList.contains('convopen')||!conv||String(conv.id)!==key)return;
+  if(latestTime&&Number(conv.lastReadAt||0)>=latestTime)return;
+  try{
+   const result=await API.markRead(key),readAt=Number(result&&result.readAt)||Date.now();
+   if(conv&&String(conv.id)===key){conv.lastReadAt=Math.max(Number(conv.lastReadAt)||0,readAt);updateConversationUnreadState(key,0);}
+  }catch(error){console.warn('受信メッセージの既読更新に失敗しました',error)}
+ },180);
+ chatReadReceiptTimers.set(key,{timer,latestTime});
+}
+function scheduleCommunityReadReceipt(channelId,messageTimestamp){
+ const key=String(channelId||'');if(!key||!REMOTE||typeof API.markChannelRead!=='function')return;
+ const previous=communityReadReceiptTimers.get(key);
+ if(previous)clearTimeout(previous.timer);
+ const latestTime=Math.max(Number(previous&&previous.latestTime)||0,Number(messageTimestamp)||Date.parse(messageTimestamp||'')||0);
+ const timer=setTimeout(async()=>{
+  const entry=communityReadReceiptTimers.get(key);if(!entry||entry.timer!==timer)return;
+  communityReadReceiptTimers.delete(key);
+  if(!$('#view-community').classList.contains('active')||String(C.chid||'')!==key)return;
+  const channel=(C.chs||[]).find(item=>String(item.id)===key);
+  if(latestTime&&Number(channel&&channel.lastReadAt||0)>=latestTime)return;
+  try{
+   const result=await API.markChannelRead(key),readAt=Number(result&&result.lastReadAt)||Date.now();
+   if(channel){channel.lastReadAt=Math.max(Number(channel.lastReadAt)||0,readAt);channel.unread=0;}
+   const muteButton=$('#comm-notif-mute');if(muteButton&&channel)updateCommunityNotificationButton(muteButton,channel);
+  }catch(error){console.warn('コミュニティの既読更新に失敗しました',error)}
+ },180);
+ communityReadReceiptTimers.set(key,{timer,latestTime});
 }
 let notificationLoadRequestId=0;
 let notificationItemsById=new Map();

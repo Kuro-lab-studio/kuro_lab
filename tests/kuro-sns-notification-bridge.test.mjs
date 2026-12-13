@@ -323,3 +323,136 @@ test("KURO LAB saves local notification read state before best-effort SNS mirror
     assert.equal(events.filter(event => event.startsWith("d1:")).length, 4);
   }
 });
+
+
+const MARKET_FOLLOWER = "88888888-8888-4888-8888-888888888888";
+class MarketNewsDeliveryD1 {
+  constructor(kind) {
+    this.kind = kind;
+    this.deliveries = new Map();
+    this.posts = new Map();
+    this.conversations = [];
+    this.participants = [];
+    this.messages = [];
+    this.notifications = [];
+  }
+  prepare(sql) {
+    const owner = this;
+    return { bind(...args) {
+      return {
+        first: async () => {
+          if (sql.includes("SELECT display_name,bio,avatar_url,website FROM market_news_official_profile")) {
+            return { display_name: "KURO MARKET NEWS", bio: "公式ニュース", avatar_url: "", website: "" };
+          }
+          if (sql.includes("SELECT post_id,post_status FROM market_news_deliveries")) {
+            return owner.deliveries.get(String(args[0])) || null;
+          }
+          if (sql.includes("SELECT id FROM posts WHERE id=? AND author_id=?")) {
+            const row = owner.posts.get(String(args[0]));
+            return row && row.author_id === String(args[1]) ? { id: row.id } : null;
+          }
+          if (sql.includes("SELECT c.id FROM direct_conversations")) {
+            const authorId = String(args[0]), followerId = String(args[1]);
+            const conversation = owner.conversations.find(item =>
+              owner.participants.some(p => p.conversation_id === item.id && p.user_id === authorId) &&
+              owner.participants.some(p => p.conversation_id === item.id && p.user_id === followerId)
+            );
+            return conversation ? { id: conversation.id } : null;
+          }
+          if (sql.includes("SELECT id FROM direct_messages WHERE conversation_id=?")) {
+            const conversationId = String(args[0]), senderId = String(args[1]), articleId = String(args[2]);
+            const row = owner.messages.find(item => item.conversation_id === conversationId &&
+              item.sender_id === senderId && item.payload?.marketNews?.articleId === articleId);
+            return row ? { id: row.id } : null;
+          }
+          return null;
+        },
+        run: async () => {
+          if (sql.includes("INSERT OR IGNORE INTO market_news_deliveries")) {
+            const articleId = String(args[0]);
+            if (!owner.deliveries.has(articleId)) owner.deliveries.set(articleId, {
+              article_id: articleId, post_id: String(args[1]), post_status: "pending"
+            });
+          } else if (sql.includes("UPDATE market_news_deliveries SET post_status='delivered'")) {
+            const row = owner.deliveries.get(String(args[1]));
+            if (row) row.post_status = "delivered";
+          } else if (sql.includes("INSERT OR IGNORE INTO posts")) {
+            const [id, author_id, body, payload, created_at] = args;
+            if (!owner.posts.has(String(id))) owner.posts.set(String(id), { id: String(id), author_id: String(author_id), body, payload: JSON.parse(payload), created_at });
+          } else if (sql.includes("INSERT INTO direct_conversations")) {
+            owner.conversations.push({ id: String(args[0]), created_by: String(args[1]) });
+          } else if (sql.includes("INSERT INTO direct_participants")) {
+            for (let i = 0; i < args.length; i += 3) owner.participants.push({
+              conversation_id: String(args[i]), user_id: String(args[i + 1]), joined_at: args[i + 2]
+            });
+          } else if (sql.includes("INSERT INTO direct_messages")) {
+            const [id, conversation_id, sender_id, body, , , payload, created_at] = args;
+            owner.messages.push({ id: String(id), conversation_id: String(conversation_id), sender_id: String(sender_id), body, payload: JSON.parse(payload), created_at });
+          } else if (sql.includes("INSERT INTO notifications")) {
+            owner.notifications.push({ id: String(args[0]), user_id: String(args[1]) });
+          }
+          return { meta: { changes: 1 } };
+        },
+        all: async () => ({ results: [] })
+      };
+    } };
+  }
+}
+
+test("KURO SNS publishes Market News and sends follower DMs exactly once", async t => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(typeof input === "string" ? input : input.url);
+    if (url.pathname === "/rest/v1/profiles") {
+      return new Response(JSON.stringify([{
+        id: USER, username: "kuro_market_news", display_name: "KURO MARKET NEWS",
+        bio: "公式ニュース", avatar_url: null, website: "", social_links: {}, kuro_id: ""
+      }]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.pathname === "/rest/v1/follows") {
+      return new Response(JSON.stringify([{ follower_id: MARKET_FOLLOWER }]), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    return new Response("unexpected test fetch", { status: 500 });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const social = new MarketNewsDeliveryD1("social");
+  const posts = new MarketNewsDeliveryD1("posts");
+  const dm = new MarketNewsDeliveryD1("dm");
+  const env = {
+    KURO_MARKET_NEWS_SECRET: SECRET,
+    KURO_MARKET_NEWS_USER_ID: USER,
+    SUPABASE_URL: "https://project.test",
+    SUPABASE_ANON_KEY: "test-anon-key",
+    DB_SOCIAL: social,
+    DB_POSTS: posts,
+    DB_DM: dm,
+    ALLOWED_ORIGIN: ""
+  };
+  const payload = {
+    articleId: "market-article-20261214-001",
+    title: "市場ニュースのテスト",
+    summary: "これは配信テストです。",
+    body: "本文のテスト内容です。",
+    category: "経済",
+    importance: "normal",
+    publishedAt: "2026-12-14T00:00:00.000Z",
+    postEnabled: true,
+    chatEnabled: true
+  };
+  for (let i = 0; i < 2; i++) {
+    const request = await signedMarketNewsRequest(
+      "https://api.kurosns.cc.cd/api/internal/market-news", SECRET, payload
+    );
+    const response = await snsWorker.fetch(request, env);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    assert.equal(result.chatFailed, 0);
+    assert.equal(result.delivered, 1);
+  }
+  assert.equal(posts.posts.size, 1);
+  assert.equal(dm.conversations.length, 1);
+  assert.equal(dm.messages.length, 1);
+});

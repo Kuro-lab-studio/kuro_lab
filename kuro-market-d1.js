@@ -2289,11 +2289,16 @@ async function publishMarketNewsToSns(db, env) {
   if (!postEnabled && !chatEnabled) return { skipped: true, reason: "all_delivery_disabled", queued: eligible.length };
   const secret = String(env?.KURO_MARKET_NEWS_SECRET || env?.KURO_SNS_NOTIFICATION_SECRET || "");
   if (!secret) return { skipped: true, reason: "shared_secret_not_configured", queued: eligible.length };
+  await db.prepare("UPDATE market_news_sns_outbox SET status='pending',updated_at=? WHERE status='processing' AND updated_at<?")
+    .bind(now, now - 120000).run();
   const pendingResult = await db.prepare("SELECT article_id,article_json,attempts FROM market_news_sns_outbox WHERE status='pending' AND next_attempt_at<=? AND attempts<12 ORDER BY created_at ASC LIMIT 5")
     .bind(now).all();
   const pending = Array.isArray(pendingResult?.results) ? pendingResult.results : [];
   let delivered = 0, failed = 0, chatDelivered = 0;
   for (const item of pending) {
+    const claim = await db.prepare("UPDATE market_news_sns_outbox SET status='processing',updated_at=? WHERE article_id=? AND status='pending' AND next_attempt_at<=?")
+      .bind(Date.now(), item.article_id, Date.now()).run();
+    if (Number(claim?.meta?.changes || 0) !== 1) continue;
     const timestamp = String(Date.now());
     try {
       const dispatchPayload = JSON.stringify({
@@ -2320,11 +2325,11 @@ async function publishMarketNewsToSns(db, env) {
       if (chatFailed > 0) {
         const attempts = Number(item.attempts || 0) + 1;
         const delay = Math.min(60 * 60 * 1000, 30000 * Math.pow(2, Math.min(attempts - 1, 7)));
-        await db.prepare("UPDATE market_news_sns_outbox SET attempts=?,next_attempt_at=?,last_error=?,post_id=?,updated_at=? WHERE article_id=? AND status='pending'")
+        await db.prepare("UPDATE market_news_sns_outbox SET status='pending',attempts=?,next_attempt_at=?,last_error=?,post_id=?,updated_at=? WHERE article_id=? AND status='processing'")
           .bind(attempts, Date.now() + delay, "一部のトーク配信に失敗しました（" + chatFailed + "件）", result.postId ? String(result.postId) : null, Date.now(), item.article_id).run();
         failed++;
       } else {
-        await db.prepare("UPDATE market_news_sns_outbox SET status='delivered',attempts=attempts+1,next_attempt_at=0,last_error='',post_id=?,updated_at=? WHERE article_id=? AND status='pending'")
+        await db.prepare("UPDATE market_news_sns_outbox SET status='delivered',attempts=attempts+1,next_attempt_at=0,last_error='',post_id=?,updated_at=? WHERE article_id=? AND status='processing'")
           .bind(result.postId ? String(result.postId) : null, Date.now(), item.article_id).run();
         delivered++;
       }
@@ -2332,7 +2337,7 @@ async function publishMarketNewsToSns(db, env) {
     } catch (error) {
       const attempts = Number(item.attempts || 0) + 1;
       const delay = Math.min(60 * 60 * 1000, 30000 * Math.pow(2, Math.min(attempts - 1, 7)));
-      await db.prepare("UPDATE market_news_sns_outbox SET attempts=?,next_attempt_at=?,last_error=?,updated_at=? WHERE article_id=? AND status='pending'")
+      await db.prepare("UPDATE market_news_sns_outbox SET status='pending',attempts=?,next_attempt_at=?,last_error=?,updated_at=? WHERE article_id=? AND status='processing'")
         .bind(attempts, Date.now() + delay, String(error?.message || error).slice(0, 180), Date.now(), item.article_id).run();
       failed++;
     }

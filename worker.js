@@ -6290,7 +6290,8 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
-        const isHourlyMaintenance = controller?.cron === "0 * * * *";
+        const scheduledAt = Number(controller?.scheduledTime) > 0 ? Number(controller.scheduledTime) : Date.now();
+        const isHourlyMaintenance = controller?.cron === "* * * * *" && new Date(scheduledAt).getUTCMinutes() === 0;
         let maintenance = { skipped: !isHourlyMaintenance };
         let marketNews = { skipped: !isHourlyMaintenance };
 
@@ -6325,7 +6326,6 @@ export default {
         // BOT account evaluation itself is gated to five-minute slots, plus sparse event/random runs.
         marketNews = await handleKuroMarketScheduledNews(env, { periodic: isHourlyMaintenance });
 
-        const scheduledAt = Number(controller?.scheduledTime) > 0 ? Number(controller.scheduledTime) : Date.now();
         const minuteOfHour = new Date(scheduledAt).getUTCMinutes();
         const regularBotTick = minuteOfHour % 5 === 0;
         const randomBotSchedule = getKuroMarketRandomBotSchedule(scheduledAt);

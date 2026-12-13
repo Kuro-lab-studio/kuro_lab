@@ -2492,12 +2492,139 @@ export async function handleKuroAdminUserSocialStats(request, env = {}) {
 }
 
 
+
+async function handleMarketNewsDelivery(payload,env){
+ const articleId=String(payload.articleId||"").trim().slice(0,100);
+ const title=String(payload.title||"").trim().slice(0,300);
+ const summary=String(payload.summary||"").trim().slice(0,1800);
+ const articleBody=String(payload.body||"").trim().slice(0,10000);
+ const category=String(payload.category||"ニュース").trim().slice(0,60)||"ニュース";
+ const importance=String(payload.importance||"normal").trim().slice(0,24)||"normal";
+ const publishedAt=String(payload.publishedAt||"").slice(0,64);
+ const postEnabled=payload.postEnabled===true;
+ const chatEnabled=payload.chatEnabled===true;
+ if(!/^[A-Za-z0-9_-]{1,100}$/.test(articleId)||!title||(!summary&&!articleBody))return bad("Invalid Market News article",400);
+ if(!postEnabled&&!chatEnabled)return json({ok:true,skipped:true,reason:"all_delivery_disabled",chatDelivered:0,chatFailed:0});
+ if(!env.DB_SOCIAL||(postEnabled&&!env.DB_POSTS)||(chatEnabled&&!env.DB_DM))return bad("Market News delivery database is unavailable",503);
+ if(!env.SUPABASE_URL||!env.SUPABASE_ANON_KEY)return bad("Supabase public profile access is unavailable",503);
+ const publicToken=String(env.SUPABASE_ANON_KEY);
+ const configuredUserId=String(env.KURO_MARKET_NEWS_USER_ID||"").trim();
+ let officialRow=null;
+ if(PROFILE_UUID.test(configuredUserId))officialRow=await getSupabaseProfile(env,publicToken,configuredUserId);
+ if(!officialRow)officialRow=await getSupabaseProfileByUsername(env,publicToken,"kuro_market_news");
+ if(!officialRow||!PROFILE_UUID.test(String(officialRow.id||"")))return bad("KURO MARKET NEWS account was not found",503);
+ const authorId=String(officialRow.id),author=profileFromRow(officialRow),createdAt=now();
+ const postText=[title,summary,articleBody].filter(Boolean).join("\n\n").slice(0,10000);
+ const messageText=[title,summary,articleBody].filter(Boolean).join("\n\n").slice(0,10000);
+ await run(stmt(env.DB_SOCIAL,
+  "CREATE TABLE IF NOT EXISTS market_news_deliveries(article_id TEXT PRIMARY KEY,post_id TEXT NOT NULL,post_status TEXT NOT NULL DEFAULT 'pending',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)"
+ ));
+ await run(stmt(env.DB_SOCIAL,
+  "INSERT OR IGNORE INTO market_news_official_profile(id,display_name,bio,avatar_url,website,updated_at) VALUES(1,'KURO MARKET NEWS','KURO MARKET公式ニュースアカウント','','',?)",
+  createdAt
+ ));
+ const candidatePostId=id();
+ await run(stmt(env.DB_SOCIAL,
+  "INSERT OR IGNORE INTO market_news_deliveries(article_id,post_id,post_status,created_at,updated_at) VALUES(?,?,'pending',?,?)",
+  articleId,candidatePostId,createdAt,createdAt
+ ));
+ const delivery=await first(stmt(env.DB_SOCIAL,
+  "SELECT post_id,post_status FROM market_news_deliveries WHERE article_id=? LIMIT 1",articleId
+ ));
+ if(!delivery||!delivery.post_id)return bad("Market News delivery record could not be created",503);
+ const postId=String(delivery.post_id);
+ let postDelivered=false;
+ if(postEnabled){
+  const existing=await first(stmt(env.DB_POSTS,"SELECT id FROM posts WHERE id=? AND author_id=? LIMIT 1",postId,authorId));
+  if(!existing){
+   await run(stmt(env.DB_POSTS,
+    "INSERT OR IGNORE INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) VALUES(?,?,NULL,NULL,?,'[]',?,?,?)",
+    postId,authorId,postText,JSON.stringify({source:"kuro-market-news",articleId,category,importance,publishedAt}),createdAt,createdAt
+   ));
+  }
+  const stored=await first(stmt(env.DB_POSTS,"SELECT id FROM posts WHERE id=? AND author_id=? LIMIT 1",postId,authorId));
+  if(!stored)return bad("Market News post could not be saved",503);
+  await run(stmt(env.DB_SOCIAL,
+   "UPDATE market_news_deliveries SET post_status='delivered',updated_at=? WHERE article_id=?",
+   now(),articleId
+  ));
+  postDelivered=true;
+ }
+ let chatDelivered=0,chatFailed=0,followers=[];
+ if(postDelivered||chatEnabled){
+  try{
+   const query=new URLSearchParams({select:"follower_id",following_id:"eq."+authorId,order:"created_at.desc",limit:"1000"});
+   const rows=await supabaseRest(env,publicToken,"follows?"+query.toString());
+   followers=[...new Set((Array.isArray(rows)?rows:[]).map(row=>String(row.follower_id||"")).filter(value=>PROFILE_UUID.test(value)&&value!==authorId))];
+  }catch(error){
+   console.error("[KURO MARKET NEWS] follower list lookup failed",String(error?.message||error).slice(0,160));
+   if(chatEnabled)chatFailed=1;
+  }
+ }
+ const realtimePost=postDelivered?{
+  type:"post",
+  eventId:"market-news-post:"+articleId,
+  post:{id:postId,uid:authorId,name:author.name,handle:author.handle,avatar:author.avatar||"",bio:author.bio||"",text:postText,media:[],img:"",ts:createdAt,likes:0,reposts:0,liked:false,reposted:false,mine:false,replies:0}
+ }:null;
+ for(const followerId of followers){
+  try{
+   if(await blocked(env,authorId,followerId)||await blocked(env,followerId,authorId))continue;
+   if(realtimePost)await broadcast(env,followerId,realtimePost);
+   if(!chatEnabled)continue;
+   const conversation=await first(stmt(env.DB_DM,
+    "SELECT c.id FROM direct_conversations c JOIN direct_participants author ON author.conversation_id=c.id JOIN direct_participants follower ON follower.conversation_id=c.id WHERE author.user_id=? AND follower.user_id=? AND c.kind='direct' ORDER BY c.updated_at DESC,c.created_at DESC LIMIT 1",
+    authorId,followerId
+   ));
+   let conversationId=String(conversation?.id||"");
+   if(!conversationId){
+    conversationId=id();
+    await run(stmt(env.DB_DM,
+     "INSERT INTO direct_conversations(id,kind,title,created_by,created_at,updated_at,payload) VALUES(?,'direct',NULL,?,?,?,'{}')",
+     conversationId,authorId,createdAt,createdAt
+    ));
+    await run(stmt(env.DB_DM,
+     "INSERT INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?),(?,?,?)",
+     conversationId,authorId,createdAt,conversationId,followerId,createdAt
+    ));
+   }
+   const existingMessage=await first(stmt(env.DB_DM,
+    "SELECT id FROM direct_messages WHERE conversation_id=? AND sender_id=? AND json_valid(payload)=1 AND json_extract(payload,'$.marketNews.articleId')=? LIMIT 1",
+    conversationId,authorId,articleId
+   ));
+   if(existingMessage){chatDelivered++;continue;}
+   const messageId=id(),messageAt=now();
+   const marketNews={articleId,title,category,importance,publishedAt,postId:postDelivered?postId:null};
+   await run(stmt(env.DB_DM,
+    "INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",
+    messageId,conversationId,authorId,messageText,"[]",null,JSON.stringify({marketNews}),messageAt
+   ));
+   await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",messageAt,conversationId));
+   try{
+    await notify(env,followerId,authorId,"dm","KURO MARKETから新しいニュースが届きました",{conversationId,marketNews:true,marketNewsArticleId:articleId,handle:author.handle});
+   }catch(error){
+    console.warn("[KURO MARKET NEWS] DM notification failed after message save",String(error?.message||error).slice(0,120));
+   }
+   await broadcast(env,followerId,{
+    type:"message",
+    conversationId,
+    group:false,
+    message:{id:messageId,senderId:authorId,name:author.name,handle:author.handle,avatar:author.avatar||"",text:messageText,media:[],img:"",ts:messageAt,marketNews}
+   });
+   chatDelivered++;
+  }catch(error){
+   chatFailed++;
+   console.error("[KURO MARKET NEWS] follower delivery failed",{followerId,error:String(error?.message||error).slice(0,160)});
+  }
+ }
+ return json({ok:true,articleId,postId:postDelivered?postId:null,delivered:postDelivered?1:0,chatDelivered,chatFailed});
+}
+
 async function handleInternalMarketNews(request,env){
  const secrets=[...new Set([env?.KURO_SNS_NOTIFICATION_SECRET,env?.KURO_MARKET_NEWS_SECRET].map(value=>String(value||"").trim()).filter(Boolean))];
  if(!secrets.length)return bad("Market News bridge is not configured",503);
  if(request.method!=="POST")return bad("POST required",405);
  const raw=await request.text();
- if(new TextEncoder().encode(raw).byteLength>5000)return bad("Request too large",413);
+ if(new TextEncoder().encode(raw).byteLength>20000)return bad("Request too large",413);
  const timestamp=String(request.headers.get("x-kuro-market-timestamp")||"");
  const signature=String(request.headers.get("x-kuro-market-signature")||"").toLowerCase();
  const stamp=Number(timestamp);
@@ -2529,6 +2656,7 @@ async function handleInternalMarketNews(request,env){
   await run(stmt(db,"UPDATE market_news_official_profile SET display_name=?,bio=?,avatar_url=?,website=?,updated_at=? WHERE id=1",displayName,bio,avatarUrl,website,now()));
   return json({ok:true,profile:{username:"kuro_market_news",display_name:displayName,bio,avatar_url:avatarUrl,website}});
  }
+ if(action==="publish"||(!action&&payload.articleId))return await handleMarketNewsDelivery(payload,env);
  return bad("Unsupported Market News action",400);
 }
 
