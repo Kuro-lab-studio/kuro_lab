@@ -1167,12 +1167,11 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const sharedUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
     ).bind(JSON.stringify(state), now, auth.user.id, Number(shared.config_version || 1));
-    const accountUpdate = db.prepare(
-      "UPDATE market_user_accounts SET cash=?,holdings_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
-    ).bind(account.cash, JSON.stringify(account.hold), now, auth.user.id, Number(userRow.version));
+    const nextAccountRow = marketAccountRowFromModel(userRow, auth.user.id, account, now);
+    const accountUpdate = await marketAccountPrepareUpdate(db, nextAccountRow, Number(userRow.version));
     await guardedBatch(db, [sharedUpdate, accountUpdate]);
     await adminAudit(db, auth.user.id, "company_founded", auth.user.id, { symbol, name, shares, price, contribution: used });
-    const accountAfter = await db.prepare("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(auth.user.id).first();
+    const accountAfter = await marketAccountGet(db, auth.user.id);
     return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), account: safeAccountForClient(accountAfter), source: "cloudflare-d1" }, 200, origin);
   }
   if (!/^[A-Z0-9]{2,6}$/.test(symbol)) throw Object.assign(new Error("企業コードが正しくありません。"), { status: 400 });
@@ -1206,7 +1205,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const submitted = normalizeMarketState(body.state);
     const next = mergeCompanyScopedState(submitted, current, symbol);
     validateCompanyState(next, current, symbol);
-    const holdings = await getAll(db.prepare("SELECT holdings_json FROM market_user_accounts"));
+    const holdings = await marketAccountAll(db);
     const heldShares = holdings.reduce((total, row) => total + Number(parseJson(row.holdings_json, {})?.[symbol]?.q || 0), 0);
     const previousShares = Number(current.cos.find(item => item.s === symbol)?.sh || 0);
     const updatedShares = Number(next.cos.find(item => item.s === symbol)?.sh || 0);
@@ -1251,7 +1250,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   if (body.action === "dividend") {
     const perShare = Number(body.perShare);
     if (!(perShare > 0) || perShare > 1e9) throw Object.assign(new Error("1株あたり配当額を確認してください。"), { status: 400 });
-    const rows = await getAll(db.prepare("SELECT holdings_json FROM market_user_accounts"));
+    const rows = await marketAccountAll(db);
     const totalShares = rows.reduce((total, row) => total + Number(parseJson(row.holdings_json, {})?.[symbol]?.q || 0), 0);
     const total = totalShares * perShare;
     const corp = current.corp[symbol];
@@ -2870,7 +2869,7 @@ export async function handleKuroMarketRequest(request, env) {
         const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
         const company = state.cos.find(item => item.s === symbol);
         if (!company) throw Object.assign(new Error("企業が見つかりません。"), { status: 404 });
-        const accounts = await getAll(db.prepare("SELECT user_id,holdings_json,orders_json FROM market_user_accounts"));
+        const accounts = await marketAccountAll(db);
         const activeHolders = [];
         const activeOrders = [];
         for (const row of accounts) {
