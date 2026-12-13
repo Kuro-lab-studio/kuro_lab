@@ -41,7 +41,7 @@ export async function publishKuroMarketPublicSnapshot(env) {
   await runTursoPipeline(url, token, [
     { type: "execute", stmt: { sql: "CREATE TABLE IF NOT EXISTS market_public_snapshot (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL)", want_rows: false } },
     { type: "execute", stmt: {
-      sql: "INSERT INTO market_public_snapshot (id, version, updated_at, payload) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at, payload=excluded.payload",
+      sql: "INSERT INTO market_public_snapshot (id, version, updated_at, payload) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at, payload=excluded.payload WHERE excluded.version >= market_public_snapshot.version",
       args: [hranaInteger(snapshot.version), hranaText(snapshot.updatedAt || new Date().toISOString()), hranaText(serialized)],
       want_rows: false
     }}
