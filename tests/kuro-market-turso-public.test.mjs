@@ -41,7 +41,7 @@ test("public market snapshot contains only published news and no user accounts",
 
 test("browser reader calls only the same-origin cached Worker endpoint", () => {
   assert.match(reader, /\/api\/kuro-market\/public-snapshot/);
-  assert.match(reader, /credentials:\\s*"same-origin"/);
+  assert.match(reader, /credentials:\s*"same-origin"/);
   assert.doesNotMatch(reader, /Authorization|market_public_snapshot|TURSO_PUBLIC_READONLY_TOKEN/);
   assert.match(source, /TURSO_AUTH_TOKEN/);
   assert.doesNotMatch(source, /TURSO_PUBLIC_READONLY_TOKEN/);
