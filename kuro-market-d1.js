@@ -29,6 +29,44 @@ function json(body, status = 200, origin = null) {
 function parseJson(value, fallback) {
   try { return typeof value === "string" ? JSON.parse(value) : fallback; } catch (_) { return fallback; }
 }
+
+import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
+
+async function marketAccountGet(db, userId) {
+  if (db?.marketAccounts?.get) return db.marketAccounts.get(userId);
+  return db.prepare("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(userId).first();
+}
+async function marketAccountAll(db) {
+  if (db?.marketAccounts?.all) return db.marketAccounts.all();
+  return getAll(db.prepare("SELECT * FROM market_user_accounts"));
+}
+function marketAccountRowFromModel(existing, userId, account, now) {
+  return {
+    ...(existing || {}),
+    user_id: String(userId),
+    cash: Number(account.cash),
+    holdings_json: JSON.stringify(account.hold || {}),
+    wallets_json: JSON.stringify(account.wal || {}),
+    orders_json: JSON.stringify(account.ord || []),
+    history_json: JSON.stringify(account.hist || []),
+    fx_history_json: JSON.stringify(account.fxh || []),
+    version: Number(existing?.version || account.version || 1),
+    created_at: String(existing?.created_at || now),
+    updated_at: now
+  };
+}
+async function marketAccountPrepareInsert(db, row) {
+  if (db?.marketAccounts?.prepareInsert) return db.marketAccounts.prepareInsert(row);
+  return db.prepare(
+    "INSERT OR IGNORE INTO market_user_accounts(user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
+  ).bind(row.user_id,row.cash,row.holdings_json,row.wallets_json,row.orders_json,row.history_json,row.fx_history_json,row.version,row.created_at,row.updated_at);
+}
+async function marketAccountPrepareUpdate(db, row, expectedVersion) {
+  if (db?.marketAccounts?.prepareUpdate) return db.marketAccounts.prepareUpdate(row, expectedVersion);
+  return db.prepare(
+    "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
+  ).bind(row.cash,row.holdings_json,row.wallets_json,row.orders_json,row.history_json,row.fx_history_json,row.updated_at,row.user_id,expectedVersion);
+}
 function initCompany(company) {
   const c = { ...company };
   const positive = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null;
@@ -196,19 +234,24 @@ async function ensureSharedState(db) {
 }
 async function ensureUserAccount(db, userId) {
   const now = new Date().toISOString();
-  await db.prepare(
-    "INSERT OR IGNORE INTO market_user_accounts(user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) VALUES(?,?,'{}','{}','[]','[]','[]',1,?,?)"
-  ).bind(userId, MARKET_INITIAL_CASH, now, now).run();
-
-  // Give legacy accounts their one-time starting funds when they have never held
-  // assets or placed trades. Ignore version/timestamp drift from old read-only loads.
-  // Once the grant is made cash is no longer zero; later fully spent accounts have
-  // a trade history and therefore cannot receive another grant.
-  await db.prepare(
-    "UPDATE market_user_accounts SET cash=?,version=version+1,updated_at=? WHERE user_id=? AND cash=0 AND holdings_json='{}' AND wallets_json='{}' AND orders_json='[]' AND history_json='[]' AND fx_history_json='[]'"
-  ).bind(MARKET_INITIAL_CASH, now, userId).run();
-
-  return await db.prepare("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(userId).first();
+  let row = await marketAccountGet(db, userId);
+  if (!row) {
+    const initial = {
+      user_id: userId, cash: MARKET_INITIAL_CASH, holdings_json: "{}", wallets_json: "{}",
+      orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: now, updated_at: now
+    };
+    await (await marketAccountPrepareInsert(db, initial)).run();
+    row = await marketAccountGet(db, userId);
+  }
+  // Grant legacy starting funds only to untouched zero-balance accounts.
+  if (row && Number(row.cash) === 0 && row.holdings_json === "{}" && row.wallets_json === "{}" &&
+      row.orders_json === "[]" && row.history_json === "[]" && row.fx_history_json === "[]") {
+    const next = { ...row, cash: MARKET_INITIAL_CASH, updated_at: now };
+    await db.batch([await marketAccountPrepareUpdate(db, next, Number(row.version) || 1)]);
+    row = await marketAccountGet(db, userId);
+  }
+  return row;
 }
 function clampPrice(company, price) {
   return Math.min(company.o * (1 + MARKET_LIMIT), Math.max(company.o * (1 - MARKET_LIMIT), Math.max(0.01, price)));
