@@ -1528,7 +1528,7 @@ let snsProfiles=[],snsPosts=[],snsReplies=[],snsChatMessages=[],snsTab="posts",s
 let snsRealtimeChannel=null,snsReloadTimer=null,analyticsRefreshTimer=null,snsLikesTotal=0,snsFollowsTotal=0;
 let snsProfilesCount=0,snsChatCount=0,snsProfilesOffset=0,snsChatOffset=0,snsPostsOffset=0,snsRepliesOffset=0;
 let snsProfilesMore=false,snsChatMore=false,snsPostsMore=false,snsRepliesMore=false,snsLoadingMore=false;
-let opsReadCache=new Map(),opsReadInFlight=new Map(),opsCacheUserId=";
+let opsReadCache=new Map(),opsReadInFlight=new Map(),opsCacheUserId="";
 let opsCosmeticsCache=new Map();
 const labels={pending:"未対応",reviewing:"確認中",done:"対応済み"};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
