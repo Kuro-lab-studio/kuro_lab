@@ -447,43 +447,18 @@ Deno.serve(async (req: Request) => {
 
     if (action === "get_realtime_monitor") {
       const cachedResult = await withAdminReadCache("admin:realtime:v1", 60000, async () => {
-      const now = new Date();
-      const since15 = new Date(now.getTime() - 15 * 60000).toISOString();
-      const since5 = new Date(now.getTime() - 5 * 60000).toISOString();
-      const since1 = new Date(now.getTime() - 60000).toISOString();
-      const usageData = await callD1AdminActivity(req, { action: "usage-events", since: since15, limit: 5000 });
-      const rows = Array.isArray(usageData.events) ? usageData.events : [];
-      const active = rows.filter((e) => e.created_at >= since5);
-      const activeUsers = new Set(active.map((e) => e.user_id).filter(Boolean));
-      const activeVisitors = new Set(active.map((e) => e.visitor_id || e.user_id).filter(Boolean));
-      const activeGuests = new Set(active.filter((e) => !e.user_id).map((e) => e.visitor_id).filter(Boolean));
-      const activeSessions = new Set(active.map((e) => e.session_id).filter(Boolean));
-      const minutes = Array.from({ length: 15 }, (_, i) => {
-        const start = new Date(now.getTime() - (14 - i) * 60000);
-        const end = new Date(start.getTime() + 60000);
-        return { label: start.toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" }),
-          events: rows.filter((e) => { const t = new Date(e.created_at).getTime(); return t >= start.getTime() && t < end.getTime(); }).length };
-      });
-      const serviceMap = new Map<string, { service_key: string; requests: number; errors: number; last_seen: string | null }>();
-      for (const e of rows) {
-        if (!e.service_key || (e.event_name !== "api_success" && e.event_name !== "api_error")) continue;
-        if (!serviceMap.has(e.service_key)) serviceMap.set(e.service_key, { service_key: e.service_key, requests: 0, errors: 0, last_seen: e.created_at });
-        const item = serviceMap.get(e.service_key)!;
-        item.requests++;
-        if (e.event_name === "api_error") item.errors++;
-        if (!item.last_seen || e.created_at > item.last_seen) item.last_seen = e.created_at;
-      }
-      const services = Array.from(serviceMap.values()).map((x) => ({ ...x,
-        error_rate: x.requests ? Math.round(x.errors / x.requests * 1000) / 10 : 0
-      })).sort((a, b) => b.errors - a.errors || a.service_key.localeCompare(b.service_key));
+      const usageData = await callD1AdminActivity(req, { action: "usage-realtime-summary" });
       return {
-        generated_at: now.toISOString(), active_users_5m: activeUsers.size,
-        active_visitors_5m: activeVisitors.size, active_guests_5m: activeGuests.size,
-        active_sessions_5m: activeSessions.size,
-        events_1m: rows.filter((e) => e.created_at >= since1).length,
-        errors_5m: active.filter((e) => e.event_name === "api_error" || e.event_name === "client_error").length,
-        minutes, services,
-        recent_events: rows.slice(0, 35).map((e) => ({ event_name: e.event_name, service_key: e.service_key, status_code: e.status_code, error_code: e.error_code, created_at: e.created_at }))
+        generated_at: usageData.generated_at || new Date().toISOString(),
+        active_users_5m: Number(usageData.active_users_5m || 0),
+        active_visitors_5m: Number(usageData.active_visitors_5m || 0),
+        active_guests_5m: Number(usageData.active_guests_5m || 0),
+        active_sessions_5m: Number(usageData.active_sessions_5m || 0),
+        events_1m: Number(usageData.events_1m || 0),
+        errors_5m: Number(usageData.errors_5m || 0),
+        minutes: Array.isArray(usageData.minutes) ? usageData.minutes.slice(0, 15) : [],
+        services: Array.isArray(usageData.services) ? usageData.services.slice(0, 50) : [],
+        recent_events: Array.isArray(usageData.recent_events) ? usageData.recent_events.slice(0, 35) : []
       };
 
       });
