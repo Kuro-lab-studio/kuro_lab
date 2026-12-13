@@ -247,8 +247,14 @@ async function ensureUserAccount(db, userId) {
   // Grant legacy starting funds only to untouched zero-balance accounts.
   if (row && Number(row.cash) === 0 && row.holdings_json === "{}" && row.wallets_json === "{}" &&
       row.orders_json === "[]" && row.history_json === "[]" && row.fx_history_json === "[]") {
-    const next = { ...row, cash: MARKET_INITIAL_CASH, updated_at: now };
-    await db.batch([await marketAccountPrepareUpdate(db, next, Number(row.version) || 1)]);
+    if (db?.marketAccounts?.prepareUpdate) {
+      const next = { ...row, cash: MARKET_INITIAL_CASH, updated_at: now };
+      await db.batch([await marketAccountPrepareUpdate(db, next, Number(row.version) || 1)]);
+    } else {
+      await db.prepare(
+        "UPDATE market_user_accounts SET cash=?,version=version+1,updated_at=? WHERE user_id=? AND cash=0 AND holdings_json='{}' AND wallets_json='{}' AND orders_json='[]' AND history_json='[]' AND fx_history_json='[]'"
+      ).bind(MARKET_INITIAL_CASH, now, userId).run();
+    }
     row = await marketAccountGet(db, userId);
   }
   return row;
