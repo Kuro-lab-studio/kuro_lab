@@ -31,8 +31,10 @@ test("community member list shows the same custom role badge and configured colo
   assert.match(html, /community-role-tag\{background:color-mix/);
 });
 
-test("community role changes are reflected during active chat synchronization", () => {
-  assert.match(html, /refreshRoles=force\|\|now-\(communityRoleSyncAt\.get\(roleKey\)\|\|0\)>=30000/);
+test("community role changes refresh members only when a role event arrives", () => {
+  assert.match(html, /event\.type==='community_message'\)\{\s*appendRealtimeCommunityMessage\(event\)/);
+  assert.match(html, /\['member_role_changed','role_updated','role_deleted','role_created','owner_transferred','member_removed','member_banned','member_left','member_joined','member_added'\]\.includes\(systemType\)/);
+  assert.match(html, /loadMembers\(\{silent:true\}\)/);
   assert.match(html, /communityMessagesCache=communityMessagesCache\.map\(normalizeCommunityMessage\)/);
   assert.match(html, /message\.communityRoleBadge&&message\.communityRoleBadge\.color/);
 });
