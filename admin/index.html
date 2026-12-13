@@ -1529,6 +1529,7 @@ let snsRealtimeChannel=null,snsReloadTimer=null,analyticsRefreshTimer=null,snsLi
 let snsProfilesCount=0,snsChatCount=0,snsProfilesOffset=0,snsChatOffset=0,snsPostsOffset=0,snsRepliesOffset=0;
 let snsProfilesMore=false,snsChatMore=false,snsPostsMore=false,snsRepliesMore=false,snsLoadingMore=false;
 let opsReadCache=new Map(),opsReadInFlight=new Map(),opsCacheUserId=";
+let opsCosmeticsCache=new Map();
 const labels={pending:"未対応",reviewing:"確認中",done:"対応済み"};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const date=s=>new Intl.DateTimeFormat("ja-JP",{dateStyle:"medium",timeStyle:"short"}).format(new Date(s));
@@ -2005,20 +2006,18 @@ function renderOpsUsers(){
 async function loadOpsUsersEquippedCosmetics(users,requestId){
  const rows=Array.isArray(users)?users.filter(user=>user&&user.id):[];
  if(!rows.length)return;
- const batches=[];
- for(let i=0;i<rows.length;i+=100)batches.push(rows.slice(i,i+100));
+ const now=Date.now(),missing=rows.filter(user=>{const entry=opsCosmeticsCache.get(user.id);return !entry||entry.expiresAt<=now;});
+ const batches=[];for(let i=0;i<missing.length;i+=100)batches.push(missing.slice(i,i+100));
  const results=await Promise.all(batches.map(async batch=>{
   const ids=batch.map(user=>user.id);
-  const response=await fetch("/api/kuro-economy/public-cosmetics?userIds="+encodeURIComponent(ids.join(",")),{
-   method:"GET",credentials:"same-origin",cache:"no-store",headers:{accept:"application/json"}
-  });
+  const response=await fetch("/api/kuro-economy/public-cosmetics?userIds="+encodeURIComponent(ids.join(",")),{method:"GET",credentials:"same-origin",cache:"default",headers:{accept:"application/json"}});
   const payload=await response.json().catch(()=>({}));
   if(!response.ok||!payload||!payload.users)throw new Error(payload?.error||"装備アイコンを取得できませんでした。");
   return payload.users;
  }));
  if(requestId!==opsUsersCosmeticsRequestId||users!==opsUsers)return;
- const cosmeticsByUser=Object.assign({},...results);
- rows.forEach(user=>{user.equipped_cosmetics=cosmeticsByUser[user.id]||{};});
+ for(const result of results)for(const [userId,cosmetics] of Object.entries(result||{}))opsCosmeticsCache.set(userId,{expiresAt:Date.now()+1800000,value:cosmetics||{}});
+ rows.forEach(user=>{const entry=opsCosmeticsCache.get(user.id);user.equipped_cosmetics=entry&&entry.expiresAt>Date.now()?entry.value:{};});
  renderOpsUsers();
 }
 async function loadOpsUsers(page=opsUsersPage){
@@ -2027,9 +2026,8 @@ async function loadOpsUsers(page=opsUsersPage){
  $("#opsUsersList").innerHTML='<div class="empty">読み込み中…</div>';
  $("#opsConnection").textContent="アカウント情報を取得中…";
  try{
-  const {data,error}=await db.functions.invoke("admin-console",{body:{action:"list_users",page:opsUsersPage}});
+  const data=await opsInvoke({action:"list_users",page:opsUsersPage});
   if(requestId!==opsUsersCosmeticsRequestId)return;
-  if(error||data?.error)throw new Error(error?.message||data?.error||"不明なエラー");
   opsUsers=Array.isArray(data?.users)?data.users:[];
   opsCurrentRole=String(data?.current_role||"").toLowerCase()||null;
   opsCanManageAdmins=data?.can_manage_admins===true;
@@ -2730,12 +2728,12 @@ function setOpsView(view){
  if(view==="analytics")loadOpsAnalytics();
  if(view==="logs")loadOpsLogs(true);
 }
-const opsReadTtl=new Map([["get_admin_overview",300000],["get_usage_analytics",300000],["get_realtime_monitor",60000],["get_user_economy_detail",120000],["get_coin_user_detail",120000],["list_users",60000]]);
+const opsReadTtl=new Map([["get_admin_overview",300000],["get_usage_analytics",300000],["get_realtime_monitor",60000],["get_user_economy_detail",120000],["get_coin_user_detail",120000],["list_users",300000]]);
 function opsClone(value){try{return structuredClone(value);}catch(_){return value;}}
 async function opsInvoke(body){
  const action=String(body?.action||""),ttl=opsReadTtl.get(action)||0,key=ttl?action+":"+JSON.stringify(Object.keys(body||{}).sort().map(name=>[name,body[name]]))+":"+opsCacheUserId:"";
  if(key){const cached=opsReadCache.get(key);if(cached&&cached.expiresAt>Date.now())return opsClone(cached.value);if(cached)opsReadCache.delete(key);if(opsReadInFlight.has(key))return opsClone(await opsReadInFlight.get(key));}
- const request=(async()=>{const {data,error}=await db.functions.invoke("admin-console",{body});if(error)throw error;if(data?.error)throw new Error(data.error);if(key){opsReadCache.set(key,{expiresAt:Date.now()+ttl,value:data});if(opsReadCache.size>40){const first=opsReadCache.keys().next().value;if(first)opsReadCache.delete(first);}}return data;})();
+ const request=(async()=>{const {data,error}=await db.functions.invoke("admin-console",{body});if(error)throw error;if(data?.error)throw new Error(data.error);if(!ttl)opsReadCache.clear();if(key){opsReadCache.set(key,{expiresAt:Date.now()+ttl,value:data});if(opsReadCache.size>40){const first=opsReadCache.keys().next().value;if(first)opsReadCache.delete(first);}}return data;})();
  if(key)opsReadInFlight.set(key,request);try{return opsClone(await request);}finally{if(key)opsReadInFlight.delete(key);}
 }
 async function opsAdminContentInvoke(body){
