@@ -1,5 +1,7 @@
 import { marketGetSharedRow, marketNormalizeState, marketParseJson } from "./kuro-market-d1.js";
 
+import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+
 const NPC_MARKET_POPULATION = 100000;
 const ECONOMY_INTERVAL_MS = 15 * 60 * 1000;
 const ECONOMY_META_KEY = "__MARKET_ECONOMY__";
@@ -386,7 +388,7 @@ function safePriceMove(company, profit, revenue, expenses) {
 }
 
 export async function handleKuroMarketScheduledEconomy(env, options = {}) {
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
   const nowMs = Number(options.nowMs) || Date.now();
   const now = new Date(nowMs).toISOString();
