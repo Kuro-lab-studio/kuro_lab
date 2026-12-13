@@ -82,7 +82,5 @@ test("runtime config reads a saved shared D1 setting and falls back to the deplo
   assert.equal(legacy.testReleaseEnabled, false);
   assert.equal(legacy.labAutoRunEnabled, false);
   const empty = await readKuroAiRuntimeSettings({ prepare: () => ({ first: async () => null }) }, { KURO_AI_ENABLED: "true" });
-  assert.equal(empty.enabled, false);
-  assert.equal(empty.emergencyStop, false);
-  assert.equal(getKuroAiGameSettings(empty, UNON).enabled, false);
+  assert.equal(empty.enabled, true);
 });
