@@ -535,6 +535,64 @@ export async function handleKuroD1AdminActivity(request, env) {
       return json({ events: hasMore ? fetched.slice(0, limit) : fetched, hasMore, source: "cloudflare-d1", limit, offset }, 200, origin);
     }
 
+    if (action === "usage-realtime-summary") {
+      const now = new Date();
+      const since15 = new Date(now.getTime() - 15 * 60000).toISOString();
+      const since5 = new Date(now.getTime() - 5 * 60000).toISOString();
+      const since1 = new Date(now.getTime() - 60000).toISOString();
+      const [totals, minuteRows, serviceRows, recentRows] = await Promise.all([
+        db.prepare(`SELECT
+          COUNT(DISTINCT CASE WHEN created_at >= ? THEN user_id END) AS active_users_5m,
+          COUNT(DISTINCT CASE WHEN created_at >= ? THEN COALESCE(visitor_id,user_id) END) AS active_visitors_5m,
+          COUNT(DISTINCT CASE WHEN created_at >= ? AND user_id IS NULL THEN visitor_id END) AS active_guests_5m,
+          COUNT(DISTINCT CASE WHEN created_at >= ? THEN session_id END) AS active_sessions_5m,
+          SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS events_1m,
+          SUM(CASE WHEN created_at >= ? AND event_name IN ('api_error','client_error') THEN 1 ELSE 0 END) AS errors_5m
+          FROM usage_events WHERE created_at >= ?`)
+          .bind(since5, since5, since5, since5, since1, since5, since15).first(),
+        db.prepare(`SELECT strftime('%Y-%m-%dT%H:%M:00Z',created_at) AS minute,COUNT(*) AS events
+          FROM usage_events WHERE created_at >= ? GROUP BY minute ORDER BY minute ASC`).bind(since15).all(),
+        db.prepare(`SELECT service_key,COUNT(*) AS requests,
+          SUM(CASE WHEN event_name='api_error' THEN 1 ELSE 0 END) AS errors,
+          MAX(created_at) AS last_seen
+          FROM usage_events WHERE created_at >= ? AND event_name IN ('api_success','api_error')
+            AND service_key IS NOT NULL
+          GROUP BY service_key ORDER BY errors DESC,requests DESC LIMIT 50`).bind(since15).all(),
+        db.prepare(`SELECT event_name,service_key,status_code,error_code,created_at
+          FROM usage_events WHERE created_at >= ? ORDER BY created_at DESC LIMIT 35`).bind(since15).all()
+      ]);
+      const minuteMap = new Map((minuteRows?.results || []).map(row => [String(row.minute), Number(row.events || 0)]));
+      const minutes = Array.from({ length: 15 }, (_, index) => {
+        const start = new Date(now.getTime() - (14 - index) * 60000);
+        start.setSeconds(0, 0);
+        const key = start.toISOString().slice(0, 16) + ":00Z";
+        return {
+          label: start.toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" }),
+          events: minuteMap.get(key) || 0
+        };
+      });
+      const services = (serviceRows?.results || []).map(row => {
+        const requests = Number(row.requests || 0);
+        const errors = Number(row.errors || 0);
+        return { service_key: row.service_key, requests, errors,
+          error_rate: requests ? Math.round(errors / requests * 1000) / 10 : 0,
+          last_seen: row.last_seen || null };
+      });
+      return json({
+        generated_at: now.toISOString(),
+        active_users_5m: Number(totals?.active_users_5m || 0),
+        active_visitors_5m: Number(totals?.active_visitors_5m || 0),
+        active_guests_5m: Number(totals?.active_guests_5m || 0),
+        active_sessions_5m: Number(totals?.active_sessions_5m || 0),
+        events_1m: Number(totals?.events_1m || 0),
+        errors_5m: Number(totals?.errors_5m || 0),
+        minutes, services,
+        recent_events: recentRows?.results || [],
+        source: "cloudflare-d1",
+        aggregated: true
+      }, 200, origin);
+    }
+
     if (action === "usage-summary") {
       const since30 = typeof body.since30 === "string" && Number.isFinite(Date.parse(body.since30))
         ? new Date(body.since30).toISOString() : new Date(Date.now() - 30 * 86400000).toISOString();
