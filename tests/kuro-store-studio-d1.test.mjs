@@ -129,6 +129,9 @@ test("Shop Studio membership assignment does not use the D1 suspension projectio
   const db = mockDb({
     first: async sql => {
       if (/kuro_store_studio_members/.test(sql) && /is_active=1/.test(sql)) return member();
+      if (/SELECT user_id,role,is_active,created_at,updated_at FROM kuro_store_studio_members/.test(sql)) {
+        return { ...member("editor"), user_id: TARGET, role: "editor", is_active: 1 };
+      }
       if (/FROM profiles/.test(sql)) return { id: TARGET, username: "target", display_name: "Target", kuro_id: "KURO-ABC123" };
       return null;
     }
