@@ -10,6 +10,28 @@ const ALLOWED_ORIGINS = new Set([
 const MAX_POST_CHARS = 130;
 const MAX_MEDIA_ITEMS = 4;
 const encoder = new TextEncoder();
+const adminSnsReadCache = new Map();
+const adminSnsReadInFlight = new Map();
+async function withAdminSnsReadCache(key, ttlMs, load) {
+  const cached = adminSnsReadCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  if (cached) adminSnsReadCache.delete(key);
+  const pending = adminSnsReadInFlight.get(key);
+  if (pending) return await pending;
+  const request = (async () => {
+    const value = await load();
+    adminSnsReadCache.set(key, { expiresAt: Date.now() + ttlMs, value });
+    if (adminSnsReadCache.size > 64) {
+      const oldestKey = adminSnsReadCache.keys().next().value;
+      if (oldestKey) adminSnsReadCache.delete(oldestKey);
+    }
+    return value;
+  })();
+  adminSnsReadInFlight.set(key, request);
+  try { return await request; }
+  finally { adminSnsReadInFlight.delete(key); }
+}
+
 
 class KuroSnsError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -296,8 +318,8 @@ async function requireSnsAdmin(db, user) {
   if (!permission) throw new KuroSnsError(403, "このアカウントには管理者権限がありません。");
 }
 
-async function getAdminSnsSummary(db, user, url) {
-  await requireSnsAdmin(db, user);
+async function getAdminSnsSummary(db, user, url, adminVerified = false) {
+  if (!adminVerified) await requireSnsAdmin(db, user);
   // Admin gets a bounded page instead of downloading up to 10,000 rows at once.
   const rawLimit = Number(url.searchParams.get("limit") || 50);
   const limit = Math.max(1, Math.min(100, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50));
@@ -333,8 +355,8 @@ async function getAdminSnsSummary(db, user, url) {
   };
 }
 
-async function getAdminSnsActivity(db, user, url) {
-  await requireSnsAdmin(db, user);
+async function getAdminSnsActivity(db, user, url, adminVerified = false) {
+  if (!adminVerified) await requireSnsAdmin(db, user);
   const since = String(url.searchParams.get("since") || "");
   const sinceDate = new Date(since);
   if (!since || Number.isNaN(sinceDate.getTime())) {
@@ -622,9 +644,16 @@ export async function handleKuroD1SnsPosts(request, env) {
       const action = new URL(request.url).searchParams.get("action") || "feed";
       if (action === "admin-sns-summary" || action === "admin-activity") {
         const admin = await authenticate(request, false);
-        const data = action === "admin-sns-summary"
-          ? await getAdminSnsSummary(db, admin, new URL(request.url))
-          : await getAdminSnsActivity(db, admin, new URL(request.url));
+        await requireSnsAdmin(db, admin);
+        const adminUrl = new URL(request.url);
+        const cacheKey = action === "admin-sns-summary"
+          ? "summary:" + [adminUrl.searchParams.get("limit") || "50", adminUrl.searchParams.get("posts_offset") || "0", adminUrl.searchParams.get("replies_offset") || "0"].join(":")
+          : "activity:" + String(adminUrl.searchParams.get("since") || "");
+        const data = await withAdminSnsReadCache(cacheKey, action === "admin-sns-summary" ? 15000 : 60000, () =>
+          action === "admin-sns-summary"
+            ? getAdminSnsSummary(db, admin, adminUrl, true)
+            : getAdminSnsActivity(db, admin, adminUrl, true)
+        );
         return json(data, 200, origin);
       }
       const viewer = await authenticate(request, true);
@@ -653,6 +682,9 @@ export async function handleKuroD1SnsPosts(request, env) {
     else if (action === "admin-delete-post") data = await adminDeletePost(db, user, body);
     else if (action === "admin-delete-reply") data = await adminDeleteReply(db, user, body);
     else throw new KuroSnsError(400, "投稿操作が正しくありません。");
+    if (["create-post", "delete-post", "like", "create-reply", "delete-reply", "admin-delete-post", "admin-delete-reply"].includes(action)) {
+      adminSnsReadCache.clear();
+    }
     return json({ ...data, source: "cloudflare-d1" }, 200, origin);
   } catch (error) {
     const status = Number(error?.status) || 500;
