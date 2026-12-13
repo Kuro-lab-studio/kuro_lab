@@ -39,6 +39,34 @@ function reply(body: unknown, status = 200, origin: string | null = null) {
     headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" }
   });
 }
+ 
+// Expensive read-only admin statistics are cached and coalesced per warm Edge
+// Function isolate. Authentication and role checks still run before this cache.
+const adminReadCache = new Map<string, { expiresAt: number; value: unknown }>();
+const adminReadInFlight = new Map<string, Promise<unknown>>();
+async function withAdminReadCache<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+  const cached = adminReadCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.value as T;
+  if (cached) adminReadCache.delete(key);
+  const inFlight = adminReadInFlight.get(key);
+  if (inFlight) return await inFlight as T;
+  const pending = (async () => {
+    const value = await load();
+    adminReadCache.set(key, { expiresAt: Date.now() + ttlMs, value });
+    if (adminReadCache.size > 48) {
+      const oldestKey = adminReadCache.keys().next().value;
+      if (oldestKey) adminReadCache.delete(oldestKey);
+    }
+    return value;
+  })();
+  adminReadInFlight.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    adminReadInFlight.delete(key);
+  }
+}
+
 
 
 function safeError(error: unknown) {
@@ -418,6 +446,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "get_realtime_monitor") {
+      const cachedResult = await withAdminReadCache("admin:realtime:v1", 60000, async () => {
       const now = new Date();
       const since15 = new Date(now.getTime() - 15 * 60000).toISOString();
       const since5 = new Date(now.getTime() - 5 * 60000).toISOString();
@@ -447,7 +476,7 @@ Deno.serve(async (req: Request) => {
       const services = Array.from(serviceMap.values()).map((x) => ({ ...x,
         error_rate: x.requests ? Math.round(x.errors / x.requests * 1000) / 10 : 0
       })).sort((a, b) => b.errors - a.errors || a.service_key.localeCompare(b.service_key));
-      return reply({
+      return {
         generated_at: now.toISOString(), active_users_5m: activeUsers.size,
         active_visitors_5m: activeVisitors.size, active_guests_5m: activeGuests.size,
         active_sessions_5m: activeSessions.size,
@@ -455,10 +484,14 @@ Deno.serve(async (req: Request) => {
         errors_5m: active.filter((e) => e.event_name === "api_error" || e.event_name === "client_error").length,
         minutes, services,
         recent_events: rows.slice(0, 35).map((e) => ({ event_name: e.event_name, service_key: e.service_key, status_code: e.status_code, error_code: e.error_code, created_at: e.created_at }))
-      }, 200, origin);
+      };
+
+      });
+      return reply(cachedResult, 200, origin);
     }
 
     if (action === "get_admin_overview") {
+      const cachedResult = await withAdminReadCache("admin:overview:v1", 300000, async () => {
       const now = new Date();
       const since30 = new Date(now.getTime() - 30 * 86400000).toISOString();
       const since7 = new Date(now.getTime() - 7 * 86400000).toISOString();
@@ -485,7 +518,7 @@ Deno.serve(async (req: Request) => {
           posts: 0, replies: 0, chat: 0, public_chat: 0, dm: 0, group_chat: 0
         });
       }
-      return reply({
+      return {
         generated_at: now.toISOString(),
         profile_count: Number(profileCount.count || 0), post_count: 0,
         sns_metrics_available: false, chat_metrics_available: false,
@@ -502,10 +535,14 @@ Deno.serve(async (req: Request) => {
         apis: Array.isArray(summary.apis) ? summary.apis : [],
         truncated: false,
         source: "cloudflare-d1-aggregated"
-      }, 200, origin);
+      };
+
+      });
+      return reply(cachedResult, 200, origin);
     }
 
     if (action === "get_usage_analytics") {
+      const cachedResult = await withAdminReadCache("admin:usage-analytics:v1", 300000, async () => {
       const now = new Date();
       const since30 = new Date(now.getTime() - 30 * 86400000).toISOString();
       const since7 = new Date(now.getTime() - 7 * 86400000).toISOString();
@@ -546,7 +583,7 @@ Deno.serve(async (req: Request) => {
       const daily = Array.isArray(summary.daily) ? summary.daily : [];
       const dauVisitors = Number(totals.dau_visitors || 0);
       const mauVisitors = Number(totals.mau_visitors || 0);
-      return reply({
+      return {
         generated_at: now.toISOString(),
         tracking_started_at: firstTrackedPage?.created_at || null,
         dau: Number(totals.dau_users || 0),
@@ -575,7 +612,10 @@ Deno.serve(async (req: Request) => {
         truncated: false,
         user_list_truncated: userListTruncated,
         source: "cloudflare-d1-aggregated"
-      }, 200, origin);
+      };
+
+      });
+      return reply(cachedResult, 200, origin);
     }
 
     if (action === "get_user_error_log") {
