@@ -49,7 +49,8 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
 </div>
 <div class="note"><strong>数値について</strong><br>売上・費用・販売数・顧客数は企業ごとに保存された実績値です。まだ記録されていない項目は「—」で表示します。企業が登録した決算、AI経営記録、NPC市場での営業実績は区別して表示します。保存済み期間の合計は全期間の累計とは限りません。</div>
 </main>
-<footer>KURO MARKET · COMPANY PERFORMANCE <span id="source-note">／ Cloudflare D1 market state</span></footer>
+<footer>KURO MARKET · COMPANY PERFORMANCE <span id="source-note">／ Turso public market snapshot</span></footer>
+<script src="/market/market-data.js?v=20261213-turso-public-read"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -193,9 +194,13 @@ async function load(){
  $("reload").disabled=true;
  $("companies").innerHTML='<div class="empty">企業データを読み込んでいます…</div>';
  try{
-  const response=await fetch("/api/kuro-market/state",{method:"GET",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-  const data=await response.json().catch(()=>null);
-  if(!response.ok||!data?.state)throw new Error(data?.error||"企業業績データを取得できませんでした。");
+  let data=null;
+  try{data=await window.KuroMarketPublicData?.load()}catch(error){console.warn("KURO MARKET earnings Turso read unavailable; using Worker fallback",error)}
+  if(!data?.state){
+   const response=await fetch("/api/kuro-market/state",{method:"GET",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+   data=await response.json().catch(()=>null);
+   if(!response.ok||!data?.state)throw new Error(data?.error||"企業業績データを取得できませんでした。");
+  }
   marketState=data.state;
   companies=Array.isArray(marketState.cos)?marketState.cos.filter(item=>item&&/^[A-Z0-9]{2,6}$/.test(String(item.s||""))):[];
   lastLoadedAt=Date.now();
