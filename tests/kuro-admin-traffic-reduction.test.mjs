@@ -4,6 +4,14 @@ import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL("../" + path, import.meta.url), "utf8");
 
+test("KURO Admin identity login input remains editable", async () => {
+  const html = await read("admin/index.html");
+  const match = html.match(/<input id="email" name="admin-login-identity"[^>]*>/);
+  assert.ok(match, "admin identity input exists");
+  assert.match(match[0], /type="text"/);
+  assert.doesNotMatch(match[0], /\\breadonly\\b|\\bdisabled\\b/);
+});
+
 test("KURO SNS Admin initially reads bounded pages and loads further rows only on demand", async () => {
   const html = await read("admin/index.html");
   assert.ok(html.includes('.range(0,49)'));
