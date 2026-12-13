@@ -154,6 +154,30 @@ async function decryptAccount(encryptedPayload, keys) {
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, keys.encryptionKey, payload.slice(12));
   return JSON.parse(decoder.decode(plain));
 }
+async function encryptBackupAccountJson(backupId, value, keys) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const additionalData = encoder.encode("market-restore-backup:" + String(backupId));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData },
+    keys.encryptionKey,
+    encoder.encode(String(value ?? ""))
+  ));
+  return "ENCv1:" + bytesToBase64(new Uint8Array([...iv, ...ciphertext]));
+}
+async function decryptBackupAccountJson(backupId, storedValue, keys) {
+  const value = String(storedValue || "");
+  if (!value.startsWith("ENCv1:")) throw new Error("Market restore backup row is not encrypted");
+  const payload = base64ToBytes(value.slice(6));
+  if (payload.byteLength < 29) throw new Error("Encrypted market restore backup payload is invalid");
+  const iv = payload.slice(0, 12);
+  const additionalData = encoder.encode("market-restore-backup:" + String(backupId));
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv, additionalData },
+    keys.encryptionKey,
+    payload.slice(12)
+  );
+  return decoder.decode(plain);
+}
 async function encryptAccount(row, keys) {
   const userId = String(row?.user_id || "");
   if (!userId) throw new Error("A market account is missing its user ID");
@@ -301,15 +325,23 @@ async function copyPage(env, sourceDb, table, cursor, limit, privateKeys, verify
         }
       });
     } else {
-      const columns = Object.keys(row);
+      const storageRow = { ...row };
+      if (table.name === "market_restore_backups") {
+        storageRow.account_json = await encryptBackupAccountJson(
+          String(row.id || ""),
+          String(row.account_json || ""),
+          privateKeys
+        );
+      }
+      const columns = Object.keys(storageRow);
       if (!columns.length) continue;
       const hasIntegerPrimaryKey = /\bINTEGER\s+PRIMARY\s+KEY\b/i.test(String(table.createSql || ""));
       const insertColumns = (hasIntegerPrimaryKey ? columns : ["rowid", ...columns])
         .map(column => '"' + column.replace(/"/g, '""') + '"').join(",");
       const placeholders = Array(hasIntegerPrimaryKey ? columns.length : columns.length + 1).fill("?").join(",");
       const args = hasIntegerPrimaryKey
-        ? columns.map(column => hranaValue(row[column]))
-        : [hranaValue(sourceRowid), ...columns.map(column => hranaValue(row[column]))];
+        ? columns.map(column => hranaValue(storageRow[column]))
+        : [hranaValue(sourceRowid), ...columns.map(column => hranaValue(storageRow[column]))];
       requests.push({
         type: "execute",
         stmt: {
@@ -355,6 +387,13 @@ async function copyPage(env, sourceDb, table, cursor, limit, privateKeys, verify
         const targetRowid = Number(target.__migration_rowid);
         delete target.__migration_rowid;
         const source = normalizedSourceRows[index];
+        if (table.name === "market_restore_backups") {
+          target.account_json = await decryptBackupAccountJson(
+            String(target.id || ""),
+            target.account_json,
+            privateKeys
+          );
+        }
         if (targetRowid !== source.rowid || canonicalJson(target) !== canonicalJson(source.row)) {
           throw new Error("Row content verification failed for " + table.name + " at rowid " + source.rowid);
         }
