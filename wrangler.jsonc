@@ -8,7 +8,8 @@
   },
   "vars": {
     "KURO_AI_ENABLED": "true",
-    "KURO_MARKET_TURSO_MIGRATION": "true",
+    "KURO_MARKET_TURSO_MIGRATION": "false",
+    "KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED": "false",
     "VAPID_SUBJECT": "mailto:admin@kurolab.cc.cd"
   },
   "triggers": {
