@@ -226,11 +226,10 @@ async function setMember(body, db, user) {
     "SELECT id,username,display_name,kuro_id FROM profiles WHERE upper(kuro_id)=? LIMIT 1"
   ).bind(kuroId).first();
   if (!target) fail(404, "指定したKURO IDのアカウントが見つかりません。");
+  // A normal administrator session can only read its own Supabase suspension row
+  // under RLS. Do not consult the D1 mirror for another user's account status.
+  // A suspended user is still blocked by the canonical Supabase access gate.
   const now = nowIso();
-  const suspension = await db.prepare(
-    "SELECT id FROM account_suspensions WHERE user_id=? AND revoked_at IS NULL AND starts_at<=? AND ends_at>? LIMIT 1"
-  ).bind(target.id, now, now).first();
-  if (suspension) fail(403, "利用停止中のアカウントにはShop Studio権限を付与できません。");
   const result = await db.prepare(
     "INSERT INTO kuro_store_studio_members (user_id,role,is_active,created_at,updated_at) " +
     "SELECT ?,?,?,?,? " +
