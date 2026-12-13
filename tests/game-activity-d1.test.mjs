@@ -229,7 +229,7 @@ test("active suspension blocks authenticated heartbeat before a presence write",
   try {
     const response = await handleKuroD1GameActivity(new Request("https://kurolab.cc.cd/api/kuro-d1/game-activity", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + tokenFor(USER_ID) },
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + tokenFor() },
       body: JSON.stringify({ action: "heartbeat", gameId: GAME_A, clientSessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" })
     }), {
       KURO_ADMIN_DB: fakeDb({ first: async () => ({ id: "suspension-1" }) }),
