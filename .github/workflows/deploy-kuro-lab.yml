@@ -9,6 +9,7 @@ on:
       - "scripts/sync-published-games-to-github.mjs"
       - "scripts/sync-studio-projects-to-github.mjs"
       - ".github/workflows/sync-published-games-source.yml"
+      - ".github/workflows/deploy-online-room.yml"
   workflow_dispatch:
 
 permissions:
