@@ -1699,6 +1699,7 @@ async function refreshSnsIncremental(){
   snsProfilesCount=Number(profileCount.count||0);snsChatCount=Number(chatCount.count||0);
   snsProfilesOffset+=addedProfiles;snsChatOffset+=addedChats;snsPostsOffset+=addedPosts;snsRepliesOffset+=addedReplies;
   snsProfilesMore=snsProfilesOffset<snsProfilesCount;snsChatMore=snsChatOffset<snsChatCount;
+  snsPostsMore=snsPostsOffset<Number(d1Sns.post_count||0);snsRepliesMore=snsRepliesOffset<Number(d1Sns.reply_count||0);
   snsLikesTotal=Number(d1Sns.likes_total||snsLikesTotal);snsFollowsTotal=Number(follows.count||0);
   $("#snsUsersCount").textContent=snsProfilesCount;$("#snsPostsCount").textContent=Number(d1Sns.post_count||0);
   $("#snsRepliesCount").textContent=Number(d1Sns.reply_count||0);$("#snsChatCount").textContent=snsChatCount;
