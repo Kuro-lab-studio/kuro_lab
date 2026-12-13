@@ -326,9 +326,18 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
     return { skipped: true, reason: "source_database_unavailable" };
   }
-  await assertPublicTokenIsScoped(env);
   const progress = await loadOrCreateProgress(env);
   if (["copied", "verified"].includes(String(progress.status))) return { skipped: true, status: progress.status };
+  try {
+    await assertPublicTokenIsScoped(env);
+  } catch (error) {
+    await saveProgress(env, progress, {
+      status: "blocked",
+      current_table: null,
+      last_error: String(error?.message || error).slice(0, 220)
+    });
+    return { ok: false, status: "blocked", reason: "public_token_scope_required" };
+  }
   const privateKeys = await derivePrivateKeys(env);
   let tableIndex = Number(progress.table_index) || 0;
   let lastRowid = Number(progress.last_rowid) || 0;
