@@ -75,12 +75,13 @@ test("Shop Studio management and public Store catalogue route through Cloudflare
   assert.match(page, /if\(action==="studio_set_member"\)/);
 });
 
-test("Shop Studio membership uses D1 as the sole authority after Supabase cleanup", () => {
+test("Shop Studio membership remains service data while suspension decisions use Supabase", () => {
   const studio = read("kuro-store-studio-d1.js");
   const edge = read("supabase/functions/kurogames-store/index.ts");
   assert.match(studio, /role='owner' AND is_active=1/);
   assert.match(studio, /最後のowner/);
-  assert.match(studio, /FROM account_suspensions/);
+  assert.doesNotMatch(studio, /FROM account_suspensions/);
+  assert.match(studio, /canonical Supabase access gate/);
   assert.match(edge, /D1 is the sole permission source of truth/);
   assert.match(edge, /action === "studio_set_member"[\s\S]*?callD1Store\(req, body, true\)/);
   assert.doesNotMatch(edge, /admin\.from\("kuro_store_studio_members"\)/);
