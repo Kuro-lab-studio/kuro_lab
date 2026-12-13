@@ -3,6 +3,8 @@ import {
   marketGuardedBatch, marketAdminAudit, marketNormalizeState
 } from "./kuro-market-d1.js";
 
+import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+
 const ORIGINS = new Set(["https://kurolab.cc.cd", "https://www.kurolab.cc.cd", "https://admin.kurolab.cc.cd"]);
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const PERSONAS = {
@@ -467,7 +469,7 @@ async function runCompany(env, db, symbol, options = {}) {
 
 export async function handleKuroMarketAiCompaniesRequest(request, env) {
   const origin = request.headers.get("Origin") || null;
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (request.method === "OPTIONS") {
     const headers = { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "authorization, content-type, accept", "Access-Control-Max-Age": "600", "Vary": "Origin" };
     if (origin && ORIGINS.has(origin)) headers["Access-Control-Allow-Origin"] = origin;
@@ -544,7 +546,7 @@ export async function handleKuroMarketAiCompaniesRequest(request, env) {
 }
 
 export async function handleKuroMarketScheduledAiCompanies(env) {
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
   try {
     const settings = await readSettings(db);
