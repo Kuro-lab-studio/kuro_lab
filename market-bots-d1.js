@@ -4,6 +4,8 @@ import {
   marketEnsureCompanyShareInventory, marketGuardedBatch, marketAdminAudit, marketNormalizeState
 } from "./kuro-market-d1.js";
 
+import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+
 const ORIGINS = new Set([
   "https://kurolab.cc.cd",
   "https://www.kurolab.cc.cd",
@@ -238,7 +240,7 @@ async function readBotAdmin(db) {
 
 export async function handleKuroMarketBotsRequest(request, env) {
   const origin = request.headers.get("Origin") || null;
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
 
   if (request.method === "OPTIONS") {
     const headers = {
@@ -341,7 +343,7 @@ async function loadNextInvestorBatch(db, cursor, limit) {
 }
 
 export async function handleKuroMarketScheduledBots(env, options = {}) {
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
 
   try {
