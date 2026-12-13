@@ -1,0 +1,35 @@
+name: KURO MARKET Turso read migration tests
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "worker.js"
+      - "kuro-market-d1.js"
+      - "kuro-market-turso.js"
+      - "market/**"
+      - "tests/kuro-market-turso-public.test.mjs"
+      - ".github/workflows/test-kuro-market-turso.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run full test suite
+        run: npm test
+      - name: Check changed JavaScript syntax
+        run: |
+          node --check worker.js
+          node --check kuro-market-d1.js
+          node --check kuro-market-turso.js
+          node --check market/market-data.js
