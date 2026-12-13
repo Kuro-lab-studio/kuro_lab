@@ -3,7 +3,7 @@ import { handleKuroD1AdminCheck } from "./kuro-security-d1.js";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const PAGE_SIZE = 500;
-const MAX_ROWS_PER_TICK = 20000;
+const MAX_ROWS_PER_TICK = 30000;
 const PRIVATE_VAULT_TABLE = "market_user_accounts_vault";
 const PROGRESS_TABLE = "market_turso_migration_progress";
 
@@ -364,6 +364,15 @@ async function countRows(env, sourceDb, table) {
   const target = (await tursoRows(env, "SELECT COUNT(*) AS total FROM " + safeTableName(targetName)))[0];
   return { source: Number(source?.total) || 0, target: Number(target?.total) || 0 };
 }
+async function clearDestinationTables(env, tables) {
+  for (const table of tables) {
+    await createDestinationTable(env, table);
+    const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
+    await createDestinationIndexes(env, sourceDb, table);
+    const targetName = table.name === "market_user_accounts" ? PRIVATE_VAULT_TABLE : table.name;
+    await tursoExec(env, "DELETE FROM " + safeTableName(targetName));
+  }
+}
 async function saveProgress(env, progress, updates = {}) {
   const next = { ...progress, ...updates, updated_at: new Date().toISOString() };
   await tursoExec(env,
@@ -387,77 +396,143 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
     return { skipped: true, reason: "source_database_unavailable" };
   }
-  const progress = await loadOrCreateProgress(env);
+  let progress = await loadOrCreateProgress(env);
   if (String(progress.status) === "verified") return { skipped: true, status: "verified" };
   try {
     await assertPublicTokenIsScoped(env);
   } catch (error) {
-    await saveProgress(env, progress, {
+    progress = await saveProgress(env, progress, {
       status: "blocked",
       current_table: null,
       last_error: String(error?.message || error).slice(0, 220)
     });
     return { ok: false, status: "blocked", reason: "public_token_scope_required" };
   }
+
   const privateKeys = await derivePrivateKeys(env);
+  const tables = progress.tables;
+  let finalizing = String(progress.status) === "finalizing";
   let tableIndex = Number(progress.table_index) || 0;
   let lastRowid = Number(progress.last_rowid) || 0;
   let migratedRows = Number(progress.migrated_rows) || 0;
   let completedTables = Number(progress.completed_tables) || 0;
   let processedThisTick = 0;
-  let currentTable = null;
-  const tables = progress.tables;
 
-  while (tableIndex < tables.length && processedThisTick < MAX_ROWS_PER_TICK) {
-    const table = tables[tableIndex];
-    currentTable = table.source + "." + table.name;
-    const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
-    await createDestinationTable(env, table);
-    const page = await copyPage(env, sourceDb, table, lastRowid, PAGE_SIZE, privateKeys);
-    if (page.rows > 0) {
-      lastRowid = page.lastRowid;
-      migratedRows += page.rows;
-      processedThisTick += page.rows;
-      await saveProgress(env, progress, {
-        status: "copying", table_index: tableIndex, last_rowid: lastRowid,
-        migrated_rows: migratedRows, completed_tables: completedTables,
-        current_table: currentTable, last_error: null
+  try {
+    // The first pass is warm-copy: existing D1 traffic remains live.
+    // Once it is copied, briefly pause market writes and rebuild every target
+    // table from a clean slate. The second pass is the authoritative cutover copy.
+    if (!finalizing && ["copied", "finalization_failed", "verification_failed"].includes(String(progress.status))) {
+      await clearDestinationTables(env, tables);
+      finalizing = true;
+      tableIndex = 0;
+      lastRowid = 0;
+      completedTables = 0;
+      progress = await saveProgress(env, progress, {
+        status: "finalizing",
+        table_index: 0,
+        last_rowid: 0,
+        completed_tables: 0,
+        current_table: tables[0] ? tables[0].source + "." + tables[0].name : null,
+        last_error: null
       });
-      continue;
     }
 
-    await createDestinationIndexes(env, sourceDb, table);
-    const counts = await countRows(env, sourceDb, table);
-    if (counts.source !== counts.target) {
-      const message = "Row count mismatch for " + table.name + " (" + counts.source + "/" + counts.target + ")";
-      await saveProgress(env, progress, {
-        status: "verification_failed", table_index: tableIndex, last_rowid: lastRowid,
-        migrated_rows: migratedRows, completed_tables: completedTables,
-        current_table: currentTable, last_error: message
+    while (tableIndex < tables.length && processedThisTick < MAX_ROWS_PER_TICK) {
+      const table = tables[tableIndex];
+      const currentTable = table.source + "." + table.name;
+      const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
+      await createDestinationTable(env, table);
+      const page = await copyPage(env, sourceDb, table, lastRowid, PAGE_SIZE, privateKeys, finalizing);
+      if (page.rows > 0) {
+        lastRowid = page.lastRowid;
+        migratedRows += page.rows;
+        processedThisTick += page.rows;
+        progress = await saveProgress(env, progress, {
+          status: finalizing ? "finalizing" : "copying",
+          table_index: tableIndex,
+          last_rowid: lastRowid,
+          migrated_rows: migratedRows,
+          completed_tables: completedTables,
+          current_table: currentTable,
+          last_error: null
+        });
+        continue;
+      }
+
+      await createDestinationIndexes(env, sourceDb, table);
+      if (finalizing) {
+        const counts = await countRows(env, sourceDb, table);
+        if (counts.source !== counts.target) {
+          const message = "Row count mismatch for " + table.name + " (" + counts.source + "/" + counts.target + ")";
+          progress = await saveProgress(env, progress, {
+            status: "verification_failed",
+            table_index: tableIndex,
+            last_rowid: lastRowid,
+            migrated_rows: migratedRows,
+            completed_tables: completedTables,
+            current_table: currentTable,
+            last_error: message
+          });
+          return { ok: false, status: "verification_failed", currentTable, counts };
+        }
+      }
+
+      tableIndex += 1;
+      lastRowid = 0;
+      completedTables += 1;
+      const finished = tableIndex >= tables.length;
+      const nextStatus = finished ? (finalizing ? "verified" : "copied") : (finalizing ? "finalizing" : "copying");
+      progress = await saveProgress(env, progress, {
+        status: nextStatus,
+        table_index: tableIndex,
+        last_rowid: 0,
+        migrated_rows: migratedRows,
+        completed_tables: completedTables,
+        current_table: finished ? null : tables[tableIndex].source + "." + tables[tableIndex].name,
+        last_error: null
       });
-      return { ok: false, status: "verification_failed", currentTable, counts };
+
+      if (finished && !finalizing && processedThisTick < MAX_ROWS_PER_TICK) {
+        await clearDestinationTables(env, tables);
+        finalizing = true;
+        tableIndex = 0;
+        lastRowid = 0;
+        completedTables = 0;
+        progress = await saveProgress(env, progress, {
+          status: "finalizing",
+          table_index: 0,
+          last_rowid: 0,
+          completed_tables: 0,
+          current_table: tables[0] ? tables[0].source + "." + tables[0].name : null,
+          last_error: null
+        });
+      }
     }
-    tableIndex += 1;
-    lastRowid = 0;
-    completedTables += 1;
-    await saveProgress(env, progress, {
-      status: tableIndex >= tables.length ? "verified" : "copying",
-      table_index: tableIndex, last_rowid: 0, migrated_rows: migratedRows,
+
+    return {
+      ok: true,
+      status: String(progress.status),
+      processedRows: processedThisTick,
+      completedTables,
+      totalTables: tables.length,
+      currentTable: progress.current_table || null,
+      migratedRows
+    };
+  } catch (error) {
+    const message = String(error?.message || error).slice(0, 220);
+    progress = await saveProgress(env, progress, {
+      status: finalizing ? "verification_failed" : "copying",
+      table_index: tableIndex,
+      last_rowid: lastRowid,
+      migrated_rows: migratedRows,
       completed_tables: completedTables,
-      current_table: tableIndex >= tables.length ? null : tables[tableIndex]?.source + "." + tables[tableIndex]?.name,
-      last_error: null
-    });
+      current_table: progress.current_table || null,
+      last_error: message
+    }).catch(() => progress);
+    console.error("[KURO MARKET TURSO COPY]", message);
+    return { ok: false, status: String(progress.status), error: message };
   }
-
-  return {
-    ok: true,
-    status: tableIndex >= tables.length ? "verified" : "copying",
-    processedRows: processedThisTick,
-    completedTables,
-    totalTables: tables.length,
-    currentTable: tableIndex >= tables.length ? null : tables[tableIndex]?.source + "." + tables[tableIndex]?.name,
-    migratedRows
-  };
 }
 async function readProgress(env) {
   await ensureProgressSchema(env);
