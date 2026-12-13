@@ -186,6 +186,7 @@ class KuroMarketTursoDatabase {
     if (stepErrors.length !== steps.length || stepResults.length !== steps.length) {
       throw Object.assign(new Error("Turso returned an incomplete transaction result"), { status: 503 });
     }
+    if (stepErrors[0]) throw errorFromHrana(stepErrors[0]);
     for (let index = 0; index < statementSteps.length; index++) {
       const error = stepErrors[index + 1];
       if (error) throw errorFromHrana(error);
@@ -193,7 +194,6 @@ class KuroMarketTursoDatabase {
         throw Object.assign(new Error("Turso skipped a required transaction statement"), { status: 409 });
       }
     }
-    if (stepErrors[0]) throw errorFromHrana(stepErrors[0]);
     if (stepErrors[commitIndex]) throw errorFromHrana(stepErrors[commitIndex]);
     if (!stepResults[commitIndex]) {
       throw Object.assign(new Error("Turso transaction did not commit"), { status: 409 });
