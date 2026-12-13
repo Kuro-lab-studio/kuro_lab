@@ -31,9 +31,9 @@ test("all KURO MARKET Supabase SDK clients send Supabase traffic through the sam
 });
 
 test("public market reads use the same-origin Worker cache without exposing database credentials", () => {
-  assert.match(reader, /fetch\\(SNAPSHOT_PATH/);
+  assert.match(reader, /fetch\(SNAPSHOT_PATH/);
   assert.match(reader, /SNAPSHOT_PATH = "\/api\/kuro-market\/public-snapshot"/);
-  assert.match(reader, /credentials:\\s*"same-origin"/);
+  assert.match(reader, /credentials:\s*"same-origin"/);
   assert.doesNotMatch(reader, /Authorization|TURSO_|market_public_snapshot/);
   assert.match(worker, /readKuroMarketPublicSnapshot/);
   assert.match(worker, /\/api\/kuro-market\/public-snapshot/);
