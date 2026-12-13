@@ -130,7 +130,7 @@ test("AI live monitor handles missing telemetry tables without inventing data", 
   assert.equal(data.summary.activeRooms.available, false);
 });
 
-test("KURO Admin renders live charts, range selector, event list, and five-second polling", async () => {
+test("KURO Admin renders live charts, range selector, event list, and low-frequency polling", async () => {
   const html = await readFile(new URL("../admin/index.html", import.meta.url), "utf8");
   assert.ok(html.includes('id="opsAiLiveMonitorPanel"'));
   assert.ok(html.includes('id="opsAiRunsChart"'));
@@ -139,5 +139,7 @@ test("KURO Admin renders live charts, range selector, event list, and five-secon
   assert.ok(html.includes('id="opsAiMonitorRange"'));
   assert.ok(html.includes('id="opsAiMonitorEvents"'));
   assert.ok(html.includes('/api/kuro-d1/ai-admin-monitor?range='));
-  assert.ok(html.includes('},5000);'));
+  assert.ok(html.includes("},300000);"));
+  assert.ok(html.includes('opsView!=="ai"'));
+  assert.ok(html.includes('activeProduct!=="ops"'));
 });
