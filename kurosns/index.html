@@ -608,7 +608,8 @@ a.profile-external-chip:hover{background:var(--accent-soft);border-color:var(--a
 .dcol{display:flex;flex-direction:column;gap:8px}
 .avatar img{width:100%;height:100%;border-radius:50%;object-fit:cover}
 html.dark{filter:invert(.92) hue-rotate(180deg);background:#fff}
-html.dark img{filter:invert(1) hue-rotate(180deg)}
+/* Dark mode changes the interface, not the original appearance of media or UI icons. */
+html.dark img,html.dark video,html.dark canvas,html.dark svg.i{filter:invert(1) hue-rotate(180deg)}
 .modal>div{width:min(380px,92vw)}
 @media(max-width:760px){
  .shell{flex-direction:column-reverse;min-width:0;height:100dvh}
