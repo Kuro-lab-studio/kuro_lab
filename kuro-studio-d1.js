@@ -1,3 +1,4 @@
+import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 
 const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
@@ -148,13 +149,7 @@ async function authorizeStudio(request, env) {
   ).bind(userId).first();
   if (!admin) return { response: json({ error: "GAME STUDIOを利用する権限がありません。" }, 403) };
 
-  const now = new Date().toISOString();
-  const suspension = await adminDb.prepare(`
-    SELECT id FROM account_suspensions
-    WHERE user_id=? AND revoked_at IS NULL
-      AND datetime(starts_at)<=datetime(?) AND datetime(ends_at)>datetime(?)
-    LIMIT 1
-  `).bind(userId, now, now).first();
+  const suspension = await readOwnAccountSuspension(token, userId);
   if (suspension) return { response: json({ error: "アカウントの利用が一時停止されています。" }, 403) };
 
   return { userId, token };
