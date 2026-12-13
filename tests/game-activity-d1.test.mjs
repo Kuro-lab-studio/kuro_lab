@@ -5,6 +5,10 @@ import { buildKuroGameActivitySummary, handleKuroD1GameActivity } from "../kuro-
 const GAME_A = "11111111-1111-4111-8111-111111111111";
 const GAME_B = "22222222-2222-4222-8222-222222222222";
 const UNPUBLISHED_GAME = "33333333-3333-4333-8333-333333333333";
+function tokenFor(userId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") {
+  const encode = value => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ sub: userId, session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", iat: Math.floor(Date.now() / 1000) }) + ".test-signature";
+}
 
 test("game activity summary deduplicates users across tabs and queue sources", () => {
   const result = buildKuroGameActivitySummary(
@@ -137,7 +141,7 @@ test("heartbeat verifies the account, checks suspension, and writes only the ver
   try {
     const response = await handleKuroD1GameActivity(new Request("https://kurolab.cc.cd/api/kuro-d1/game-activity", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer a.b.c" },
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + tokenFor(USER_ID) },
       body: JSON.stringify({
         action: "heartbeat",
         gameId: GAME_A,
@@ -225,7 +229,7 @@ test("active suspension blocks authenticated heartbeat before a presence write",
   try {
     const response = await handleKuroD1GameActivity(new Request("https://kurolab.cc.cd/api/kuro-d1/game-activity", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer a.b.c" },
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + tokenFor(USER_ID) },
       body: JSON.stringify({ action: "heartbeat", gameId: GAME_A, clientSessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" })
     }), {
       KURO_ADMIN_DB: fakeDb({ first: async () => ({ id: "suspension-1" }) }),
