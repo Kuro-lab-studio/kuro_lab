@@ -239,6 +239,31 @@ async function assertPublicTokenIsScoped(env) {
   if (!response.ok && response.status !== 401 && response.status !== 403) {
     throw new Error("Could not verify public Turso token permissions");
   }
+  const writeProbe = await fetch(httpUrl(env.TURSO_DATABASE_URL), {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + publicToken,
+      "Content-Type": "application/json",
+      Accept: "application/json"
+    },
+    body: JSON.stringify({
+      baton: null,
+      requests: [
+        { type: "execute", stmt: { sql: "INSERT INTO kuro_private_access_probe(id,value) VALUES(1,'public-token-write-probe')", want_rows: false } },
+        { type: "close" }
+      ]
+    }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const writePayload = await writeProbe.json().catch(() => null);
+  const writeResult = writePayload?.results?.[0];
+  if (writeProbe.ok && writeResult?.type !== "error") {
+    await tursoExec(env, "DELETE FROM kuro_private_access_probe WHERE id=1").catch(() => {});
+    throw new Error("TURSO_PUBLIC_READONLY_TOKEN can write to a private-only table; restrict it to market_public_snapshot SELECT");
+  }
+  if (!writeProbe.ok && writeProbe.status !== 401 && writeProbe.status !== 403) {
+    throw new Error("Could not verify public Turso token write permissions");
+  }
 }
 async function loadOrCreateProgress(env) {
   await ensureProgressSchema(env);
