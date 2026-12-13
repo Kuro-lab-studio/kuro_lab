@@ -16,6 +16,7 @@ function tokenFor(userId = USER_ID) {
 }
 function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], state = STATE, calls = [] } = {}) {
   const accountProvided = Boolean(account);
+  let accountExists = accountProvided;
   const createdAt = new Date().toISOString();
   const accountRow = account || {
     user_id: USER_ID, cash: 0, holdings_json: "{}", wallets_json: "{}", orders_json: "[]",
@@ -40,7 +41,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }, 0);
             return { total };
           }
-          if (/FROM market_user_accounts/.test(sql)) return accountRow;
+          if (/FROM market_user_accounts/.test(sql)) return accountExists ? accountRow : null;
           if (/FROM account_suspensions/.test(sql)) return null;
           if (/FROM admin_users/.test(sql)) return { user_id: USER_ID, role };
           return null;
@@ -72,6 +73,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
         async run() {
           calls.push({ sql, values, method: "run" });
           if (/INSERT OR IGNORE INTO market_user_accounts/.test(sql) && !accountProvided) {
+            accountExists = true;
             accountRow.user_id = values[0];
             accountRow.cash = Number(values[1]);
             accountRow.created_at = values[2];
@@ -417,7 +419,7 @@ test("legacy empty zero-cash accounts receive starting KCO despite version and t
     assert.equal(response.status, 200);
     assert.equal(result.account.cash, 10000);
     assert.equal(result.account.version, 3);
-    assert.ok(db.calls.some(call => call.sql.includes("UPDATE market_user_accounts SET cash=") && call.sql.includes("AND cash=0")));
+    assert.ok(db.calls.some(call => typeof call.sql === "string" && call.sql.includes("UPDATE market_user_accounts SET cash=") && call.sql.includes("AND cash=0")));
   });
 });
 
