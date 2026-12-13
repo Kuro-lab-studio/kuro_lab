@@ -2674,20 +2674,29 @@ export async function handleKuroMarketRequest(request, env) {
       const page = Math.max(1, Math.min(1000000, Math.floor(Number(url.searchParams.get("page")) || 1)));
       const pageSize = Math.max(10, Math.min(100, Math.floor(Number(url.searchParams.get("limit")) || 100)));
       const search = String(url.searchParams.get("search") || "").trim().slice(0, 100);
-      const where = search
-        ? "WHERE (a.user_id LIKE ? OR COALESCE(p.username,'') LIKE ? OR COALESCE(p.display_name,'') LIKE ?)"
-        : "";
-      const searchPattern = "%" + search + "%";
-      const filterArgs = search ? [searchPattern,searchPattern,searchPattern] : [];
-      const totalRow = await db.prepare(
-        "SELECT COUNT(*) AS total FROM market_user_accounts a LEFT JOIN profiles p ON p.id=a.user_id " + where
-      ).bind(...filterArgs).first();
-      const total = Number(totalRow?.total || 0);
-      const accountRows = await getAll(db.prepare(
-        "SELECT a.*,COALESCE(p.username,'') AS username,COALESCE(p.display_name,'') AS display_name " +
-        "FROM market_user_accounts a LEFT JOIN profiles p ON p.id=a.user_id " + where +
-        " ORDER BY a.updated_at DESC,a.user_id DESC LIMIT ? OFFSET ?"
-      ).bind(...filterArgs,pageSize,(page-1)*pageSize));
+      const profileDb = env?.KURO_BACKEND_DB;
+      const allAccountRows = await marketAccountAll(db);
+      const decoratedRows = await Promise.all(allAccountRows.map(async row => {
+        let profile = null;
+        if (profileDb) {
+          try {
+            profile = await profileDb.prepare(
+              "SELECT username,display_name FROM profiles WHERE id=? LIMIT 1"
+            ).bind(row.user_id).first();
+          } catch (_) {}
+        }
+        return { ...row, username: String(profile?.username || ""), display_name: String(profile?.display_name || "") };
+      }));
+      const normalizedSearch = search.toLowerCase();
+      const filteredRows = decoratedRows.filter(row => !search ||
+        String(row.user_id || "").toLowerCase().includes(normalizedSearch) ||
+        row.username.toLowerCase().includes(normalizedSearch) ||
+        row.display_name.toLowerCase().includes(normalizedSearch));
+      const total = filteredRows.length;
+      const accountRows = filteredRows.sort((a, b) =>
+        String(b.updated_at || "").localeCompare(String(a.updated_at || "")) ||
+        String(b.user_id || "").localeCompare(String(a.user_id || ""))
+      ).slice((page - 1) * pageSize, page * pageSize);
       const accounts = accountRows.map(row => ({
         ...safeAccountForClient(row),username:row.username||"",displayName:row.display_name||""
       }));
