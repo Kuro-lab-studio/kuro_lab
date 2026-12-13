@@ -148,24 +148,11 @@ class KuroMarketTursoDatabase {
   prepare(sql) { return new TursoStatement(this, sql); }
   async batch(statements) {
     if (!Array.isArray(statements) || !statements.length) return [];
-    const steps = [{ stmt: buildStatement("BEGIN IMMEDIATE", [], false) }];
-    for (const statement of statements) {
+    const steps = statements.map(statement => {
       if (!(statement instanceof TursoStatement) || statement.db !== this) {
         throw Object.assign(new Error("Turso batch contains a statement from another database"), { status: 400 });
       }
-      steps.push({
-        condition: { type: "ok", step: steps.length - 1 },
-        ...statement.toBatchStep()
-      });
-    }
-    const commitIndex = steps.length;
-    steps.push({
-      condition: { type: "ok", step: commitIndex - 1 },
-      stmt: buildStatement("COMMIT", [], false)
-    });
-    steps.push({
-      condition: { type: "not", cond: { type: "ok", step: commitIndex } },
-      stmt: buildStatement("ROLLBACK", [], false)
+      return statement.toBatchStep();
     });
     const response = await postPipeline(this.env, [{
       type: "batch",
@@ -174,13 +161,14 @@ class KuroMarketTursoDatabase {
     const outer = response[0];
     if (outer?.type === "error") throw errorFromHrana(outer.error);
     const batch = outer?.response?.result;
-    const errors = Array.isArray(batch?.step_errors) ? batch.step_errors : [];
-    const failed = errors.find(Boolean);
+    const stepErrors = Array.isArray(batch?.step_errors) ? batch.step_errors : [];
+    const failed = stepErrors.find(Boolean);
     if (failed) throw errorFromHrana(failed);
     const results = Array.isArray(batch?.step_results) ? batch.step_results : [];
-    return results.slice(1, 1 + statements.length).map(result => result ? resultFromHrana(result) : {
-      results: [], success: true, meta: { changes: 0, last_row_id: null, rows_read: 0, rows_written: 0, duration: 0 }
-    });
+    if (results.length !== statements.length) {
+      throw Object.assign(new Error("Turso batch returned an incomplete result set"), { status: 503 });
+    }
+    return results.map(result => resultFromHrana(result));
   }
   async privateKeys() {
     const secret = String(this.env?.TURSO_PRIVATE_DATA_KEY || "").trim();
