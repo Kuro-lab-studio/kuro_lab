@@ -103,7 +103,7 @@ export async function readSupabaseProfile(token, profileId) {
 /** Update only the caller's canonical public.profiles row; D1 is fed by the mirror outbox. */
 export async function updateOwnSupabaseProfile(token, userId, patch) {
   assertOwnToken(token, userId);
-  const allowed = new Set(["username", "bio", "avatar_url", "social_links"]);
+  const allowed = new Set(["username", "display_name", "bio", "avatar_url", "social_links", "official_follow_initialized"]);
   if (!patch || typeof patch !== "object" || Array.isArray(patch) ||
       Object.keys(patch).some(key => !allowed.has(key))) {
     throw accountError(400, "プロフィール更新内容が正しくありません。", "INVALID_PROFILE_PATCH");
@@ -134,4 +134,23 @@ export async function updateOwnSupabaseProfile(token, userId, patch) {
     throw accountError(404, "プロフィールが見つかりません。ページを再読み込みしてください。", "PROFILE_NOT_FOUND");
   }
   return payload[0];
+}
+
+/** Resolve a public username through the canonical profile table. */
+export async function findSupabaseProfileByUsername(token, username) {
+  if (typeof token !== "string" || token.length > 8192 || token.split(".").length !== 3 ||
+      typeof username !== "string" || !/^[A-Za-z0-9_]{3,24}$/.test(username)) {
+    throw accountError(400, "ユーザーネームが正しくありません。", "INVALID_USERNAME");
+  }
+  const query = new URLSearchParams({
+    select: "id,username,display_name,kuro_id,avatar_url",
+    username: "ilike." + username,
+    limit: "1"
+  });
+  const response = await supabaseFetch("/rest/v1/profiles?" + query.toString(), token);
+  if (!response.ok) throw accountError(503, "共通プロフィールを確認できません。", "PROFILE_READ_UNAVAILABLE");
+  let rows;
+  try { rows = await response.json(); } catch (_) { rows = null; }
+  if (!Array.isArray(rows)) throw accountError(503, "共通プロフィールを読み取れませんでした。", "PROFILE_READ_INVALID_RESPONSE");
+  return rows[0] || null;
 }
