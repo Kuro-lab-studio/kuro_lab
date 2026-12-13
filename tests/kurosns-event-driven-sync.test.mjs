@@ -30,6 +30,10 @@ for (const [label, html] of clients) {
     assert.match(html, /else if\(view==='thread'\)jobs\.push\(loadThread\(\{silent:true,preserveScroll:true\}\)\)/);
     assert.match(html, /await Promise\.all\(jobs\)/);
     assert.doesNotMatch(html, /LIVE_SYNC_BASE_INTERVALS/);
+    assert.doesNotMatch(html, /if\(!items\.length\|\|!next\)break/);
+    assert.doesNotMatch(html, /if\(!incoming\.length\|\|!next\)break/);
     assert.match(html, /const cursor=latestEventCursor\(badgeNotificationCache\)\|\|\{after:"0",afterId:""\}/);
+    assert.match(html, /function resumeRealtime\(\)/);
+    assert.match(html, /syncActiveData\(\{reason:'realtime-connected'\}\)/);
   });
 }

@@ -3667,7 +3667,7 @@ async function syncNewFeedPosts(){
     const incoming=Array.isArray(response&&response.items)?response.items:[];
     incoming.forEach(insertRealtimePost);
     const next=response&&response.next;
-    if(!incoming.length||!next)break;
+    if(!next)break;
     nextCursor=next;
   }
   return true;
@@ -3683,7 +3683,7 @@ async function syncNewChatMessages(){
     const items=Array.isArray(response)?response:(response&&Array.isArray(response.items)?response.items:[]);
     items.forEach(message=>appendRealtimeChatMessage({type:'message',conversationId,group:!!conv.group,message}));
     const next=response&&response.next;
-    if(!items.length||!next)break;
+    if(!next)break;
     cursor=next;
   }
   return true;
@@ -3700,7 +3700,7 @@ async function syncNewCommunityMessages(){
     const items=Array.isArray(response)?response:(response&&Array.isArray(response.items)?response.items:[]);
     items.forEach(message=>appendRealtimeCommunityMessage({type:'community_message',channelId,message}));
     const next=response&&response.next;
-    if(!items.length||!next)break;
+    if(!next)break;
     cursor=next;
   }
   return true;
@@ -3715,7 +3715,7 @@ async function syncNewNotifications(){
     const items=Array.isArray(response)?response:(response&&Array.isArray(response.items)?response.items:[]);
     items.forEach(appendRealtimeNotification);
     const next=response&&response.next;
-    if(!items.length||!next)break;
+    if(!next)break;
     nextCursor=next;
   }
   return true;
@@ -4715,11 +4715,19 @@ async function startEvents(){
   }catch(error){console.warn('Realtime connection failed',error);es=null;scheduleEventsReconnect()}
   finally{eventsStarting=false}
 }
-addEventListener('online',()=>{
-  if(!es){eventsRetryDelay=1000;startEvents()}
-});
+function resumeRealtime(){
+  if(document.visibilityState==='hidden'||navigator.onLine===false)return;
+  if(realtimeConnected()){
+    syncActiveData({reason:'realtime-connected'}).catch(error=>console.warn('Realtime resume catch-up failed:',error));
+    return;
+  }
+  if(!es||es.readyState===WebSocket.CLOSED){
+    es=null;eventsRetryDelay=1000;startEvents();
+  }
+}
+addEventListener('online',resumeRealtime);
 document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'&&!es)startEvents();
+  if(document.visibilityState==='visible')resumeRealtime();
 });
 
 
