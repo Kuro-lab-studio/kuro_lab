@@ -360,6 +360,15 @@ window.addEventListener("message", async event => {
     try { event.source.postMessage(Object.assign({ type: "kuro-ai-opponent-response", requestId: requestId }, payload), "*"); }
     catch (error) { console.warn("[KURO AI relay] response postMessage failed:", error?.message || error); }
    };
+   // Stop new D1 AI matches without affecting human matchmaking or existing rooms.
+   if (msg.type === "kuro-ai-opponent-request") {
+    reply({ ok: false, error: "ai_disabled" });
+    return;
+   }
+   if (msg.type === "kuro-ai-opponent-status") {
+    reply({ ok: true, result: { ok: true, isHost: false, isMember: false, isWaiting: false, hasCapacity: false, enabled: false } });
+    return;
+   }
    const supportedGameIds = new Set([
     "2eb37847-1b7e-43e4-ad98-901d5b830ac4",
     "4ccccb72-d5db-4098-a7d4-1c28a0755e7b"
