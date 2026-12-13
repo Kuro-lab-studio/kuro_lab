@@ -19,3 +19,25 @@ test("migration admin handler rejects unsupported HTTP methods", async () => {
   );
   assert.equal(response.status, 405);
 });
+
+
+test("private market migration stays blocked until the exposed Turso token is revoked", async () => {
+  const untouchedDb = { prepare() { throw new Error("migration must not touch source D1 before revocation"); } };
+  assert.deepEqual(
+    await runKuroMarketTursoMigration({
+      KURO_BACKEND_DB: untouchedDb,
+      KURO_ADMIN_DB: untouchedDb,
+      TURSO_PUBLIC_READONLY_TOKEN: "",
+      KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED: "false"
+    }),
+    { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" }
+  );
+  assert.deepEqual(
+    await runKuroMarketTursoMigration({
+      KURO_BACKEND_DB: untouchedDb,
+      KURO_ADMIN_DB: untouchedDb,
+      TURSO_PUBLIC_READONLY_TOKEN: "still-present"
+    }),
+    { ok: false, status: "blocked", reason: "legacy_public_token_still_configured" }
+  );
+});
