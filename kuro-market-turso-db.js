@@ -293,13 +293,25 @@ async function marketTursoReady(env) {
 export async function getKuroMarketDb(env) {
   const d1 = env?.KURO_BACKEND_DB;
   if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN || !env?.TURSO_PRIVATE_DATA_KEY) return d1 || null;
-  if (await marketTursoReady(env)) return createKuroMarketTursoDb(env);
+  const status = await getKuroMarketMigrationStatus(env);
+  if (String(status?.status || "") === "verified" || env?.KURO_MARKET_DB_MODE === "turso") {
+    return createKuroMarketTursoDb(env);
+  }
+  if (["copying", "copied", "verification_failed"].includes(String(status?.status || ""))) {
+    return null;
+  }
   return d1 || null;
 }
 export async function getKuroMarketAuthDb(env) {
   const d1 = env?.KURO_ADMIN_DB;
   if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN || !env?.TURSO_PRIVATE_DATA_KEY) return d1 || null;
-  if (await marketTursoReady(env)) return createKuroMarketTursoDb(env);
+  const status = await getKuroMarketMigrationStatus(env);
+  if (String(status?.status || "") === "verified" || env?.KURO_MARKET_DB_MODE === "turso") {
+    return createKuroMarketTursoDb(env);
+  }
+  if (["copying", "copied", "verification_failed"].includes(String(status?.status || ""))) {
+    return null;
+  }
   return d1 || null;
 }
 export function getKuroMarketPrivateAccountRowColumns(row) {
