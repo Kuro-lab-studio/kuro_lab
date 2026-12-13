@@ -116,26 +116,16 @@ export function normalizeKuroAiSettings(input, fallback = defaultKuroAiSettings(
 
 export async function readKuroAiRuntimeSettings(database, env = {}) {
   if (!database) throw new Error("KURO_GAME_ONLINE_DB is not configured");
-  // Global hard stop: keep all KURO AI matchmaking and AI-seat joins disabled,
-  // regardless of persisted Admin settings or the legacy environment flag.
-  const fallback = defaultKuroAiSettings(false);
+  const fallback = defaultKuroAiSettings(env?.KURO_AI_ENABLED === "true");
   const row = await database.prepare(
     "SELECT settings_json FROM kuro_ai_runtime_settings WHERE config_id='global' LIMIT 1"
   ).first();
-  let parsed = {};
-  if (row && typeof row.settings_json === "string") {
-    try { parsed = JSON.parse(row.settings_json); } catch (_) {
-      throw new Error("KURO AI runtime settings are invalid JSON");
-    }
+  if (!row || typeof row.settings_json !== "string") return fallback;
+  let parsed;
+  try { parsed = JSON.parse(row.settings_json); } catch (_) {
+    throw new Error("KURO AI runtime settings are invalid JSON");
   }
-  const configured = normalizeKuroAiSettings(parsed, fallback);
-  return {
-    ...configured,
-    enabled: false,
-    // Do not interrupt AI turns in rooms that already exist; this only blocks new AI joins.
-    emergencyStop: false,
-    games: configured.games.map(game => ({ ...game, enabled: false, maxAiPerRoom: 0 })),
-  };
+  return normalizeKuroAiSettings(parsed, fallback);
 }
 
 export function getKuroAiGameSettings(settings, gameId) {
