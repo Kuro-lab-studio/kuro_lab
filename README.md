@@ -11,7 +11,7 @@ KURO Lab（KURO Lab / クロラボ）は、オリジナルのWebサービスや�
 - **KURO Toolbox** — 天気、ニュース、世界時計、為替・単位変換、RSS、サイト稼働状況をまとめた情報ツール集  
   https://kurolab.cc.cd/tools/
 - **KURO GAMES** — インストール不要で遊べる無料ブラウザゲームの一覧  
-  https://kurolab.cc.cd/games/
+  https://kurogame.cc.cd/
 
 
 ## サイト情報
