@@ -24,11 +24,59 @@ async function runTursoPipeline(url, token, requests) {
   if (failed) throw new Error(String(failed.error?.message || "Turso SQL operation failed").slice(0, 180));
   return payload.results;
 }
+let cachedPublicSnapshot = null;
+let cachedPublicSnapshotAt = 0;
+let publicSnapshotInflight = null;
+
+function hranaCellText(value) {
+  if (typeof value === "string") return value;
+  if (value && value.type === "text") return String(value.value || "");
+  return "";
+}
+
 export function getKuroMarketPublicConfig(env) {
-  const url = String(env?.TURSO_DATABASE_URL || "").trim();
-  const token = String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim();
-  if (!url || !token) return { ok: true, enabled: false };
-  return { ok: true, enabled: true, url: url.replace(/^libsql:/i, "https:"), token };
+  const enabled = Boolean(
+    String(env?.TURSO_DATABASE_URL || "").trim() &&
+    String(env?.TURSO_AUTH_TOKEN || "").trim()
+  );
+  // Never return a database URL or token to browsers.
+  return { ok: true, enabled, transport: "worker-cache" };
+}
+
+export async function readKuroMarketPublicSnapshot(env, options = {}) {
+  const force = options?.force === true;
+  const now = Date.now();
+  if (!force && cachedPublicSnapshot && now - cachedPublicSnapshotAt < 5000) {
+    return cachedPublicSnapshot;
+  }
+  if (!force && publicSnapshotInflight) return publicSnapshotInflight;
+
+  publicSnapshotInflight = (async () => {
+    const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
+    const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
+    if (!url || !token) throw new Error("Turso private connection is unavailable");
+    const results = await runTursoPipeline(url, token, [{
+      type: "execute",
+      stmt: {
+        sql: "SELECT payload FROM market_public_snapshot WHERE id = 1 LIMIT 1",
+        want_rows: true
+      }
+    }]);
+    const executed = results.find(item => item?.type === "ok" && item.response?.type === "execute");
+    const serialized = hranaCellText(executed?.response?.result?.rows?.[0]?.[0]);
+    if (!serialized) return null;
+    const snapshot = JSON.parse(serialized);
+    if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) return null;
+    cachedPublicSnapshot = snapshot;
+    cachedPublicSnapshotAt = Date.now();
+    return snapshot;
+  })();
+
+  try {
+    return await publicSnapshotInflight;
+  } finally {
+    publicSnapshotInflight = null;
+  }
 }
 export async function publishKuroMarketPublicSnapshot(env) {
   const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
