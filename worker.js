@@ -5,7 +5,7 @@ import { findKuroIpBan } from "./kuro-ip-utils.js";
 import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
 import { handleKuroMarketRequest, handleKuroMarketScheduledNews } from "./kuro-market-d1.js";
-import { getKuroMarketPublicConfig, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
+import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
@@ -5704,6 +5704,25 @@ export default {
           updatedAt: status?.updated_at || null
         }
       });
+    }
+
+    if (url.pathname === "/api/kuro-market/public-snapshot") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      try {
+        const snapshot = await readKuroMarketPublicSnapshot(env);
+        if (!snapshot) return json({ ok: false, error: "market_snapshot_unavailable" }, 503);
+        return new Response(JSON.stringify({ ok: true, snapshot }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=5, s-maxage=10, stale-while-revalidate=30",
+            "Vary": "Accept-Encoding"
+          }
+        });
+      } catch (error) {
+        console.error("KURO Market public snapshot read failed", String(error?.message || error).slice(0, 180));
+        return json({ ok: false, error: "market_snapshot_unavailable" }, 503);
+      }
     }
 
     if (url.pathname === "/api/kuro-market/public-config") {
