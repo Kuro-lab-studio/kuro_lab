@@ -31,7 +31,7 @@ test("homepage structured data identifies the website, organization and homepage
 
 test("homepage describes and links to the core KURO services", () => {
   assert.ok(home.includes("KURO Labで使えるサービス"));
-  for (const href of ["/games/", "/kurosns/", "/chat/", "/search/"]) {
+  for (const href of ["https://kurogame.cc.cd/", "/kurosns/", "/chat/", "/search/"]) {
     assert.ok(home.includes(`href="${href}"`), `missing service link: ${href}`);
   }
 });
