@@ -1288,9 +1288,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       const optional = totalShares > 0 ? [accountUpdate] : [];
       try {
         await guardedBatchWithOptional(db, required, optional);
-    }
-    } catch (error) {
-      throw Object.assign(new Error("株主の保有株数または会社データが同時に更新されました。再読み込みしてやり直してください。"), { status: 409 });
+      } catch (error) {
+        throw Object.assign(new Error("株主の保有株数または会社データが同時に更新されました。再読み込みしてやり直してください。"), { status: 409 });
+      }
     }
     await adminAudit(db, auth.user.id, "company_dividend", null, { symbol, perShare, total, totalShares });
     return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), total, totalShares, source: "cloudflare-d1" }, 200, origin);
@@ -3056,7 +3056,7 @@ export async function handleKuroMarketRequest(request, env) {
           };
           accountUpsert = existing
             ? await marketAccountPrepareUpdate(db, restoreRow, Number(existing.version))
-            : await marketAccountPrepareInsert({ ...restoreRow, version: 1 });
+            : await marketAccountPrepareInsert(db, { ...restoreRow, version: 1 });
         } else {
           accountUpsert = db.prepare(
             "INSERT INTO market_user_accounts (user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) " +
