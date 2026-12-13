@@ -132,6 +132,9 @@ async function withAuthFetch(run) {
     if (url.includes("/auth/v1/user")) {
       return new Response(JSON.stringify({ id: USER_ID, is_anonymous: false }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
+    if (url.includes("/rest/v1/account_suspensions?")) {
+      return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     throw new Error("Unexpected fetch: " + url);
   };
   try { return await run(); } finally { globalThis.fetch = previous; }
