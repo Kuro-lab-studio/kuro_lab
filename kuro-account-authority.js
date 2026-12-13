@@ -118,7 +118,7 @@ export async function updateOwnSupabaseProfile(token, userId, patch) {
       "Content-Type": "application/json",
       "Prefer": "return=representation"
     },
-    body: JSON.stringify(patch)
+    body: JSON.stringify({ ...patch, updated_at: new Date().toISOString() })
   });
   let payload = null;
   try { payload = await response.json(); } catch (_) {}
