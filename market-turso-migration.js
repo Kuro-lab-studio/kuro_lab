@@ -128,7 +128,7 @@ async function derivePrivateKeys(env) {
     master,
     { name: "AES-GCM", length: 256 },
     false,
-    ["encrypt"]
+    ["encrypt", "decrypt"]
   );
   const identityKey = await crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("account-pseudonymous-key") },
@@ -138,6 +138,21 @@ async function derivePrivateKeys(env) {
     ["sign"]
   );
   return { encryptionKey, identityKey };
+}
+function canonicalJson(value) {
+  if (value instanceof Uint8Array) return JSON.stringify({ __blob: bytesToBase64(value) });
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+async function decryptAccount(encryptedPayload, keys) {
+  const payload = base64ToBytes(encryptedPayload);
+  if (payload.byteLength < 29) throw new Error("Encrypted market account payload is invalid");
+  const iv = payload.slice(0, 12);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, keys.encryptionKey, payload.slice(12));
+  return JSON.parse(decoder.decode(plain));
 }
 async function encryptAccount(row, keys) {
   const userId = String(row?.user_id || "");
@@ -247,7 +262,7 @@ async function createDestinationIndexes(env, sourceDb, table) {
     await tursoExec(env, safeDdl);
   }
 }
-async function copyPage(env, sourceDb, table, cursor, limit, privateKeys) {
+async function copyPage(env, sourceDb, table, cursor, limit, privateKeys, verify = false) {
   const quotedName = safeTableName(table.name);
   const sourceResult = await sourceDb.prepare(
     "SELECT rowid AS __migration_rowid,* FROM " + quotedName +
@@ -255,14 +270,18 @@ async function copyPage(env, sourceDb, table, cursor, limit, privateKeys) {
   ).bind(cursor, limit).all();
   const rows = Array.isArray(sourceResult?.results) ? sourceResult.results : [];
   if (!rows.length) return { rows: 0, lastRowid: cursor };
-
   const requests = [];
+  const normalizedSourceRows = [];
+  const accountKeys = [];
+
   for (const sourceRow of rows) {
     const row = { ...sourceRow };
     const sourceRowid = Number(row.__migration_rowid);
     delete row.__migration_rowid;
+    normalizedSourceRows.push({ rowid: sourceRowid, row });
     if (table.name === "market_user_accounts") {
       const encrypted = await encryptAccount(row, privateKeys);
+      accountKeys.push(encrypted.userKey);
       requests.push({
         type: "execute",
         stmt: {
@@ -284,18 +303,59 @@ async function copyPage(env, sourceDb, table, cursor, limit, privateKeys) {
     } else {
       const columns = Object.keys(row);
       if (!columns.length) continue;
-      const placeholders = columns.map(() => "?").join(",");
+      const placeholders = ["?"].concat(columns.map(() => "?")).join(",");
+      const insertColumns = ["rowid", ...columns].map(column => '"' + column.replace(/"/g, '""') + '"').join(",");
       requests.push({
         type: "execute",
         stmt: {
-          sql: "INSERT OR REPLACE INTO " + quotedName + "(" + columns.map(column => '"' + column.replace(/"/g, '""') + '"').join(",") + ") VALUES(" + placeholders + ")",
-          args: columns.map(column => hranaValue(row[column])),
+          sql: "INSERT OR REPLACE INTO " + quotedName + "(" + insertColumns + ") VALUES(" + placeholders + ")",
+          args: [hranaValue(sourceRowid), ...columns.map(column => hranaValue(row[column]))],
           want_rows: false
         }
       });
     }
   }
   if (requests.length) await tursoPipeline(env, requests);
+
+  if (verify) {
+    if (table.name === "market_user_accounts") {
+      const placeholders = accountKeys.map(() => "?").join(",");
+      const targetRows = await tursoRows(env,
+        "SELECT user_key,encrypted_payload FROM " + PRIVATE_VAULT_TABLE + " WHERE user_key IN (" + placeholders + ")",
+        accountKeys
+      );
+      const targetByKey = new Map(targetRows.map(row => [String(row.user_key), row.encrypted_payload]));
+      for (const item of normalizedSourceRows) {
+        const encrypted = await encryptAccount(item.row, privateKeys);
+        const saved = targetByKey.get(encrypted.userKey);
+        if (!saved) throw new Error("Encrypted account row missing after copy");
+        const decoded = await decryptAccount(saved, privateKeys);
+        if (canonicalJson(decoded) !== canonicalJson(item.row)) {
+          throw new Error("Encrypted account row verification failed");
+        }
+      }
+    } else {
+      const first = normalizedSourceRows[0].rowid;
+      const last = normalizedSourceRows[normalizedSourceRows.length - 1].rowid;
+      const targetRows = await tursoRows(env,
+        "SELECT rowid AS __migration_rowid,* FROM " + quotedName +
+        " WHERE rowid>=? AND rowid<=? ORDER BY rowid ASC",
+        [first, last]
+      );
+      if (targetRows.length !== normalizedSourceRows.length) {
+        throw new Error("Row page verification count mismatch for " + table.name);
+      }
+      for (let index = 0; index < normalizedSourceRows.length; index++) {
+        const target = { ...targetRows[index] };
+        const targetRowid = Number(target.__migration_rowid);
+        delete target.__migration_rowid;
+        const source = normalizedSourceRows[index];
+        if (targetRowid !== source.rowid || canonicalJson(target) !== canonicalJson(source.row)) {
+          throw new Error("Row content verification failed for " + table.name + " at rowid " + source.rowid);
+        }
+      }
+    }
+  }
   return { rows: rows.length, lastRowid: Number(rows[rows.length - 1].__migration_rowid) || cursor };
 }
 async function countRows(env, sourceDb, table) {
