@@ -4245,7 +4245,13 @@ function handleRealtimeEvent(raw){
   }else if(event.type==='group_removed'){
     if(conv&&String(conv.id)===String(event.groupId)){clearSelectedConversation();$('#view-chat').classList.remove('convopen');toast('グループから削除されました')}
     loadConvs({preserveScroll:true}).catch(error=>console.warn('グループ一覧の更新に失敗しました',error));
-  }else if(event.type==='community_message')appendRealtimeCommunityMessage(event);
+  }else if(event.type==='community_message'){
+    appendRealtimeCommunityMessage(event);
+    const systemType=String(event.message&&event.message.systemEvent&&event.message.systemEvent.type||'');
+    if(String(C.cid||'')===String(event.communityId||'')&&['member_role_changed','role_updated','role_deleted','role_created','owner_transferred','member_removed','member_banned','member_left','member_joined','member_added'].includes(systemType)){
+      loadMembers({silent:true}).catch(error=>console.warn('コミュニティメンバー情報のイベント更新に失敗しました',error));
+    }
+  }
 }
 let es=null,eventsRetryTimer=null,eventsHeartbeatTimer=null,eventsLastPongAt=0,eventsRetryDelay=1000,eventsManuallyStopped=false;
 function scheduleEventsReconnect(){
