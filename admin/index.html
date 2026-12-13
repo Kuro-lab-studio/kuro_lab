@@ -1439,6 +1439,7 @@
   <div id="snsRepliesPanel" class="list" hidden><div class="empty">読み込み中…</div></div>
   <div id="snsUsersPanel" class="list" hidden><div class="empty">読み込み中…</div></div>
   <div id="snsChatPanel" class="list" hidden><div class="empty">読み込み中…</div></div>
+  <div class="sns-load-more-row" style="display:flex;justify-content:center;padding:14px"><button class="btn" id="snsLoadMore" type="button" hidden>次の50件を読み込む</button></div>
   <div id="snsAnalyticsPanel" class="list" hidden>
    <div class="analytics-intro">
     <div><strong>KURO SNS インサイト</strong><small>投稿・返信・フォローなどの動きを期間別に分析します。</small></div>
@@ -1457,7 +1458,6 @@
      <div class="analytics-legend">
       <span><i class="analytics-dot" style="background:#55b5f2"></i>投稿</span>
       <span><i class="analytics-dot" style="background:#a78bfa"></i>返信</span>
-      <span><i class="analytics-dot" style="background:#55cda5"></i>公開チャット</span>
      </div>
      <svg id="snsActivityChart" class="analytics-chart" viewBox="0 0 900 250" role="img" aria-label="日別アクティビティの折れ線グラフ"></svg>
      <div id="analyticsSummaryText" class="analytics-sub"></div>
@@ -1526,6 +1526,9 @@ let opsUserDetailId=null,opsUserDetailData=null;
 let opsLogEntries=[],opsLogPaused=false,opsLogFilter="all",opsLogSeenKeys=new Set();
 let snsProfiles=[],snsPosts=[],snsReplies=[],snsChatMessages=[],snsTab="posts",snsUserFilterId=null,refreshTimer=null;
 let snsRealtimeChannel=null,snsReloadTimer=null,analyticsRefreshTimer=null,snsLikesTotal=0,snsFollowsTotal=0;
+let snsProfilesCount=0,snsChatCount=0,snsProfilesOffset=0,snsChatOffset=0,snsPostsOffset=0,snsRepliesOffset=0;
+let snsProfilesMore=false,snsChatMore=false,snsPostsMore=false,snsRepliesMore=false,snsLoadingMore=false;
+let opsReadCache=new Map(),opsReadInFlight=new Map(),opsCacheUserId=";
 const labels={pending:"未対応",reviewing:"確認中",done:"対応済み"};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const date=s=>new Intl.DateTimeFormat("ja-JP",{dateStyle:"medium",timeStyle:"short"}).format(new Date(s));
@@ -1614,70 +1617,42 @@ function subscribe(){
  }).subscribe(s=>{$("#connection").textContent=s==="SUBSCRIBED"?"リアルタイム接続中":"再接続待機中";});
 }
 
-async function fetchAllAdminRows(makeQuery,pageSize=1000,maxRows=100000){
- const all=[];let total=null,offset=0,truncated=false;
- while(offset<maxRows){
-  const {data,error,count}=await makeQuery().range(offset,Math.min(offset+pageSize,maxRows)-1);
-  if(error)throw error;
-  if(total===null&&Number.isFinite(count))total=count;
-  const page=data||[];all.push(...page);
-  if(page.length<pageSize)break;
-  offset+=page.length;
-  if(offset>=maxRows)truncated=total===null||total>all.length;
- }
- return {data:all,count:total??all.length,truncated};
-}
-async function fetchD1AdminSnsSummary(){
- const session=await db.auth.getSession();
- if(session?.error)throw session.error;
- const token=session?.data?.session?.access_token;
- if(!token)throw new Error("管理者ログインが必要です。");
- const response=await fetch("/api/kuro-d1/sns-posts?action=admin-sns-summary",{
-  method:"GET",credentials:"same-origin",cache:"no-store",
-  headers:{Authorization:"Bearer "+token,Accept:"application/json"}
- });
- const payload=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(payload?.error||"Cloudflare D1からSNS管理データを取得できませんでした。");
- return payload;
+async function fetchD1AdminSnsSummary(options={}){
+ const session=await db.auth.getSession();if(session?.error)throw session.error;
+ const token=session?.data?.session?.access_token;if(!token)throw new Error("管理者ログインが必要です。");
+ const params=new URLSearchParams({action:"admin-sns-summary",limit:String(Math.max(1,Math.min(100,Number(options.limit)||50))),posts_offset:String(Math.max(0,Number(options.posts_offset)||0)),replies_offset:String(Math.max(0,Number(options.replies_offset)||0))});
+ const response=await fetch("/api/kuro-d1/sns-posts?"+params.toString(),{method:"GET",credentials:"same-origin",cache:"no-store",headers:{Authorization:"Bearer "+token,Accept:"application/json"}});
+ const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload?.error||"Cloudflare D1からSNS管理データを取得できませんでした。");return payload;
 }
 async function fetchD1AdminSnsActivity(since){
- const session=await db.auth.getSession();
- if(session?.error)throw session.error;
- const token=session?.data?.session?.access_token;
- if(!token)throw new Error("管理者ログインが必要です。");
+ const session=await db.auth.getSession();if(session?.error)throw session.error;
+ const token=session?.data?.session?.access_token;if(!token)throw new Error("管理者ログインが必要です。");
  const params=new URLSearchParams({action:"admin-activity",since});
- const response=await fetch("/api/kuro-d1/sns-posts?"+params.toString(),{
-  method:"GET",credentials:"same-origin",cache:"no-store",
-  headers:{Authorization:"Bearer "+token,Accept:"application/json"}
- });
- const payload=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(payload?.error||"Cloudflare D1からSNS集計を取得できませんでした。");
- return payload;
+ const response=await fetch("/api/kuro-d1/sns-posts?"+params.toString(),{method:"GET",credentials:"same-origin",cache:"no-store",headers:{Authorization:"Bearer "+token,Accept:"application/json"}});
+ const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload?.error||"Cloudflare D1からSNS集計を取得できませんでした。");return payload;
 }
 async function loadSns(){
+ if(activeProduct!=="sns"||document.visibilityState==="hidden")return;
  const panels=["#snsPostsPanel","#snsRepliesPanel","#snsUsersPanel","#snsChatPanel"];
  panels.forEach(s=>$(s).innerHTML='<div class="empty">読み込み中…</div>');
  try{
-  const [profiles,chats,d1Sns,follows]=await Promise.all([
-   fetchAllAdminRows(()=>db.from("profiles").select("id,username,display_name,bio,avatar_url,created_at",{count:"exact"}).order("created_at",{ascending:false})),
-   fetchAllAdminRows(()=>db.from("public_chat_messages").select("id,nickname,content,created_at",{count:"exact"}).order("created_at",{ascending:false})),
-   fetchD1AdminSnsSummary(),
-   db.from("follows").select("follower_id",{count:"exact",head:true})
+  const [profilesPage,chatsPage,d1Sns,follows,profileCount,chatCount]=await Promise.all([
+   db.from("profiles").select("id,username,display_name,bio,avatar_url,created_at").order("created_at",{ascending:false}).range(0,49),
+   db.from("public_chat_messages").select("id,nickname,content,created_at").order("created_at",{ascending:false}).range(0,49),
+   fetchD1AdminSnsSummary({limit:50}),
+   db.from("follows").select("follower_id",{count:"exact",head:true}),
+   db.from("profiles").select("id",{count:"exact",head:true}),
+   db.from("public_chat_messages").select("id",{count:"exact",head:true})
   ]);
-  const posts={data:Array.isArray(d1Sns.posts)?d1Sns.posts:[],count:Number(d1Sns.post_count||0),truncated:!!d1Sns.posts_truncated};
-  const replies={data:Array.isArray(d1Sns.replies)?d1Sns.replies:[],count:Number(d1Sns.reply_count||0),truncated:!!d1Sns.replies_truncated};
-  snsProfiles=profiles.data;snsPosts=posts.data;snsReplies=replies.data;snsChatMessages=chats.data;
+  for(const result of [profilesPage,chatsPage,follows,profileCount,chatCount])if(result.error)throw result.error;
+  snsProfiles=profilesPage.data||[];snsChatMessages=chatsPage.data||[];snsPosts=Array.isArray(d1Sns.posts)?d1Sns.posts:[];snsReplies=Array.isArray(d1Sns.replies)?d1Sns.replies:[];
+  snsProfilesCount=Number(profileCount.count||0);snsChatCount=Number(chatCount.count||0);
+  snsProfilesOffset=snsProfiles.length;snsChatOffset=snsChatMessages.length;snsPostsOffset=snsPosts.length;snsRepliesOffset=snsReplies.length;
+  snsProfilesMore=snsProfilesOffset<snsProfilesCount;snsChatMore=snsChatOffset<snsChatCount;snsPostsMore=d1Sns.posts_has_more===true;snsRepliesMore=d1Sns.replies_has_more===true;
   snsLikesTotal=Number(d1Sns.likes_total||0);snsFollowsTotal=follows.count||0;
-  $("#snsUsersCount").textContent=profiles.count;$("#snsPostsCount").textContent=posts.count;
-  $("#snsRepliesCount").textContent=replies.count;$("#snsChatCount").textContent=chats.count;
-  $("#snsLikesCount").textContent=snsLikesTotal;$("#snsFollowsCount").textContent=snsFollowsTotal;
-  $("#snsConnection").textContent=[profiles,posts,replies,chats].some(x=>x.truncated)?"安全上限まで表示":"全データ取得済み（投稿・返信・いいねはD1）";
-  renderSns();
- }catch(error){
-  const message=esc(error.message||"読み込みに失敗しました。");
-  panels.forEach(s=>$(s).innerHTML='<div class="error">読み込みに失敗しました：'+message+'</div>');
-  $("#snsConnection").textContent="通信エラー";
- }
+  $("#snsUsersCount").textContent=snsProfilesCount;$("#snsPostsCount").textContent=Number(d1Sns.post_count||0);$("#snsRepliesCount").textContent=Number(d1Sns.reply_count||0);$("#snsChatCount").textContent=snsChatCount;$("#snsLikesCount").textContent=snsLikesTotal;$("#snsFollowsCount").textContent=snsFollowsTotal;
+  $("#snsConnection").textContent="最新50件を表示 · 続きは必要時に読み込み";renderSns();
+ }catch(error){const message=esc(error.message||"読み込みに失敗しました。");panels.forEach(s=>$(s).innerHTML='<div class="error">読み込みに失敗しました：'+message+'</div>');$("#snsConnection").textContent="通信エラー";}
 }
 
 function analyticsDateKey(value){
@@ -1685,89 +1660,38 @@ function analyticsDateKey(value){
  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 }
 async function loadAnalytics(){
- const days=Number($("#snsAnalyticsRange").value)||14;
- const start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()-(days-1));
- const since=start.toISOString();
- $("#snsAnalyticsUpdated").textContent="集計中…";
- let profiles,follows,chats,snsActivity;
+ if(activeProduct!=="sns"||snsTab!=="analytics"||document.visibilityState==="hidden")return;
+ const days=Number($("#snsAnalyticsRange").value)||14,start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()-(days-1));
+ const since=start.toISOString();$("#snsAnalyticsUpdated").textContent="集計中…";
  try{
-  [profiles,snsActivity,follows,chats]=await Promise.all([
-   fetchAllAdminRows(()=>db.from("profiles").select("id,created_at",{count:"exact"}).gte("created_at",since).order("created_at",{ascending:true})),
-   fetchD1AdminSnsActivity(since),
-   fetchAllAdminRows(()=>db.from("follows").select("follower_id,created_at",{count:"exact"}).gte("created_at",since).order("created_at",{ascending:true})),
-   fetchAllAdminRows(()=>db.from("public_chat_messages").select("id,created_at",{count:"exact"}).gte("created_at",since).order("created_at",{ascending:true}))
+  const [activity,profilesResult,followsResult,chatsResult]=await Promise.all([
+   fetchD1AdminSnsActivity(since),db.from("profiles").select("id",{count:"exact",head:true}).gte("created_at",since),
+   db.from("follows").select("follower_id",{count:"exact",head:true}).gte("created_at",since),
+   db.from("public_chat_messages").select("id",{count:"exact",head:true}).gte("created_at",since)
   ]);
- }catch(error){
-  $("#snsAnalyticsUpdated").textContent="集計に失敗";
-  $("#snsActivityChart").innerHTML='<text x="30" y="110">データを取得できませんでした：'+esc(error.message)+'</text>';
-  return;
- }
- const data=[
-  profiles.data,
-  Array.isArray(snsActivity.posts)?snsActivity.posts:[],
-  Array.isArray(snsActivity.replies)?snsActivity.replies:[],
-  [],
-  follows.data,
-  chats.data
- ];
- const totals=[
-  profiles.count,
-  Number(snsActivity.posts_in_range||0),
-  Number(snsActivity.replies_in_range||0),
-  Number(snsActivity.likes_in_range||0),
-  follows.count,
-  chats.count
- ];
- $("#analyticsNewUsers").textContent=totals[0];
- $("#analyticsPosts").textContent=totals[1];
- $("#analyticsReplies").textContent=totals[2];
- $("#analyticsLikes").textContent=totals[3];
- const datePoints=Array.from({length:days},(_,i)=>{
-  const d=new Date(start);d.setDate(start.getDate()+i);
-  return {key:analyticsDateKey(d),label:d.toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"}),posts:0,replies:0,chat:0};
- });
- const byDay=new Map(datePoints.map(p=>[p.key,p]));
- for(const r of data[1]){const p=byDay.get(analyticsDateKey(r.created_at));if(p)p.posts++;}
- for(const r of data[2]){const p=byDay.get(analyticsDateKey(r.created_at));if(p)p.replies++;}
- for(const r of data[5]){const p=byDay.get(analyticsDateKey(r.created_at));if(p)p.chat++;}
- const series=[{key:"posts",css:"series-posts"},{key:"replies",css:"series-replies"},{key:"chat",css:"series-chat"}];
- const max=Math.max(1,...datePoints.flatMap(p=>series.map(s=>p[s.key])));
- const left=48,right=16,top=18,bottom=38,width=900,height=250,plotW=width-left-right,plotH=height-top-bottom;
- const x=i=>left+(datePoints.length===1?0:i*plotW/(datePoints.length-1));
- const y=v=>top+plotH-(v/max)*plotH;
- let svg="";
- for(let i=0;i<=4;i++){
-  const val=Math.round(max*i/4),yy=y(val);
-  svg+='<line class="gridline" x1="'+left+'" y1="'+yy+'" x2="'+(width-right)+'" y2="'+yy+'"></line><text x="'+(left-10)+'" y="'+(yy+4)+'" text-anchor="end">'+val+'</text>';
- }
- for(const s of series){
-  const path=datePoints.map((p,i)=>(i===0?"M":"L")+x(i).toFixed(1)+","+y(p[s.key]).toFixed(1)).join(" ");
-  svg+='<path class="'+s.css+'" d="'+path+'"></path>';
-  if(datePoints.length<=30)datePoints.forEach((p,i)=>{svg+='<circle cx="'+x(i).toFixed(1)+'" cy="'+y(p[s.key]).toFixed(1)+'" r="3" fill="'+(s.key==="posts"?"#55b5f2":s.key==="replies"?"#a78bfa":"#55cda5")+'"></circle>';});
- }
- const labelIndexes=[0,Math.round((days-1)*.25),Math.round((days-1)*.5),Math.round((days-1)*.75),days-1];
- [...new Set(labelIndexes)].forEach(i=>{const p=datePoints[i];if(p)svg+='<text x="'+x(i)+'" y="'+(height-10)+'" text-anchor="middle">'+p.label+'</text>';});
- $("#snsActivityChart").innerHTML=svg;
- $("#analyticsChartSubtitle").textContent=days+"日間の日別投稿・返信・公開チャット";
- const hashtagCounts=new Map();
- snsPosts.forEach(p=>(p.hashtags||[]).forEach(tag=>{const t=String(tag).replace(/^#/,"").trim();if(t)hashtagCounts.set(t,(hashtagCounts.get(t)||0)+1);}));
- const tagList=[...hashtagCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,6);
- $("#snsTopHashtags").innerHTML=tagList.length?tagList.map(([tag,n])=>'<li><span>#'+esc(tag)+'</span><b>'+n+'</b></li>').join(""):'<li class="analytics-empty">まだ集計できるタグがありません。</li>';
- const users=new Map();
- snsPosts.forEach(p=>users.set(p.user_id,(users.get(p.user_id)||0)+1));
- const topUsers=[...users.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5);
- $("#snsTopContributors").innerHTML=topUsers.length?topUsers.map(([id,n])=>{
-  const profile=snsProfiles.find(p=>p.id===id);
-  return '<li><span>'+esc(profile?.display_name||profile?.username||"利用者")+(profile?.username?' <small>@'+esc(profile.username)+'</small>':'')+'</span><b>'+n+'</b></li>';
- }).join(""):'<li class="analytics-empty">投稿データがありません。</li>';
- const postTotal=Number($("#snsPostsCount").textContent)||0;
- $("#snsEngagement").textContent=postTotal?((snsLikesTotal+(Number($("#snsRepliesCount").textContent)||0))/postTotal).toFixed(2):"—";
- const sums=datePoints.reduce((a,p)=>({posts:a.posts+p.posts,replies:a.replies+p.replies,chat:a.chat+p.chat}),{posts:0,replies:0,chat:0});
- $("#analyticsSummaryText").textContent="期間内の合計：投稿 "+totals[1]+" 件／返信 "+totals[2]+" 件／いいね "+totals[3]+" 件／フォロー "+totals[4]+" 件／公開チャット "+totals[5]+" 件";
- const capped=results.some(q=>q.truncated);
- $("#analyticsDataNote").textContent=capped?"データ量が非常に多いため、安全上限まで取得しました。全件ではない可能性があります。":"選択期間の全データをページ分割して集計しています。人気タグ・投稿者ランキングも取得済み投稿全体が対象です。";
- $("#snsAnalyticsUpdated").textContent="最終更新："+new Date().toLocaleTimeString("ja-JP");
+  for(const result of [profilesResult,followsResult,chatsResult])if(result.error)throw result.error;
+  const topContributors=Array.isArray(activity.top_contributors)?activity.top_contributors:[],ids=topContributors.map(x=>x.user_id).filter(Boolean);
+  let contributorProfiles=[];if(ids.length){const result=await db.from("profiles").select("id,username,display_name").in("id",ids);if(result.error)throw result.error;contributorProfiles=result.data||[];}
+  const profileById=new Map(contributorProfiles.map(x=>[x.id,x]));
+  const totals={users:Number(profilesResult.count||0),posts:Number(activity.posts_in_range||0),replies:Number(activity.replies_in_range||0),likes:Number(activity.likes_in_range||0),follows:Number(followsResult.count||0),chat:Number(chatsResult.count||0)};
+  $("#analyticsNewUsers").textContent=totals.users.toLocaleString("ja-JP");$("#analyticsPosts").textContent=totals.posts.toLocaleString("ja-JP");$("#analyticsReplies").textContent=totals.replies.toLocaleString("ja-JP");$("#analyticsLikes").textContent=totals.likes.toLocaleString("ja-JP");
+  const points=Array.from({length:days},(_,n)=>{const d=new Date(start);d.setDate(start.getDate()+n);return {key:analyticsDateKey(d),label:d.toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"}),posts:0,replies:0};});
+  const byDate=new Map(points.map(x=>[x.key,x]));(activity.daily||[]).forEach(row=>{const p=byDate.get(String(row.date||""));if(p){p.posts=Number(row.posts||0);p.replies=Number(row.replies||0);}});
+  const series=[{key:"posts",css:"series-posts"},{key:"replies",css:"series-replies"}],max=Math.max(1,...points.flatMap(p=>series.map(x=>p[x.key])));
+  const left=48,right=16,top=18,bottom=38,width=900,height=250,pw=width-left-right,ph=height-top-bottom,x=n=>left+(points.length===1?0:n*pw/(points.length-1)),y=v=>top+ph-(v/max)*ph;
+  let svg="";for(let n=0;n<=4;n++){const v=Math.round(max*n/4),yy=y(v);svg+='<line class="gridline" x1="'+left+'" y1="'+yy+'" x2="'+(width-right)+'" y2="'+yy+'"></line><text x="'+(left-10)+'" y="'+(yy+4)+'" text-anchor="end">'+v+'</text>';}
+  for(const item of series){const path=points.map((p,n)=>(n?"L":"M")+x(n).toFixed(1)+","+y(p[item.key]).toFixed(1)).join(" ");svg+='<path class="'+item.css+'" d="'+path+'"></path>';if(points.length<=30)points.forEach((p,n)=>{svg+='<circle cx="'+x(n).toFixed(1)+'" cy="'+y(p[item.key]).toFixed(1)+'" r="3" fill="'+(item.key==="posts"?"#55b5f2":"#a78bfa")+'"></circle>';});}
+  [...new Set([0,Math.round((days-1)*.25),Math.round((days-1)*.5),Math.round((days-1)*.75),days-1])].forEach(n=>{const p=points[n];if(p)svg+='<text x="'+x(n)+'" y="'+(height-10)+'" text-anchor="middle">'+p.label+'</text>';});
+  $("#snsActivityChart").innerHTML=svg;$("#analyticsChartSubtitle").textContent=days+"日間の日別投稿・返信（Cloudflare D1集計）";
+  const tags=Array.isArray(activity.top_hashtags)?activity.top_hashtags:[];$("#snsTopHashtags").innerHTML=tags.length?tags.map(x=>'<li><span>#'+esc(x.tag)+'</span><b>'+Number(x.count||0).toLocaleString("ja-JP")+'</b></li>').join(""):'<li class="analytics-empty">まだ集計できるタグがありません。</li>';
+  $("#snsTopContributors").innerHTML=topContributors.length?topContributors.map(x=>{const p=profileById.get(x.user_id);return '<li><span>'+esc(p?.display_name||p?.username||"利用者")+(p?.username?' <small>@'+esc(p.username)+'</small>':'')+'</span><b>'+Number(x.count||0).toLocaleString("ja-JP")+'</b></li>';}).join(""):'<li class="analytics-empty">投稿データがありません。</li>';
+  const totalPosts=Number($("#snsPostsCount").textContent)||Number(activity.post_count||0);$("#snsEngagement").textContent=totalPosts?((snsLikesTotal+Number(activity.reply_count||0))/totalPosts).toFixed(2):"—";
+  $("#analyticsSummaryText").textContent="期間内の合計：新規登録 "+totals.users+" 人／投稿 "+totals.posts+" 件／返信 "+totals.replies+" 件／いいね "+totals.likes+" 件／フォロー "+totals.follows+" 件／公開チャット "+totals.chat+" 件";
+  $("#analyticsDataNote").textContent="日別投稿・返信、人気ハッシュタグ、投稿者ランキングはCloudflare D1上で集計済み。ブラウザーには集計値と上位5件のみ転送します。";
+  $("#snsAnalyticsUpdated").textContent="最終更新："+new Date().toLocaleTimeString("ja-JP");
+ }catch(error){$("#snsAnalyticsUpdated").textContent="集計に失敗";$("#snsActivityChart").innerHTML='<text x="30" y="110">データを取得できませんでした：'+esc(error.message)+'</text>';}
 }
+
 function stopSnsRealtime(){
  if(snsRealtimeChannel){db.removeChannel(snsRealtimeChannel);snsRealtimeChannel=null;}
  if(snsReloadTimer){clearTimeout(snsReloadTimer);snsReloadTimer=null;}
@@ -1783,7 +1707,7 @@ function queueSnsRealtimeRefresh(){
 function startSnsRealtime(){
  stopSnsRealtime();
  if(mode==="cloudflare"){
-  $("#snsConnection").textContent="Cloudflare版・15秒ごとに自動同期";
+  $("#snsConnection").textContent="Cloudflare版・5分ごとに必要項目のみ更新";"
   return;
  }
  const channel=db.channel("kuro-sns-admin-live");
@@ -1835,7 +1759,27 @@ function renderSns(){
   const shown=snsChatMessages.filter(r=>!query||[r.nickname,r.content].join(" ").toLowerCase().includes(query));
   $("#snsChatPanel").innerHTML=shown.length?shown.map(r=>'<article class="item"><div><div class="meta"><strong>'+esc(r.nickname)+'</strong><span>'+esc(date(r.created_at))+'</span></div><p class="sns-text">'+esc(r.content)+'</p></div><div class="sns-actions"><button class="btn" data-sns-delete="chat" data-id="'+esc(r.id)+'">メッセージを削除</button></div></article>').join(""):'<div class="empty">該当する公開チャットはありません。</div>';
  }
+ updateSnsLoadMoreButton();
 }
+function updateSnsLoadMoreButton(){const b=$("#snsLoadMore");if(!b)return;b.hidden=!(snsProfilesMore||snsPostsMore||snsRepliesMore||snsChatMore);b.disabled=snsLoadingMore;b.textContent=snsLoadingMore?"読み込み中…":"次の50件を読み込む";}
+async function loadMoreSns(){
+ if(snsLoadingMore||activeProduct!=="sns"||document.visibilityState==="hidden")return;
+ snsLoadingMore=true;updateSnsLoadMoreButton();
+ try{
+  const jobs=[];
+  if(snsProfilesMore)jobs.push(db.from("profiles").select("id,username,display_name,bio,avatar_url,created_at").order("created_at",{ascending:false}).range(snsProfilesOffset,snsProfilesOffset+49).then(result=>({kind:"profiles",result})));
+  if(snsChatMore)jobs.push(db.from("public_chat_messages").select("id,nickname,content,created_at").order("created_at",{ascending:false}).range(snsChatOffset,snsChatOffset+49).then(result=>({kind:"chat",result})));
+  if(snsPostsMore||snsRepliesMore)jobs.push(fetchD1AdminSnsSummary({limit:50,posts_offset:snsPostsOffset,replies_offset:snsRepliesOffset}).then(result=>({kind:"d1",result})));
+  for(const item of await Promise.all(jobs)){if(item.result.error)throw item.result.error;
+   if(item.kind==="profiles"){const a=item.result.data||[];snsProfiles.push(...a);snsProfilesOffset+=a.length;snsProfilesMore=snsProfilesOffset<snsProfilesCount;}
+   else if(item.kind==="chat"){const a=item.result.data||[];snsChatMessages.push(...a);snsChatOffset+=a.length;snsChatMore=snsChatOffset<snsChatCount;}
+   else{const d=item.result,p=d.posts||[],r=d.replies||[];snsPosts.push(...p);snsReplies.push(...r);snsPostsOffset+=p.length;snsRepliesOffset+=r.length;snsPostsMore=d.posts_has_more===true;snsRepliesMore=d.replies_has_more===true;}
+  }
+  $("#snsConnection").textContent="表示中：利用者 "+snsProfiles.length+"/"+snsProfilesCount+" · 公開チャット "+snsChatMessages.length+"/"+snsChatCount+" · 投稿 "+snsPosts.length+" · 返信 "+snsReplies.length;renderSns();
+ }catch(error){$("#snsConnection").textContent="追加取得失敗："+(error.message||"通信エラー");}
+ finally{snsLoadingMore=false;updateSnsLoadMoreButton();}
+}
+
 async function deleteSnsItem(type,id,button){
  const config={
   post:{table:"posts",label:"投稿",list:snsPosts},
@@ -2786,11 +2730,13 @@ function setOpsView(view){
  if(view==="analytics")loadOpsAnalytics();
  if(view==="logs")loadOpsLogs(true);
 }
+const opsReadTtl=new Map([["get_admin_overview",300000],["get_usage_analytics",300000],["get_realtime_monitor",60000],["get_user_economy_detail",120000],["get_coin_user_detail",120000],["list_users",60000]]);
+function opsClone(value){try{return structuredClone(value);}catch(_){return value;}}
 async function opsInvoke(body){
- const {data,error}=await db.functions.invoke("admin-console",{body});
- if(error)throw error;
- if(data?.error)throw new Error(data.error);
- return data;
+ const action=String(body?.action||""),ttl=opsReadTtl.get(action)||0,key=ttl?action+":"+JSON.stringify(Object.keys(body||{}).sort().map(name=>[name,body[name]]))+":"+opsCacheUserId:"";
+ if(key){const cached=opsReadCache.get(key);if(cached&&cached.expiresAt>Date.now())return opsClone(cached.value);if(cached)opsReadCache.delete(key);if(opsReadInFlight.has(key))return opsClone(await opsReadInFlight.get(key));}
+ const request=(async()=>{const {data,error}=await db.functions.invoke("admin-console",{body});if(error)throw error;if(data?.error)throw new Error(data.error);if(key){opsReadCache.set(key,{expiresAt:Date.now()+ttl,value:data});if(opsReadCache.size>40){const first=opsReadCache.keys().next().value;if(first)opsReadCache.delete(first);}}return data;})();
+ if(key)opsReadInFlight.set(key,request);try{return opsClone(await request);}finally{if(key)opsReadInFlight.delete(key);}
 }
 async function opsAdminContentInvoke(body){
  const {data:sessionData,error:sessionError}=await db.auth.getSession();
@@ -4159,28 +4105,27 @@ async function loadOpsUserErrors(event){
 }
 
 function startAdminPolling(){
- if(refreshTimer)clearInterval(refreshTimer);
- const interval=activeProduct==="ops"&&opsView==="logs"?5000:(activeProduct==="ops"&&opsView==="realtime"?15000:(activeProduct==="ops"&&opsView==="overview"?300000:(activeProduct==="sns"&&mode==="cloudflare"?15000:45000)));
+ if(refreshTimer)clearInterval(refreshTimer);refreshTimer=null;
+ if($("#appView").hidden||document.visibilityState!=="visible")return;
  refreshTimer=setInterval(()=>{
-  if($("#appView").hidden)return;
+  if($("#appView").hidden||document.visibilityState!=="visible")return;
   if(activeProduct==="lab")load();
-  else if(activeProduct==="sns"){
-   loadSns();loadSnsAnnouncements();
-   if(snsTab==="analytics")loadAnalytics();
-  }else if(activeProduct==="ops"){
+  else if(activeProduct==="sns"){if(snsTab==="analytics")loadAnalytics();else loadSns();loadSnsAnnouncements();}
+  else if(activeProduct==="ops"){
    if(opsView==="overview")loadOpsOverview();
    else if(opsView==="users")loadOpsUsers();
    else if(opsView==="audit")loadOpsAudit();
    else if(opsView==="announcements")loadOpsAnnouncements();
    else if(opsView==="messages")loadOpsMessages();
    else if(opsView==="flags")loadOpsFlags();
-   else if(opsView==="ai"){ /* KURO AI has its own tab-aware polling. */ }
+   else if(opsView==="ai"){if(opsAiTab==="monitor")loadOpsAiMonitor().catch(()=>{});else loadOpsAi().catch(()=>{});}
    else if(opsView==="realtime")loadOpsRealtime();
    else if(opsView==="logs")loadOpsLogs();
-   else loadOpsAnalytics();
+   else if(opsView==="analytics")loadOpsAnalytics();
   }
- },interval);
+ },300000);
 }
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){if(refreshTimer)clearInterval(refreshTimer);refreshTimer=null;}else if(!$("#appView").hidden)startAdminPolling();});
 async function switchProduct(){
  activeProduct=["lab","sns","ops"].includes(productSelect?.value)?productSelect.value:"lab";
  localStorage.setItem(PRODUCT_KEY,activeProduct);
@@ -4202,6 +4147,7 @@ async function switchProduct(){
 
 async function enter(user){
  try{
+  if(opsCacheUserId!==user.id){opsReadCache.clear();opsReadInFlight.clear();opsCacheUserId=user.id;}
   await window.KuroSecurityGate.verify(db,"admin");await checkAdmin(user);showApp(user);syncProductSelector();
   await switchProduct();
 
@@ -4357,19 +4303,9 @@ $("#opsAiMatchesRefresh").addEventListener("click",()=>loadOpsAiReleaseMatches()
 $("#opsAiMonitorRefresh").addEventListener("click",()=>loadOpsAiMonitor().catch(()=>{}));
 $("#opsAiMonitorRange").addEventListener("change",event=>{opsAiMonitorRange=event.target.value;loadOpsAiMonitor().catch(()=>{});});
 setInterval(()=>{
- if(document.visibilityState!=="visible"||!$("#opsAiView")||$("#opsAiView").hidden)return;
- // AI release jobs / permanent-pool counts are expensive D1 reads.
- // Refresh them only when the administrator opens Agents or presses Refresh.
- if(opsAiTab==="dashboard"||opsAiTab==="settings")loadOpsAi().catch(()=>{});
- else if(opsAiTab==="monitor"){
-  loadOpsAi().catch(()=>{});
- }
-},30000);
-setInterval(()=>{
- if(document.visibilityState!=="visible"||!$("#opsAiView")||$("#opsAiView").hidden)return;
- if(opsAiTab==="monitor")loadOpsAiMonitor().catch(()=>{});
- 
-},5000);
+ if(document.visibilityState!=="visible"||activeProduct!=="ops"||opsView!=="ai"||!$("#opsAiView")||$("#opsAiView").hidden)return;
+ if(opsAiTab==="monitor")loadOpsAiMonitor().catch(()=>{});else loadOpsAi().catch(()=>{});
+},300000);
 $("#opsAiReleaseJobs").addEventListener("click",e=>{const b=e.target.closest("[data-ai-release-action]");if(!b)return;opsAiReleaseAction(b.dataset.aiReleaseAction,b.dataset.aiReleaseJob,b).catch(error=>alert("AI放出ジョブを更新できません："+error.message));});
 $("#opsAiPermanentGame").addEventListener("change",()=>selectOpsAiPermanentPool($("#opsAiPermanentGame").value));
 $("#opsAiPermanentPoolsBody").addEventListener("click",event=>{
@@ -4494,6 +4430,7 @@ $("#snsTabs").addEventListener("click",async e=>{
 });
 $("#snsSearch").addEventListener("input",renderSns);
 $("#snsRefresh").addEventListener("click",async()=>{await loadSns();if(snsTab==="analytics")await loadAnalytics();});
+$("#snsLoadMore").addEventListener("click",loadMoreSns);
 $("#snsAnalyticsRange").addEventListener("change",loadAnalytics);
 $("#snsClearUserFilter").addEventListener("click",()=>{snsUserFilterId=null;renderSns();});
 $("#snsAdminSection").addEventListener("click",e=>{
