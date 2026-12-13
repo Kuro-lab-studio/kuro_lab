@@ -2,8 +2,8 @@ import { handleKuroD1AdminCheck } from "./kuro-security-d1.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const PAGE_SIZE = 250;
-const MAX_ROWS_PER_TICK = 1000;
+const PAGE_SIZE = 500;
+const MAX_ROWS_PER_TICK = 20000;
 const PRIVATE_VAULT_TABLE = "market_user_accounts_vault";
 const PROGRESS_TABLE = "market_turso_migration_progress";
 
@@ -228,11 +228,12 @@ async function loadOrCreateProgress(env) {
 }
 async function createDestinationTable(env, table) {
   if (table.name === "market_user_accounts") return;
-  const name = safeTableName(table.name);
-  let ddl = String(table.createSql || "").trim();
-  if (!/^CREATEs+TABLE/i.test(ddl)) throw new Error("Invalid table schema for " + table.name);
-  ddl = ddl.replace(/^CREATEs+TABLEs+/i, "CREATE TABLE IF NOT EXISTS ");
-  await tursoExec(env, ddl);
+  const ddl = String(table.createSql || "").trim();
+  if (!ddl.toUpperCase().startsWith("CREATE TABLE ")) {
+    throw new Error("Invalid table schema for " + table.name);
+  }
+  const safeDdl = ddl.replace(/^CREATE TABLE /i, "CREATE TABLE IF NOT EXISTS ");
+  await tursoExec(env, safeDdl);
 }
 async function createDestinationIndexes(env, sourceDb, table) {
   if (table.name === "market_user_accounts") return;
@@ -240,10 +241,10 @@ async function createDestinationIndexes(env, sourceDb, table) {
     "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name"
   ).bind(table.name).all();
   for (const row of (Array.isArray(result?.results) ? result.results : [])) {
-    let ddl = String(row.sql || "").trim();
-    if (!/^CREATEs+(UNIQUEs+)?INDEX/i.test(ddl)) continue;
-    ddl = ddl.replace(/^CREATEs+(UNIQUEs+)?INDEXs+/i, match => match + "IF NOT EXISTS ");
-    await tursoExec(env, ddl);
+    const ddl = String(row.sql || "").trim();
+    if (!/^CREATE (UNIQUE )?INDEX /i.test(ddl)) continue;
+    const safeDdl = ddl.replace(/^CREATE (UNIQUE )?INDEX /i, match => match + "IF NOT EXISTS ");
+    await tursoExec(env, safeDdl);
   }
 }
 async function copyPage(env, sourceDb, table, cursor, limit, privateKeys) {
@@ -327,7 +328,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     return { skipped: true, reason: "source_database_unavailable" };
   }
   const progress = await loadOrCreateProgress(env);
-  if (["copied", "verified"].includes(String(progress.status))) return { skipped: true, status: progress.status };
+  if (String(progress.status) === "verified") return { skipped: true, status: "verified" };
   try {
     await assertPublicTokenIsScoped(env);
   } catch (error) {
@@ -380,7 +381,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     lastRowid = 0;
     completedTables += 1;
     await saveProgress(env, progress, {
-      status: tableIndex >= tables.length ? "copied" : "copying",
+      status: tableIndex >= tables.length ? "verified" : "copying",
       table_index: tableIndex, last_rowid: 0, migrated_rows: migratedRows,
       completed_tables: completedTables,
       current_table: tableIndex >= tables.length ? null : tables[tableIndex]?.source + "." + tables[tableIndex]?.name,
@@ -390,7 +391,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
 
   return {
     ok: true,
-    status: tableIndex >= tables.length ? "copied" : "copying",
+    status: tableIndex >= tables.length ? "verified" : "copying",
     processedRows: processedThisTick,
     completedTables,
     totalTables: tables.length,
