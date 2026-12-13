@@ -5527,7 +5527,7 @@ export default {
       return new Response(null, {
         status: 302,
         headers: {
-          "Location": "/games/" + url.search,
+          "Location": "https://kurogame.cc.cd/" + url.search,
           "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
           "Pragma": "no-cache"
         }
