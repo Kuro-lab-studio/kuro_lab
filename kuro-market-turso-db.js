@@ -285,20 +285,33 @@ export function createKuroMarketTursoDb(env) {
   }
   return adapter;
 }
+export async function getKuroMarketMigrationStatus(env) {
+  if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN) return { status: "not_configured" };
+  try {
+    const db = createKuroMarketTursoDb(env);
+    return await db.prepare(
+      "SELECT status,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error FROM " +
+      PROGRESS_TABLE + " WHERE id=1 LIMIT 1"
+    ).first() || { status: "not_started" };
+  } catch (error) {
+    return { status: "unavailable", error: String(error?.message || error).slice(0, 140) };
+  }
+}
+async function marketTursoReady(env) {
+  if (env?.KURO_MARKET_DB_MODE === "turso") return true;
+  const state = await getKuroMarketMigrationStatus(env);
+  return String(state?.status || "") === "verified";
+}
 export async function getKuroMarketDb(env) {
   const d1 = env?.KURO_BACKEND_DB;
   if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN || !env?.TURSO_PRIVATE_DATA_KEY) return d1 || null;
-  try {
-    const turso = createKuroMarketTursoDb(env);
-    const progress = await turso.prepare(
-      "SELECT status FROM " + PROGRESS_TABLE + " WHERE id=1 LIMIT 1"
-    ).first();
-    if (String(progress?.status || "") === "verified" || env?.KURO_MARKET_DB_MODE === "turso") {
-      return turso;
-    }
-  } catch (_) {
-    // Keep the current D1-backed market available until migration is verified.
-  }
+  if (await marketTursoReady(env)) return createKuroMarketTursoDb(env);
+  return d1 || null;
+}
+export async function getKuroMarketAuthDb(env) {
+  const d1 = env?.KURO_ADMIN_DB;
+  if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN || !env?.TURSO_PRIVATE_DATA_KEY) return d1 || null;
+  if (await marketTursoReady(env)) return createKuroMarketTursoDb(env);
   return d1 || null;
 }
 export function getKuroMarketPrivateAccountRowColumns(row) {
