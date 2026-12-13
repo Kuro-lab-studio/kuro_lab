@@ -240,6 +240,7 @@ export async function handleKuroD1AdminActivity(request, env) {
         .bind(auth.user.id, targetUserId).first();
       if (duplicate) return json({ error: "この利用者への未対応の通報はすでに送信されています。" }, 409, origin);
       const id = crypto.randomUUID();
+      const now = new Date().toISOString();
       await db.prepare("INSERT INTO sns_user_reports (id,reporter_id,target_user_id,target_username,reason,details,status,admin_note,reviewed_by,reviewed_at,created_at) VALUES (?,?,?,?,?,?, 'open',NULL,NULL,NULL,?)")
         .bind(id, auth.user.id, targetUserId, String(target.username || ""), reason, details, now).run();
       return json({ ok: true, reportId: id, source: "cloudflare-d1" }, 200, origin);
