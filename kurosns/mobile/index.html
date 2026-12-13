@@ -4375,11 +4375,17 @@ async function requestKuroCallToken(){
 }
 async function joinKuroAgoraCall(){
  if(!kuroCall)throw new Error('通話情報がありません');
- // Start the native audio session/foreground service before requesting the microphone.
- await startKuroCallBackgroundService();
  const AgoraRTC=await loadKuroAgoraSdk();
  const credentials=await requestKuroCallToken();
  if(!credentials||!credentials.token||!credentials.appId)throw new Error('通話トークンを取得できませんでした');
+ // iOS needs its voice-chat audio session before WebRTC opens the microphone.
+ // Android 14+ requires RECORD_AUDIO to be granted before a microphone foreground service starts,
+ // so create the Agora microphone track first (this triggers the OS permission prompt).
+ const nativePlatform=window.Capacitor?.getPlatform?.()||'web';
+ const isAndroid=nativePlatform==='android';
+ if(!isAndroid)await startKuroCallBackgroundService();
+ const audio=await AgoraRTC.createMicrophoneAudioTrack();kuroLocalAudio=audio;
+ if(isAndroid)await startKuroCallBackgroundService();
  const client=AgoraRTC.createClient({mode:'rtc',codec:'vp8'});kuroAgoraClient=client;
  client.on('user-published',async(user,mediaType)=>{
   try{
@@ -4408,7 +4414,6 @@ async function joinKuroAgoraCall(){
  client.on('token-privilege-will-expire',async()=>{
   try{const fresh=await requestKuroCallToken();await client.renewToken(fresh.token)}catch(error){console.warn('Agora token renewal failed',error);updateKuroCallStatus('接続の更新に失敗しました。通話を終了して再接続してください。')}
  });
- const audio=await AgoraRTC.createMicrophoneAudioTrack();kuroLocalAudio=audio;
  const tracks=[audio];
  if(kuroCall.mode==='video'){const video=await AgoraRTC.createCameraVideoTrack();kuroLocalVideo=video;tracks.push(video)}
  await client.join(credentials.appId,credentials.channel,credentials.token,credentials.uid);
