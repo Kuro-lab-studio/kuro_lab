@@ -303,13 +303,18 @@ async function copyPage(env, sourceDb, table, cursor, limit, privateKeys, verify
     } else {
       const columns = Object.keys(row);
       if (!columns.length) continue;
-      const placeholders = ["?"].concat(columns.map(() => "?")).join(",");
-      const insertColumns = ["rowid", ...columns].map(column => '"' + column.replace(/"/g, '""') + '"').join(",");
+      const hasIntegerPrimaryKey = /\\bINTEGER\\s+PRIMARY\\s+KEY\\b/i.test(String(table.createSql || ""));
+      const insertColumns = (hasIntegerPrimaryKey ? columns : ["rowid", ...columns])
+        .map(column => '"' + column.replace(/"/g, '""') + '"').join(",");
+      const placeholders = Array(hasIntegerPrimaryKey ? columns.length : columns.length + 1).fill("?").join(",");
+      const args = hasIntegerPrimaryKey
+        ? columns.map(column => hranaValue(row[column]))
+        : [hranaValue(sourceRowid), ...columns.map(column => hranaValue(row[column]))];
       requests.push({
         type: "execute",
         stmt: {
           sql: "INSERT OR REPLACE INTO " + quotedName + "(" + insertColumns + ") VALUES(" + placeholders + ")",
-          args: [hranaValue(sourceRowid), ...columns.map(column => hranaValue(row[column]))],
+          args,
           want_rows: false
         }
       });
