@@ -20,7 +20,11 @@
     "directory": ".",
     "binding": "ASSETS",
     "run_worker_first": [
-      "/*"
+      "/",
+      "/*.html",
+      "/*/",
+      "/api/*",
+      "/world-realtime*"
     ]
   },
   "durable_objects": {
