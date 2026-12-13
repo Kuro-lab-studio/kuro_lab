@@ -132,7 +132,8 @@ export async function readKuroAiRuntimeSettings(database, env = {}) {
   return {
     ...configured,
     enabled: false,
-    emergencyStop: true,
+    // Do not interrupt AI turns in rooms that already exist; this only blocks new AI joins.
+    emergencyStop: false,
     games: configured.games.map(game => ({ ...game, enabled: false, maxAiPerRoom: 0 })),
   };
 }
