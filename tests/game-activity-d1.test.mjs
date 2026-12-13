@@ -128,6 +128,9 @@ test("heartbeat verifies the account, checks suspension, and writes only the ver
     if (String(url).endsWith("/auth/v1/user")) {
       return new Response(JSON.stringify({ id: USER_ID, is_anonymous: false }), { status: 200 });
     }
+    if (String(url).includes("/rest/v1/account_suspensions?")) {
+      return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     throw new Error("Unexpected fetch target");
   };
 
@@ -213,6 +216,9 @@ test("active suspension blocks authenticated heartbeat before a presence write",
   globalThis.fetch = async url => {
     if (String(url).endsWith("/auth/v1/user")) {
       return new Response(JSON.stringify({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", is_anonymous: false }), { status: 200 });
+    }
+    if (String(url).includes("/rest/v1/account_suspensions?")) {
+      return new Response(JSON.stringify([{ id: "suspended", ends_at: "2026-12-14T00:00:00.000Z" }]), { status: 200 });
     }
     throw new Error("Suspended heartbeat must stop before account activity tracking");
   };
