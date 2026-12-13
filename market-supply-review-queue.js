@@ -5,6 +5,8 @@ import {
 } from "./kuro-market-d1.js";
 import { getSupplyReviewInput, getSupplyReviewKey } from "./market-economy-d1.js";
 
+import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+
 const DEFAULT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const MIN_REQUEST_INTERVAL_MS = 60_000;
 const LOCK_MS = 120_000;
@@ -235,7 +237,7 @@ async function markJob(db, jobId, status, now, resultJson = null) {
 }
 
 export async function handleKuroMarketSupplyReviewQueue(env, options = {}) {
-  const db = env?.KURO_BACKEND_DB;
+  const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
   try {
     await ensureQueueTables(db);
