@@ -24,6 +24,17 @@ test("KURO SNS analytics uses server aggregates instead of transferring raw even
   assert.ok(!html.includes("fetchAllAdminRows"));
 });
 
+test("KURO SNS Admin refreshes only rows newer than its last sync cursor", async () => {
+  const worker = await read("kuro-sns-posts-d1.js");
+  const html = await read("admin/index.html");
+  assert.ok(worker.includes('url.searchParams.get("posts_since")'));
+  assert.ok(worker.includes('WHERE created_at>=? ORDER BY created_at DESC,id DESC LIMIT ?'));
+  assert.ok(html.includes("async function refreshSnsIncremental()"));
+  assert.ok(html.includes("posts_since:overlapSince"));
+  assert.ok(html.includes(".gte(\"created_at\",overlapSince)"));
+  assert.ok(html.includes("else refreshSnsIncremental()"));
+});
+
 test("KURO Admin pauses hidden-page polling and uses five-minute dashboard refresh", async () => {
   const html = await read("admin/index.html");
   assert.ok(html.includes("document.addEventListener(\"visibilitychange\""));
