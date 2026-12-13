@@ -21,7 +21,7 @@
       { href: "/search/", label: "探す", icon: "⌕" }
     ] },
     { label: "サービス", items: [
-      { href: "/games/", label: "KURO GAMES", icon: "🎮" },
+      { href: "https://kurogame.cc.cd/", label: "KURO GAMES", icon: "🎮" },
       { href: "/market/", label: "マーケット", icon: "📈" },
       { href: "https://kurolab.cc.cd/kurosns/", label: "KURO SNS", icon: "💬" },
       { href: "/chat/", label: "チャット", icon: "🗨️" }
@@ -47,7 +47,7 @@
 
   var mobilePrimary = [
     { href: "/", label: "ホーム", icon: "⌂" },
-    { href: "/games/", label: "ゲーム", icon: "🎮" },
+    { href: "https://kurogame.cc.cd/", label: "ゲーム", icon: "🎮" },
     { href: "/search/", label: "探す", icon: "⌕", action: "search" },
     { href: "https://kurolab.cc.cd/kurosns/", label: "SNS", icon: "💬" }
   ];
