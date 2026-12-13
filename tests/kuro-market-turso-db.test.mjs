@@ -84,8 +84,8 @@ test("Turso batch propagates a failed write and does not report a committed tran
           response: {
             type: "batch",
             result: {
-              step_results: [statementResult(), statementResult(), null, null, statementResult()],
-              step_errors: [null, null, { message: "CHECK constraint failed", code: "SQLITE_CONSTRAINT_CHECK" }, null, null]
+              step_results: [statementResult(), null, null, statementResult()],
+              step_errors: [null, { message: "CHECK constraint failed", code: "SQLITE_CONSTRAINT_CHECK" }, null, null]
             }
           }
         },
