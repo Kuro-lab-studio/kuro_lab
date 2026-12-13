@@ -1713,7 +1713,7 @@ function queueSnsRealtimeRefresh(){
 function startSnsRealtime(){
  stopSnsRealtime();
  if(mode==="cloudflare"){
-  $("#snsConnection").textContent="Cloudflare版・5分ごとに必要項目のみ更新";"
+  $("#snsConnection").textContent="Cloudflare版・5分ごとに必要項目のみ更新";
   return;
  }
  const channel=db.channel("kuro-sns-admin-live");
