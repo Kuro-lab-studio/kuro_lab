@@ -321,20 +321,35 @@ async function requireSnsAdmin(db, user) {
 async function getAdminSnsSummary(db, user, url, adminVerified = false) {
   if (!adminVerified) await requireSnsAdmin(db, user);
   // Admin gets a bounded page instead of downloading up to 10,000 rows at once.
+  // Optional since cursors let periodic refreshes retrieve only recently-created rows.
   const rawLimit = Number(url.searchParams.get("limit") || 50);
   const limit = Math.max(1, Math.min(100, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50));
   const parseOffset = key => {
     const value = Number(url.searchParams.get(key) || 0);
     return Math.max(0, Math.min(10000000, Number.isFinite(value) ? Math.floor(value) : 0));
   };
+  const parseSince = key => {
+    const raw = String(url.searchParams.get(key) || "");
+    if (!raw) return null;
+    const date = new Date(raw);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  };
   const postsOffset = parseOffset("posts_offset");
   const repliesOffset = parseOffset("replies_offset");
+  const postsSince = parseSince("posts_since");
+  const repliesSince = parseSince("replies_since");
+  const postsQuery = postsSince
+    ? db.prepare("SELECT id,user_id,content,hashtags,created_at FROM posts WHERE created_at>=? ORDER BY created_at DESC,id DESC LIMIT ?").bind(postsSince, limit).all()
+    : db.prepare("SELECT id,user_id,content,hashtags,created_at FROM posts ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?").bind(limit, postsOffset).all();
+  const repliesQuery = repliesSince
+    ? db.prepare("SELECT id,post_id,user_id,content,created_at FROM post_replies WHERE created_at>=? ORDER BY created_at DESC,id DESC LIMIT ?").bind(repliesSince, limit).all()
+    : db.prepare("SELECT id,post_id,user_id,content,created_at FROM post_replies ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?").bind(limit, repliesOffset).all();
   const [postCount, replyCount, likeCount, posts, replies] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS total FROM posts").first(),
     db.prepare("SELECT COUNT(*) AS total FROM post_replies").first(),
     db.prepare("SELECT COUNT(*) AS total FROM post_likes").first(),
-    db.prepare("SELECT id,user_id,content,hashtags,created_at FROM posts ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(limit, postsOffset).all(),
-    db.prepare("SELECT id,post_id,user_id,content,created_at FROM post_replies ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(limit, repliesOffset).all()
+    postsQuery,
+    repliesQuery
   ]);
   const postRows = Array.isArray(posts?.results) ? posts.results : [];
   const replyRows = Array.isArray(replies?.results) ? replies.results : [];
@@ -349,8 +364,9 @@ async function getAdminSnsSummary(db, user, url, adminVerified = false) {
     posts_offset: postsOffset,
     replies_offset: repliesOffset,
     page_size: limit,
-    posts_has_more: postsOffset + postRows.length < totalPosts,
-    replies_has_more: repliesOffset + replyRows.length < totalReplies,
+    posts_has_more: postsSince ? false : postsOffset + postRows.length < totalPosts,
+    replies_has_more: repliesSince ? false : repliesOffset + replyRows.length < totalReplies,
+    incremental: Boolean(postsSince || repliesSince),
     source: "cloudflare-d1"
   };
 }
@@ -647,7 +663,7 @@ export async function handleKuroD1SnsPosts(request, env) {
         await requireSnsAdmin(db, admin);
         const adminUrl = new URL(request.url);
         const cacheKey = action === "admin-sns-summary"
-          ? "summary:" + [adminUrl.searchParams.get("limit") || "50", adminUrl.searchParams.get("posts_offset") || "0", adminUrl.searchParams.get("replies_offset") || "0"].join(":")
+          ? "summary:" + [adminUrl.searchParams.get("limit") || "50", adminUrl.searchParams.get("posts_offset") || "0", adminUrl.searchParams.get("replies_offset") || "0", adminUrl.searchParams.get("posts_since") || "", adminUrl.searchParams.get("replies_since") || ""].join(":")
           : "activity:" + String(adminUrl.searchParams.get("since") || "");
         const data = await withAdminSnsReadCache(cacheKey, action === "admin-sns-summary" ? 15000 : 60000, () =>
           action === "admin-sns-summary"
