@@ -474,6 +474,9 @@ async function saveProgress(env, progress, updates = {}) {
   return next;
 }
 export async function runKuroMarketTursoMigration(env, options = {}) {
+  if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
+    return { skipped: true, reason: "source_database_unavailable" };
+  }
   // A previously exposed read-only database token must be revoked at Turso
   // before any private market rows are copied into this database.
   if (String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim()) {
@@ -481,9 +484,6 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   }
   if (env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true") {
     return { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" };
-  }
-  if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
-    return { skipped: true, reason: "source_database_unavailable" };
   }
   let progress = await loadOrCreateProgress(env);
   if (String(progress.status) === "verified") return { skipped: true, status: "verified" };
