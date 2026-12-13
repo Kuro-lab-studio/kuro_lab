@@ -6,6 +6,7 @@ import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1Security
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
 import { handleKuroMarketRequest, handleKuroMarketScheduledNews } from "./kuro-market-d1.js";
 import { getKuroMarketPublicConfig, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
+import { getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
@@ -5689,6 +5690,20 @@ export default {
 
     if (url.pathname === "/api/kuro-market/turso-migration") {
       return await handleKuroMarketTursoMigrationAdmin(request, env);
+    }
+
+    if (url.pathname === "/api/kuro-market/turso-status") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      const status = await getKuroMarketMigrationStatus(env);
+      return json({
+        ok: true,
+        migration: {
+          status: String(status?.status || "unavailable"),
+          migratedRows: Number(status?.migrated_rows) || 0,
+          completedTables: Number(status?.completed_tables) || 0,
+          updatedAt: status?.updated_at || null
+        }
+      });
     }
 
     if (url.pathname === "/api/kuro-market/public-config") {
