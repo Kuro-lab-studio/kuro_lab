@@ -1,3 +1,4 @@
+import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
 const SUPABASE_KEY = "sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -69,25 +70,15 @@ async function getOptionalUser(request) {
   }
 }
 
-async function ensureActiveAccount(db, userId) {
-  if (!db) throw new KuroGameActivityError(503, "アカウントの利用状態を確認できません。", "SUSPENSION_CHECK_UNAVAILABLE");
-  const now = new Date().toISOString();
-  let suspension;
+async function ensureActiveAccount(token, userId) {
   try {
-    suspension = await db.prepare(`
-      SELECT id
-      FROM account_suspensions
-      WHERE user_id = ?
-        AND revoked_at IS NULL
-        AND datetime(starts_at) <= datetime(?)
-        AND datetime(ends_at) > datetime(?)
-      LIMIT 1
-    `).bind(userId, now, now).first();
-  } catch (_) {
+    const suspension = await readOwnAccountSuspension(token, userId);
+    if (suspension) {
+      throw new KuroGameActivityError(403, "このアカウントは一時停止中のため、ゲームへの参加はできません。", "ACCOUNT_SUSPENDED");
+    }
+  } catch (error) {
+    if (Number(error?.status) === 403 || error instanceof KuroGameActivityError) throw error;
     throw new KuroGameActivityError(503, "アカウントの利用状態を確認できません。時間をおいて再度お試しください。", "SUSPENSION_CHECK_FAILED");
-  }
-  if (suspension) {
-    throw new KuroGameActivityError(403, "このアカウントは一時停止中のため、ゲームへの参加はできません。", "ACCOUNT_SUSPENDED");
   }
 }
 
@@ -116,9 +107,9 @@ async function trackAccountActivity(db, userId) {
 
 async function heartbeat(request, body, env) {
   const gameId = gameIdFrom(body.gameId);
-  const { user } = await getOptionalUser(request);
+  const { user, token } = await getOptionalUser(request);
   const guestId = user ? null : sessionIdFrom(body.clientSessionId);
-  if (user) await ensureActiveAccount(env?.KURO_ADMIN_DB, user.id);
+  if (user) await ensureActiveAccount(token, user.id);
 
   const game = await env?.KURO_GAME_DATA_DB?.prepare(
     "SELECT id FROM game_studio_games WHERE id = ? AND status = 'published' LIMIT 1"
