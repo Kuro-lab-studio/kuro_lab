@@ -3008,29 +3008,68 @@ export async function handleKuroMarketRequest(request, env) {
         const backupId = crypto.randomUUID();
         await db.prepare("CREATE TABLE IF NOT EXISTS market_restore_backups (id TEXT PRIMARY KEY,actor_user_id TEXT NOT NULL,target_user_id TEXT NOT NULL,shared_state_json TEXT NOT NULL,shared_version INTEGER NOT NULL,shared_config_version INTEGER NOT NULL,account_json TEXT NOT NULL,created_at TEXT NOT NULL)").run();
         await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_restore_backups_created ON market_restore_backups(created_at DESC)").run();
-        const backupSnapshot = db.prepare(
-          "INSERT INTO market_restore_backups (id,actor_user_id,target_user_id,shared_state_json,shared_version,shared_config_version,account_json,created_at) " +
-          "SELECT ?,?,?,s.state_json,s.version,s.config_version," +
-          "json_object('cash',COALESCE(a.cash,0),'hold',json(COALESCE(a.holdings_json,'{}'))," +
-          "'wal',json(COALESCE(a.wallets_json,'{}')),'ord',json(COALESCE(a.orders_json,'[]'))," +
-          "'hist',json(COALESCE(a.history_json,'[]')),'fxh',json(COALESCE(a.fx_history_json,'[]'))," +
-          "'version',COALESCE(a.version,0)),? FROM market_shared_state s " +
-          "LEFT JOIN market_user_accounts a ON a.user_id=? WHERE s.id=1 AND s.config_version=?"
-        ).bind(backupId,auth.user.id,targetUserId,now,targetUserId,expectedConfigVersion);
+        let backupSnapshot;
+        if (db?.marketAccounts?.get) {
+          const currentAccount = await marketAccountGet(db, targetUserId);
+          const backupAccount = currentAccount ? {
+            cash: Number(currentAccount.cash) || 0,
+            hold: parseJson(currentAccount.holdings_json, {}),
+            wal: parseJson(currentAccount.wallets_json, {}),
+            ord: parseJson(currentAccount.orders_json, []),
+            hist: parseJson(currentAccount.history_json, []),
+            fxh: parseJson(currentAccount.fx_history_json, []),
+            version: Number(currentAccount.version) || 0
+          } : { cash: 0, hold: {}, wal: {}, ord: [], hist: [], fxh: [], version: 0 };
+          backupSnapshot = db.prepare(
+            "INSERT INTO market_restore_backups(id,actor_user_id,target_user_id,shared_state_json,shared_version,shared_config_version,account_json,created_at) VALUES(?,?,?,?,?,?,?,?)"
+          ).bind(backupId, auth.user.id, targetUserId, sharedRow.state_json,
+            Number(sharedRow.version) || 1, Number(sharedRow.config_version) || 1,
+            JSON.stringify(backupAccount), now);
+        } else {
+          backupSnapshot = db.prepare(
+            "INSERT INTO market_restore_backups (id,actor_user_id,target_user_id,shared_state_json,shared_version,shared_config_version,account_json,created_at) " +
+            "SELECT ?,?,?,s.state_json,s.version,s.config_version," +
+            "json_object('cash',COALESCE(a.cash,0),'hold',json(COALESCE(a.holdings_json,'{}'))," +
+            "'wal',json(COALESCE(a.wallets_json,'{}')),'ord',json(COALESCE(a.orders_json,'[]'))," +
+            "'hist',json(COALESCE(a.history_json,'[]')),'fxh',json(COALESCE(a.fx_history_json,'[]'))," +
+            "'version',COALESCE(a.version,0)),? FROM market_shared_state s " +
+            "LEFT JOIN market_user_accounts a ON a.user_id=? WHERE s.id=1 AND s.config_version=?"
+          ).bind(backupId, auth.user.id, targetUserId, now, targetUserId, expectedConfigVersion);
+        }
         const sharedUpdate = db.prepare(
           "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
         ).bind(JSON.stringify(nextState),now,auth.user.id,expectedConfigVersion);
-        const accountUpsert = db.prepare(
-          "INSERT INTO market_user_accounts (user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) " +
-          "VALUES(?,?,?,?,?,?,?,1,?,?) ON CONFLICT(user_id) DO UPDATE SET " +
-          "cash=excluded.cash,holdings_json=excluded.holdings_json,wallets_json=excluded.wallets_json," +
-          "orders_json=excluded.orders_json,history_json=excluded.history_json,fx_history_json=excluded.fx_history_json," +
-          "version=market_user_accounts.version+1,updated_at=excluded.updated_at WHERE market_user_accounts.version=?"
-        ).bind(
-          targetUserId,nextAccount.cash,JSON.stringify(nextAccount.hold),JSON.stringify(nextAccount.wal),
-          JSON.stringify(nextAccount.ord),JSON.stringify(nextAccount.hist),JSON.stringify(nextAccount.fxh),
-          now,now,expectedAccountVersion
-        );
+        let accountUpsert;
+        if (db?.marketAccounts?.prepareUpdate) {
+          const existing = await marketAccountGet(db, targetUserId);
+          const restoreRow = {
+            user_id: targetUserId,
+            cash: nextAccount.cash,
+            holdings_json: JSON.stringify(nextAccount.hold),
+            wallets_json: JSON.stringify(nextAccount.wal),
+            orders_json: JSON.stringify(nextAccount.ord),
+            history_json: JSON.stringify(nextAccount.hist),
+            fx_history_json: JSON.stringify(nextAccount.fxh),
+            version: Number(existing?.version || expectedAccountVersion || 1),
+            created_at: String(existing?.created_at || now),
+            updated_at: now
+          };
+          accountUpsert = existing
+            ? await marketAccountPrepareUpdate(db, restoreRow, Number(existing.version))
+            : await marketAccountPrepareInsert({ ...restoreRow, version: 1 });
+        } else {
+          accountUpsert = db.prepare(
+            "INSERT INTO market_user_accounts (user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) " +
+            "VALUES(?,?,?,?,?,?,?,1,?,?) ON CONFLICT(user_id) DO UPDATE SET " +
+            "cash=excluded.cash,holdings_json=excluded.holdings_json,wallets_json=excluded.wallets_json," +
+            "orders_json=excluded.orders_json,history_json=excluded.history_json,fx_history_json=excluded.fx_history_json," +
+            "version=market_user_accounts.version+1,updated_at=excluded.updated_at WHERE market_user_accounts.version=?"
+          ).bind(
+            targetUserId,nextAccount.cash,JSON.stringify(nextAccount.hold),JSON.stringify(nextAccount.wal),
+            JSON.stringify(nextAccount.ord),JSON.stringify(nextAccount.hist),JSON.stringify(nextAccount.fxh),
+            now,now,expectedAccountVersion
+          );
+        }
         const auditInsert = db.prepare(
           "INSERT INTO market_admin_audit(id,actor_user_id,action,target_user_id,metadata_json,created_at) VALUES(?,?,?,?,?,?)"
         ).bind(crypto.randomUUID(),auth.user.id,"restore_market_backup",targetUserId,
@@ -3041,7 +3080,7 @@ export async function handleKuroMarketRequest(request, env) {
           throw Object.assign(new Error("復元前のデータ退避、または市場設定・ユーザー資産の更新に失敗しました。データは変更されていません。最新データを読み込んで再試行してください。"),{status:409});
         }
         const restoredShared=await getSharedRow(db);
-        const restoredAccount=await db.prepare("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(targetUserId).first();
+        const restoredAccount=await marketAccountGet(db, targetUserId);
         return json({ok:true,...sharedStateForClient(restoredShared),account:safeAccountForClient(restoredAccount),
           targetUserId,backupId,restore:"atomic",source:"cloudflare-d1"},200,origin);
       }
