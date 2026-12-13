@@ -1,3 +1,5 @@
+import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+
 const MARKET_ORIGINS = new Set(["https://kurolab.cc.cd", "https://kurolab.games"]);
 
 function marketPayload(row, now, lastPublishedAt) {
@@ -32,14 +34,15 @@ export class KuroMarketRealtime {
     const origin = request.headers.get("Origin") || "";
     if (!MARKET_ORIGINS.has(origin)) return new Response("Origin not allowed", { status: 403 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return Response.json({ ok: true, service: "kuro-market-realtime" });
-    if (!this.env?.KURO_BACKEND_DB) return Response.json({ error: "market_database_unavailable" }, { status: 503 });
+    const db = await getKuroMarketDb(this.env);
+    if (!db) return Response.json({ error: "market_database_unavailable" }, { status: 503 });
     const existingSockets = this.state.getWebSockets().length;
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
     this.state.acceptWebSocket(server);
     try {
       const connectedAt = Date.now();
-      const row = await this.env.KURO_BACKEND_DB.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
+      const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
       server.send(JSON.stringify(marketPayload(row, connectedAt, connectedAt)));
       const lastPublishedAt = await this.state.storage.get("lastPublishedAt");
       if (existingSockets === 0 || lastPublishedAt == null) await this.state.storage.put("lastPublishedAt", connectedAt);
@@ -57,7 +60,9 @@ export class KuroMarketRealtime {
     if (!sockets.length) return;
     try {
       const now = Date.now();
-      const row = await this.env.KURO_BACKEND_DB.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
+      const db = await getKuroMarketDb(this.env);
+      if (!db) throw new Error("market database unavailable");
+      const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
       const lastPublishedAt = Number(await this.state.storage.get("lastPublishedAt")) || 0;
       const payload = marketPayload(row, now, lastPublishedAt);
       const encoded = JSON.stringify(payload);
