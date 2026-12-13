@@ -503,7 +503,7 @@ const PROTECTED_CLIENT_TOOLS = new Map([
 
 const suspensionStatusCache = new Map();
 
-async function checkActiveSuspension(headers, adminDb) {
+async function checkActiveSuspension(headers) {
   const authorization = headers.get("authorization") || "";
   const bearer = authorization.match(/^Bearer\\s+(.+)$/i);
   if (!bearer) return null;
@@ -514,7 +514,7 @@ async function checkActiveSuspension(headers, adminDb) {
   const cachedStatus = suspensionStatusCache.get(cacheKey);
   if (cachedStatus && cachedStatus.expiresAt > Date.now()) return cachedStatus.value;
 
-  // Authenticate with Supabase Auth before trusting the subject for a D1 lookup.
+  // Authenticate with Supabase Auth before querying the canonical suspension row.
   let claims, user;
   try {
     const part = token.split(".")[1];
@@ -628,7 +628,7 @@ async function proxy(payload, clientIp = null, env = null, clientRequest = null)
     (target.pathname.startsWith("/rest/v1/") || target.pathname.startsWith("/functions/v1/")) &&
     !isSuspensionAllowedRequest(target.pathname, method)
   ) {
-    const suspension = await checkActiveSuspension(requestHeaders, adminDb);
+    const suspension = await checkActiveSuspension(requestHeaders);
     if (suspension) {
       return {
         status: 403,
