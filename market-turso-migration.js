@@ -303,7 +303,7 @@ async function copyPage(env, sourceDb, table, cursor, limit, privateKeys, verify
     } else {
       const columns = Object.keys(row);
       if (!columns.length) continue;
-      const hasIntegerPrimaryKey = /\\bINTEGER\\s+PRIMARY\\s+KEY\\b/i.test(String(table.createSql || ""));
+      const hasIntegerPrimaryKey = /\bINTEGER\s+PRIMARY\s+KEY\b/i.test(String(table.createSql || ""));
       const insertColumns = (hasIntegerPrimaryKey ? columns : ["rowid", ...columns])
         .map(column => '"' + column.replace(/"/g, '""') + '"').join(",");
       const placeholders = Array(hasIntegerPrimaryKey ? columns.length : columns.length + 1).fill("?").join(",");
