@@ -142,7 +142,9 @@ class KuroMarketTursoDatabase {
       all: () => this.getAllPrivateAccounts(),
       prepareInsert: row => this.preparePrivateAccountInsert(row),
       prepareUpdate: (row, expectedVersion) => this.preparePrivateAccountUpdate(row, expectedVersion),
-      prepareUpsert: (row, expectedVersion) => this.preparePrivateAccountUpsert(row, expectedVersion)
+      prepareUpsert: (row, expectedVersion) => this.preparePrivateAccountUpsert(row, expectedVersion),
+      encryptBackup: (backupId, value) => this.encryptBackup(backupId, value),
+      decryptBackup: (backupId, value) => this.decryptBackup(backupId, value)
     };
   }
   prepare(sql) { return new TursoStatement(this, sql); }
@@ -222,6 +224,29 @@ class KuroMarketTursoDatabase {
       ["sign"]
     );
     return { encryptionKey, identityKey };
+  }
+  async encryptBackup(backupId, value) {
+    const keys = await this.privateKeys();
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const additionalData = encoder.encode("market-restore-backup:" + String(backupId));
+    const plainText = typeof value === "string" ? value : JSON.stringify(value);
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData }, keys.encryptionKey, encoder.encode(plainText)
+    ));
+    return "ENCv1:" + toBase64(new Uint8Array([...iv, ...ciphertext]));
+  }
+  async decryptBackup(backupId, storedValue) {
+    const value = String(storedValue || "");
+    if (!value.startsWith("ENCv1:")) throw new Error("Market restore backup is not encrypted");
+    const keys = await this.privateKeys();
+    const payload = fromBase64(value.slice(6));
+    if (payload.byteLength < 29) throw new Error("Encrypted market restore backup is invalid");
+    const iv = payload.slice(0, 12);
+    const additionalData = encoder.encode("market-restore-backup:" + String(backupId));
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv, additionalData }, keys.encryptionKey, payload.slice(12)
+    );
+    return decoder.decode(plain);
   }
   async privateUserKey(userId, keys) {
     const digest = new Uint8Array(await crypto.subtle.sign("HMAC", keys.identityKey, encoder.encode(String(userId))));
