@@ -265,8 +265,20 @@ async function assertPublicTokenIsScoped(env) {
     throw new Error("Could not verify public Turso token write permissions");
   }
 }
+async function ensureSourceBackupTable(db) {
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_restore_backups (" +
+    "id TEXT PRIMARY KEY,actor_user_id TEXT NOT NULL,target_user_id TEXT NOT NULL," +
+    "shared_state_json TEXT NOT NULL,shared_version INTEGER NOT NULL," +
+    "shared_config_version INTEGER NOT NULL,account_json TEXT NOT NULL,created_at TEXT NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_restore_backups_created ON market_restore_backups(created_at DESC)"
+  ).run();
+}
 async function loadOrCreateProgress(env) {
   await ensureProgressSchema(env);
+  await ensureSourceBackupTable(env.KURO_BACKEND_DB);
   const existing = (await tursoRows(env, `SELECT * FROM ${PROGRESS_TABLE} WHERE id=1 LIMIT 1`))[0];
   if (existing) {
     let tables = [];
@@ -492,7 +504,6 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     // Once it is copied, briefly pause market writes and rebuild every target
     // table from a clean slate. The second pass is the authoritative cutover copy.
     if (!finalizing && ["copied", "finalization_failed", "verification_failed"].includes(String(progress.status))) {
-      await clearDestinationTables(env, tables);
       finalizing = true;
       tableIndex = 0;
       lastRowid = 0;
@@ -505,6 +516,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
         current_table: tables[0] ? tables[0].source + "." + tables[0].name : null,
         last_error: null
       });
+      await clearDestinationTables(env, tables);
     }
 
     while (tableIndex < tables.length && processedThisTick < MAX_ROWS_PER_TICK) {
