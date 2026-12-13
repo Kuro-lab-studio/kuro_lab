@@ -22,8 +22,8 @@ test("following feed is filtered by the authenticated account's Supabase follows
   assert.ok(feedRoute.includes("getSupabaseFollowingIds(env,u._accessToken,u.id)"));
   assert.ok(feedRoute.includes("if(target===u.id||await blocked(env,u.id,target))continue"));
   assert.ok(feedRoute.includes('author_id IN ("+followingIds.map(value=>"\'"+value+"\'").join(",")+")'));
-  assert.equal(feedRoute.split('"+followingFilter+"').length - 1, 2,
-    "both hashtag and normal feed queries must apply the same follow filter");
+  assert.equal(feedRoute.split('"+followingFilter+"').length - 1, 3,
+    "hashtag, normal, and timestamp-delta feed queries must use the same follow filter");
   assert.ok(feedRoute.includes('return json({items:[],next:null,followingIds:[]})'),
     "an account with no follows must receive an empty following feed");
   assert.ok(feedRoute.includes('{items,next,...(tab==="following"?{followingIds}:{})}'),
