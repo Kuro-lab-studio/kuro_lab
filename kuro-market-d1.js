@@ -1265,17 +1265,30 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const stateUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
     ).bind(JSON.stringify(current), now, auth.user.id, Number(body.configVersion || body.stateVersion || sharedRow.config_version || 1));
-    const quantityPath = "$." + symbol + ".q";
-    const shareTotalGuard = db.prepare(
-      "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0)=? THEN 1 ELSE 0 END FROM market_user_accounts"
-    ).bind(quantityPath, totalShares);
-    const accountUpdate = db.prepare(
-      "UPDATE market_user_accounts SET cash=cash+?*CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL),version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
-    ).bind(perShare, quantityPath, now, quantityPath);
-    const required = [stateUpdate, shareTotalGuard];
-    const optional = totalShares > 0 ? [accountUpdate] : [];
-    try {
-      await guardedBatchWithOptional(db, required, optional);
+    if (db?.marketAccounts?.prepareUpdate) {
+      const dividendUpdates = [];
+      for (const row of rows) {
+        const quantity = Math.max(0, Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0);
+        if (!quantity) continue;
+        const account = accountFromRow(row);
+        account.cash += quantity * perShare;
+        const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
+        dividendUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
+      }
+      await guardedBatchWithOptional(db, [stateUpdate, ...dividendUpdates]);
+    } else {
+      const quantityPath = "$." + symbol + ".q";
+      const shareTotalGuard = db.prepare(
+        "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0)=? THEN 1 ELSE 0 END FROM market_user_accounts"
+      ).bind(quantityPath, totalShares);
+      const accountUpdate = db.prepare(
+        "UPDATE market_user_accounts SET cash=cash+?*CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL),version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
+      ).bind(perShare, quantityPath, now, quantityPath);
+      const required = [stateUpdate, shareTotalGuard];
+      const optional = totalShares > 0 ? [accountUpdate] : [];
+      try {
+        await guardedBatchWithOptional(db, required, optional);
+    }
     } catch (error) {
       throw Object.assign(new Error("株主の保有株数または会社データが同時に更新されました。再読み込みしてやり直してください。"), { status: 409 });
     }
