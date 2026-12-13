@@ -33,11 +33,16 @@ for (const [label, html] of clients) {
     assert.match(html, /function applyRealtimeChatRead\(event\)/);
     assert.match(html, /event\.type==='read_receipt'\)applyRealtimeChatRead\(event\)/);
     assert.match(html, /node\.replaceWith\(renderChatMessageNode\(message,conversationId,query\)\)/);
-    assert.match(html, /if\(view==='chat'\)return realtimeConnected\(\)\?12000:6000;/);
+    assert.doesNotMatch(html, /LIVE_SYNC_BASE_INTERVALS/);
+    assert.match(html, /function startLiveSync\(\)\{\s*\/\/ 定期的なデータ同期は廃止/);
     const start = html.indexOf("async function syncNewChatMessages(){");
     const end = html.indexOf("async function syncNewCommunityMessages(){", start);
-    assert.ok(start >= 0 && end > start, "chat fallback sync must exist");
-    assert.match(html.slice(start, end), /await loadMsgs\(\{silent:true,preserveScroll:true\}\)/);
+    assert.ok(start >= 0 && end > start, "chat reconnect catch-up must exist");
+    const sync = html.slice(start, end);
+    assert.match(sync, /API\.messagesAfter\(conversationId,cursor\)/);
+    assert.match(sync, /latestEventCursor\(chatMessagesCache\)/);
+    assert.match(sync, /await loadMsgs\(\{silent:true,preserveScroll:true\}\)/, "only an uninitialized cursor falls back to initial page load");
+    assert.doesNotMatch(html, /setInterval\([^)]*syncActiveData/s);
   });
 }
 
