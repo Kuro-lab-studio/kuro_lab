@@ -68,6 +68,14 @@ async function withAuthFetch(run) {
     if (String(input).endsWith("/auth/v1/user")) {
       return new Response(JSON.stringify({ id: USER_ID, is_anonymous: false }), { status: 200 });
     }
+    if (String(input).includes("/rest/v1/account_suspensions?")) {
+      return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (String(input).includes("/rest/v1/profiles?")) {
+      return new Response(JSON.stringify([{ id: OTHER_ID, username: "target-user", display_name: "Target User" }]), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
     throw new Error("Unexpected fetch target: " + String(input));
   };
   try {
@@ -99,6 +107,7 @@ test("D1 admin activity accepts KURO Games origins and rejects unrelated origins
       const result = await response.json();
       assert.equal(response.status, 200);
       assert.equal(result.suspended, false);
+      assert.equal(result.source, "supabase");
       assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
     }
     const denied = await handleKuroD1AdminActivity(
