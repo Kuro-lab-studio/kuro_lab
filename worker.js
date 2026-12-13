@@ -10,6 +10,7 @@ import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMark
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
 import { handleKuroMarketSupplyReviewQueue } from "./market-supply-review-queue.js";
+import { handleKuroMarketTursoMigrationAdmin, runKuroMarketTursoMigration } from "./market-turso-migration.js";
 export { KuroMarketRealtime } from "./kuro-market-realtime.js";
 import { handleKuroD1AdminContent } from "./kuro-admin-content-d1.js";
 import { handleKuroD1PortalAnnouncements } from "./kuro-portal-announcements-d1.js";
@@ -5686,6 +5687,10 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/kuro-market/turso-migration") {
+      return await handleKuroMarketTursoMigrationAdmin(request, env);
+    }
+
     if (url.pathname === "/api/kuro-market/public-config") {
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
       const config = getKuroMarketPublicConfig(env);
@@ -6294,6 +6299,17 @@ export default {
         const isHourlyMaintenance = controller?.cron === "0 * * * *";
         let maintenance = { skipped: !isHourlyMaintenance };
         let marketNews = { skipped: !isHourlyMaintenance };
+
+        // Resumable D1 -> Turso market copy. It never switches live reads/writes;
+        // the public-token permission preflight must pass before any private data is copied.
+        if (env?.KURO_MARKET_TURSO_MIGRATION === "true") {
+          try {
+            const migration = await runKuroMarketTursoMigration(env);
+            if (migration?.status) console.log("KURO MARKET Turso migration", migration.status, migration.processedRows || 0);
+          } catch (migrationError) {
+            console.error("KURO MARKET Turso migration failed", String(migrationError?.message || migrationError).slice(0, 180));
+          }
+        }
 
         // Keep expiry/retention sweeps out of the per-minute AI scheduler.
         // Hourly maintenance preserves cleanup while avoiding repeated full-table scans.
