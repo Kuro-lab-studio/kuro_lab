@@ -40,3 +40,13 @@ test("KURO Admin server coalesces and caches authenticated read-only metrics", a
   assert.ok(edge.includes('withAdminReadCache("admin:usage-analytics:v1", 300000'));
   assert.ok(edge.includes('withAdminReadCache("admin:realtime:v1", 60000'));
 });
+
+test("KURO Admin realtime monitor receives SQL aggregates instead of thousands of raw events", async () => {
+  const securityWorker = await read("kuro-security-d1.js");
+  const edge = await read("supabase/functions/admin-console/index.ts");
+  assert.ok(securityWorker.includes('action === "usage-realtime-summary"'));
+  assert.ok(securityWorker.includes("COUNT(DISTINCT CASE WHEN created_at >= ? THEN user_id END)"));
+  assert.ok(securityWorker.includes("recent_events: recentRows?.results || []"));
+  assert.ok(edge.includes('action: "usage-realtime-summary"'));
+  assert.ok(!edge.includes('action: "usage-events", since: since15, limit: 5000'));
+});
