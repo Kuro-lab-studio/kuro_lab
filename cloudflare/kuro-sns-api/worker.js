@@ -817,7 +817,7 @@ async function route(request,env,u,ctx){
   return json(profile(u));
  }
  if(p==="/posts"&&m==="GET"){
-  const limit=Math.min(50,Math.max(1,Number(url.searchParams.get("limit")||20))),cursor=Math.max(0,Number(url.searchParams.get("cursor")||0)),author=url.searchParams.get("author"),q=String(url.searchParams.get("q")||"").trim(),rawTag=String(url.searchParams.get("tag")||"").trim(),tag=rawTag?normalizeHashtag(rawTag):"",tab=String(url.searchParams.get("tab")||"");
+  const limit=Math.min(50,Math.max(1,Number(url.searchParams.get("limit")||20))),cursor=Math.max(0,Number(url.searchParams.get("cursor")||0)),author=url.searchParams.get("author"),q=String(url.searchParams.get("q")||"").trim(),rawTag=String(url.searchParams.get("tag")||"").trim(),tag=rawTag?normalizeHashtag(rawTag):"",tab=String(url.searchParams.get("tab")||""),afterRaw=url.searchParams.has("after")?String(url.searchParams.get("after")):null,afterId=String(url.searchParams.get("afterId")||"");
   if(rawTag&&!tag)return bad("ハッシュタグの形式が正しくありません",400);
   let followingIds=[];
   if(tab==="following"){
@@ -840,6 +840,16 @@ async function route(request,env,u,ctx){
     if(await blocked(env,u.id,row.author_id))continue;
     visibleRows.push(row);
    }
+  }else if(afterRaw!==null&&tab!=="popular"&&!tag){
+   const after=Number(afterRaw);
+   if(!Number.isFinite(after)||after<0)return bad("投稿差分カーソルが正しくありません",400);
+   const rows=await all(stmt(env.DB_POSTS,
+    "SELECT * FROM posts WHERE parent_id IS NULL AND (?='' OR author_id=?) AND (?='' OR body LIKE ?) AND (created_at>? OR (created_at=? AND id>?))"+followingFilter+" ORDER BY created_at ASC,id ASC LIMIT ?",
+    author||"",author||"",q,"%"+q+"%",after,after,afterId,limit+1
+   ));
+   const page=rows.slice(0,limit),last=page[page.length-1];
+   next=rows.length>limit&&last?{after:last.created_at,afterId:last.id}:null;
+   for(const row of page)if(!await blocked(env,u.id,row.author_id))visibleRows.push(row);
   }else if(tag){
    const batchSize=200;let scanOffset=cursor,exhausted=false;const matches=[];
    while(matches.length<=limit&&!exhausted){

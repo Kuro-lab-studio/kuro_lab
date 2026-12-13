@@ -3650,6 +3650,28 @@ function latestEventCursor(items){
   });
   return latest?{after:latest.after,afterId:latest.afterId}:null;
 }
+async function syncNewFeedPosts(){
+  if(!REMOTE||!$('#view-home').classList.contains('active'))return false;
+  const tab=String(feed.tab||'latest');
+  if(!['latest','following'].includes(tab)||feed.tag)return false;
+  const key=feedCacheKey(tab,feed.q,'','');
+  const cached=feedViewCache.get(key);
+  const cursor=latestEventCursor(cached&&Array.isArray(cached.items)?cached.items:[]);
+  if(!cursor){
+    await loadFeed(true,{forceFetch:true,preserveScroll:true,silent:true});
+    return true;
+  }
+  let nextCursor=cursor;
+  for(let page=0;page<20;page++){
+    const response=await API.feed({q:feed.q,tab,after:nextCursor.after,afterId:nextCursor.afterId,limit:50});
+    const incoming=Array.isArray(response&&response.items)?response.items:[];
+    incoming.forEach(insertRealtimePost);
+    const next=response&&response.next;
+    if(!incoming.length||!next)break;
+    nextCursor=next;
+  }
+  return true;
+}
 async function syncNewChatMessages(){
   const conversationId=conv&&String(conv.id||'');
   if(!REMOTE||!conversationId||!$('#view-chat').classList.contains('active')||!$('#view-chat').classList.contains('convopen')||$('#msgsearch').value.trim())return false;
@@ -3686,8 +3708,7 @@ async function syncNewCommunityMessages(){
 async function syncNewNotifications(){
   if(!REMOTE)return false;
   if(!badgeDataReady){await badges(true);return true}
-  const cursor=latestEventCursor(badgeNotificationCache);
-  if(!cursor)return false;
+  const cursor=latestEventCursor(badgeNotificationCache)||{after:"0",afterId:""};
   let nextCursor=cursor;
   for(let page=0;page<20;page++){
     const response=await API.notifsAfter(nextCursor);
@@ -3705,10 +3726,12 @@ async function syncActiveData(options={}){
   liveSyncBusy=true;
   const startedAt=performance.now(),view=activeSyncView(),jobs=[];
   try{
-    if(view==='chat')jobs.push(syncNewChatMessages());
+    if(view==='home')jobs.push(syncNewFeedPosts());
+    else if(view==='chat')jobs.push(syncNewChatMessages());
     else if(view==='community'&&C.cid&&C.chid)jobs.push(syncNewCommunityMessages());
     else if(view==='notif')jobs.push(syncNewNotifications());
-    await Promise.allSettled(jobs);
+    else if(view==='thread')jobs.push(loadThread({silent:true,preserveScroll:true}));
+    await Promise.all(jobs);
     recordKuroPerf('realtime-catchup:'+view,startedAt,{success:true,reason:'realtime-connected',websocket:realtimeConnected(),incremental:true});
     return true;
   }catch(error){
@@ -3723,7 +3746,7 @@ function startLiveSync(){
   // 定期的なデータ同期は廃止。イベント受信と再接続時の差分取得のみを使用する。
 }
 
-// WebSocketを主経路にしつつ、画面表示中は対象画面を定期同期して取りこぼしを回復する。
+// 画面表示中はイベントを反映し、再接続時のみカーソル以降を差分回収する。
 function insertRealtimePost(post){
   if(!post||!post.id||feed.tab==='saved')return;
   if(feed.tab==='following'&&!feedFollowingIds.has(String(post.uid??post.author_id??'')))return;
@@ -3733,8 +3756,10 @@ function insertRealtimePost(post){
   const cached=feedViewCache.get(cacheKey);
   if(cached&&!cached.items.some(item=>String(item.id)===String(post.id))){
     cached.items.unshift(post);
+    if(cached.cursor!==null&&cached.cursor!==undefined&&Number.isFinite(Number(cached.cursor)))cached.cursor=String(Number(cached.cursor)+1);
     cached.items=sortFeedItems(cached.items,feed.tab);
     feedViewCache.set(cacheKey,cached);
+    if($('#view-home').classList.contains('active')&&feedCacheKey()===cacheKey)feed.cursor=cached.cursor;
   }
   if(!$('#view-home').classList.contains('active'))return;
   const box=$('#posts'),feedBox=$('#feed');
