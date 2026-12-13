@@ -2817,10 +2817,8 @@ export async function handleKuroMarketRequest(request, env) {
         : db.prepare(
             "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN (SELECT version FROM market_shared_state WHERE id=1)=? THEN 1 ELSE 0 END"
           ).bind(Number(sharedRow.version));
-      const values = accountColumns(account);
-      const accountUpdate = db.prepare(
-        "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
-      ).bind(...values, now, auth.user.id, Number(userRow.version));
+      const nextAccountRow = marketAccountRowFromModel(userRow, auth.user.id, account, now);
+      const accountUpdate = await marketAccountPrepareUpdate(db, nextAccountRow, Number(userRow.version));
       const companyCashUpdates = Array.from(companyProceedsBySymbol, ([symbol, amount]) =>
         db.prepare("UPDATE market_ai_companies SET cash=cash+?,version=version+1,updated_at=? WHERE symbol=?")
           .bind(amount, now, symbol)
@@ -2933,11 +2931,23 @@ export async function handleKuroMarketRequest(request, env) {
         ).bind(JSON.stringify(state), now, auth.user.id, Number(body.configVersion || body.stateVersion || sharedRow.config_version || 1));
         if (accountUpdate) await guardedBatchWithOptional(db, [update], accountUpdate);
         else if (body.action === "remove_company") {
-          const noPositionsGuard = db.prepare(
-            "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM market_user_accounts WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 OR EXISTS (SELECT 1 FROM json_each(orders_json) WHERE json_extract(value,'$.sym')=?)) THEN 1 ELSE 0 END"
-          ).bind("$."+symbol+".q", symbol);
-          try { await guardedBatch(db, [update, noPositionsGuard]); }
-          catch (_) { throw Object.assign(new Error("保有株または注文が同時に追加されました。再読み込みしてから上場廃止してください。"), { status: 409 }); }
+          try {
+            if (db?.marketAccounts?.all) {
+              const latestAccounts = await marketAccountAll(db);
+              const stillHeld = latestAccounts.some(row =>
+                Number(parseJson(row.holdings_json, {})?.[symbol]?.q || 0) > 0 ||
+                parseJson(row.orders_json, []).some(order => order?.sym === symbol));
+              if (stillHeld) throw new Error("market position remains");
+              await guardedBatch(db, [update]);
+            } else {
+              const noPositionsGuard = db.prepare(
+                "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM market_user_accounts WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 OR EXISTS (SELECT 1 FROM json_each(orders_json) WHERE json_extract(value,'$.sym')=?)) THEN 1 ELSE 0 END"
+              ).bind("$."+symbol+".q", symbol);
+              await guardedBatch(db, [update, noPositionsGuard]);
+            }
+          } catch (_) {
+            throw Object.assign(new Error("保有株または注文が同時に追加されました。再読み込みしてから上場廃止してください。"), { status: 409 });
+          }
         } else {
           const result = await update.run();
           if (Number(result?.meta?.changes || 0) === 0) throw Object.assign(new Error("市場データが別の操作で更新されました。最新データを読み込んでから再試行してください。"), { status: 409 });
