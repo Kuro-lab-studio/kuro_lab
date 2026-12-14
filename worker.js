@@ -34,7 +34,7 @@ import { DaifugoD1Error, runKuroD1DaifugoGameAction } from "./kuro-daifugo-game-
 import { WerewolfD1Error, runKuroD1WerewolfAction, initializeKuroD1WerewolfRoom, joinKuroD1WerewolfRoom, syncKuroD1WerewolfRoomMembers, readKuroD1WerewolfState } from "./kuro-werewolf-game-d1.js";
 import { runKuroAiD1TurnLoop, KURO_AI_PLAYER_ID } from "./kuro-ai/d1-runner.mjs";
 import { preserveKuroAiRoomMetadata } from "./kuro-ai/room-metadata.mjs";
-import { recordKuroAiRuntimeMetric, isKuroAiCircuitOpen, cleanupKuroAiMonitorTelemetry } from "./kuro-ai/metrics.mjs";
+import { recordKuroAiRuntimeMetric, isKuroAiCircuitOpen } from "./kuro-ai/metrics.mjs";
 import { handleKuroAiAdminStatus, handleKuroAiAdminSettings, handleKuroAiAdminMonitor, handleKuroAiMatchmakingConfig } from "./kuro-ai/admin.mjs";
 import { handleKuroAiAdminRelease } from "./kuro-ai/release.mjs";
 import { readKuroAiRuntimeSettings, getKuroAiGameSettings, reserveKuroAiRoom, setKuroAiRoomStatus, releaseKuroAiRoom, cleanupKuroAiActiveRooms } from "./kuro-ai/runtime-config.mjs";
@@ -44,6 +44,28 @@ const FORCE_MARU_ICON_VERSION = "20261122forcefavicon3";
 const FORCE_SECURITY_GATE_VERSION = "20261128gate5";
 const FORCE_KURO_CONSOLE_SECURITY_VERSION = "20261201-discordtype1";
 const WORLD_REALTIME_PROXY_PREFIX = "/world-realtime";
+const KUROGAME_MOVED_API_PATHS = new Set([
+  "/api/kuro-d1/game-activity",
+  "/api/kuro-d1/ai-matchmaking-config",
+  "/api/kuro-d1/ai-admin-monitor",
+  "/api/kuro-d1/ai-admin-status",
+  "/api/kuro-d1/ai-admin-settings",
+  "/api/kuro-d1/ai-admin-release",
+  "/api/kuro-d1/online-room",
+  "/api/kuro-d1/game-save",
+  "/api/kuro-d1/game-settings",
+  "/api/kuro-d1/published-games",
+  "/api/kuro-d1/published-game",
+  "/api/kuro-d1/leaderboard",
+  "/api/kuro-d1/game-catalog-item",
+  "/api/kuro-d1/game-result",
+  "/api/kuro-d1/verification-session",
+  "/api/kuro-d1/recent-score-count",
+  "/api/kuro-d1/player-game-stats",
+  "/api/kuro-d1/public-profile-game-stats",
+  "/api/kuro-d1/public-player-summary",
+  "/api/kuro-d1/level-leaderboard"
+]);
 // 20261130: Deploy published Daifugo client optimistic-card UX changes.
 
 function applyKuroOnlineSdkVersion(html) {
@@ -5379,14 +5401,6 @@ async function handleOnlineRoom(request) {
 async function ensureKuroD1UsageIndexes(env) {
   const targets = [
     {
-      name: "kuro-game-online",
-      database: env?.KURO_GAME_ONLINE_DB,
-      statements: [
-        "CREATE INDEX IF NOT EXISTS idx_kuro_ai_release_bots_game_user_status ON kuro_ai_release_bots(game_id,user_id,status,difficulty,test_mode)",
-        "CREATE INDEX IF NOT EXISTS idx_kuro_d1_matchmaking_game_status_rule_created ON kuro_d1_matchmaking_queue(game_id,status,match_rule,created_at,user_id)"
-      ]
-    },
-    {
       name: "kuro-admin-data",
       database: env?.KURO_ADMIN_DB,
       statements: [
@@ -5438,36 +5452,19 @@ async function cleanupExpiredAdminTelemetry(env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    // Same-origin entry for KURO WORLD. Browser requests stay on kurolab.cc.cd;
-    // this Worker forwards them to the dedicated realtime Worker through a
-    // Cloudflare Service binding (including WebSocket upgrades).
+    // Game runtime APIs now belong to the dedicated KuroGame Cloudflare account.
+    // The Studio project/key and push endpoints remain here until their secrets are re-provisioned.
+    if (KUROGAME_MOVED_API_PATHS.has(url.pathname)) {
+      return json({
+        error: "game_api_moved",
+        message: "ゲームAPIはKuroGame側へ移行しました。",
+        endpoint: "https://api.kurogame.cc.cd" + url.pathname
+      }, 410);
+    }
+
     if (url.pathname === WORLD_REALTIME_PROXY_PREFIX ||
         url.pathname.startsWith(WORLD_REALTIME_PROXY_PREFIX + "/")) {
-      if (url.origin !== "https://kurolab.cc.cd") {
-        return json({ error: "WORLD_ORIGIN_NOT_ALLOWED" }, 403);
-      }
-      const incomingOrigin = request.headers.get("Origin");
-      if (incomingOrigin && incomingOrigin !== url.origin) {
-        return json({ error: "WORLD_ORIGIN_NOT_ALLOWED" }, 403);
-      }
-      if (!env?.KURO_WORLD_REALTIME || typeof env.KURO_WORLD_REALTIME.fetch !== "function") {
-        return json({ error: "WORLD_REALTIME_BINDING_UNAVAILABLE" }, 503);
-      }
-
-      const targetUrl = new URL(request.url);
-      targetUrl.hostname = "kuro-world-realtime.internal";
-      targetUrl.pathname = url.pathname.slice(WORLD_REALTIME_PROXY_PREFIX.length) || "/";
-      const baseRequest = new Request(targetUrl.toString(), request);
-      const headers = new Headers(baseRequest.headers);
-      // Same-origin GET requests do not always carry an Origin header. Set the
-      // canonical site origin for the downstream Worker's explicit allowlist.
-      headers.set("Origin", url.origin);
-      try {
-        return await env.KURO_WORLD_REALTIME.fetch(new Request(baseRequest, { headers }));
-      } catch (error) {
-        console.error("KURO WORLD realtime service binding failed", error?.message || error);
-        return json({ error: "WORLD_REALTIME_UNAVAILABLE" }, 503);
-      }
+      return json({ error: "world_realtime_retired" }, 410);
     }
 
     if (url.pathname === "/api/kuro-d1/push") {
@@ -6311,11 +6308,8 @@ export default {
         if (isHourlyMaintenance) {
           try {
             const indexes = await ensureKuroD1UsageIndexes(env);
-            const [telemetryRetention, aiMonitorRetention] = await Promise.all([
-              cleanupExpiredAdminTelemetry(env),
-              cleanupKuroAiMonitorTelemetry(env.KURO_GAME_ONLINE_DB)
-            ]);
-            maintenance = { indexes, telemetryRetention, aiMonitorRetention };
+            const telemetryRetention = await cleanupExpiredAdminTelemetry(env);
+            maintenance = { indexes, telemetryRetention };
           } catch (maintenanceError) {
             maintenance = { error: String(maintenanceError?.message || maintenanceError).slice(0, 180) };
             console.error("KURO D1 hourly maintenance failed", maintenanceError?.message || maintenanceError);
