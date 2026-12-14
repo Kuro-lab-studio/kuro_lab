@@ -43,12 +43,6 @@ jobs:
       - name: Check Cloudflare and Studio JavaScript syntax
         run: node --check games/recommendations.js && node --check game-source/published/kuro-game-mwq79r56--2eb37847-1b7e-43e4-ad98-901d5b830ac4/extra.js && node --check worker.js && node --check market-bots-d1.js && node --check kuro-market-d1.js && node --check market-economy-d1.js && node --check market-supply-review-queue.js && node --check market-ai-companies-d1.js && node --check kuro-console-security.js && node --check kuro-ai/metrics.mjs && node --check kuro-ai/admin.mjs && node --check kuro-ai/release.mjs && node --check kuro-ai/lab.mjs && node --check online-room-worker.js && node --check kuro-economy-d1.js && node --check kuro-push-d1.js && node --check kuro-auth-gate-d1.js && node --check kuro-studio-d1.js && node --check kuro-store-studio-d1.js && node --check kuro-admin-content-d1.js && node --check scripts/sync-studio-projects-to-github.mjs && node --check game-studio/kurog-online.js && node --check game-source/published/kuro-game-mwslp23x--4ccccb72-d5db-4098-a7d4-1c28a0755e7b/shared.js && node --check game-source/published/kuro-game-mwr4r29p--faa155cb-2143-4361-9a96-dc759d334e46/extra.js && node --check games/play/launcher.js && node --check game-studio/code-core-v4.js
 
-      - name: Apply dedicated game code database schema
-        run: npx --yes wrangler@4 d1 execute kuro-game-code --remote --file=migrations/20261130_game_code_d1.sql --yes
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-
       - name: Apply KURO SNS sticker pack schema
         run: npx --yes wrangler@4 d1 execute kuro-store-data --remote --file=migrations/20261207_kuro_sns_sticker_packs.sql --yes
         env:
@@ -82,21 +76,6 @@ jobs:
       # Custom host routes are managed directly in Cloudflare; wrangler.jsonc intentionally omits routes.
       - name: Check KURO MARKET Turso reader syntax
         run: node --check kuro-market-turso.js && node --check market/market-data.js
-
-      # Creates a one-time credential only for the explicitly marked migration commit.
-      # The credential itself is never printed; only its SHA-256 verifier is exposed.
-      - name: Enable one-time Studio project rekey authorization
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[studio-rekey-once]')
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          token="$(openssl rand -base64 32 | tr -d '\\n')"
-          token_hash="$(printf '%s' "$token" | openssl dgst -sha256 -r | awk '{print $1}')"
-          printf '%s' "$token" | npx --yes wrangler@4 secret put KURO_STUDIO_MIGRATION_TOKEN --config wrangler.jsonc
-          echo "::notice title=Studio migration token verifier::${token_hash}"
-          unset token
 
       - name: Deploy to Cloudflare
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
