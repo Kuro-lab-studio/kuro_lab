@@ -83,7 +83,14 @@ export async function runKuroStudioProjectRekey(env) {
           !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerId)) {
         throw new Error("Studio backup row has an invalid owner or project ID.");
       }
-      const payload = await decryptProjectBackup(row.encrypted_payload, oldKey);
+      const encryptedPayload = String(row.encrypted_payload || "");
+      // Deleted projects intentionally have no encrypted payload; keep their
+      // existing tombstone metadata in the destination and skip decryption.
+      if (!encryptedPayload.trim()) {
+        if (row.deleted_at != null) continue;
+        throw new Error("Active Studio backup row is missing its encrypted project payload: " + id + ".");
+      }
+      const payload = await decryptProjectBackup(encryptedPayload, oldKey);
       if (payload?.schemaVersion !== 1 || payload.ownerId !== ownerId ||
           !payload.project || payload.project.id !== id) {
         throw new Error("Studio backup owner/project validation failed for " + id + ".");
