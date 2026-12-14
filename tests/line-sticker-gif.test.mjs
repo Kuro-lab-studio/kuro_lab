@@ -53,10 +53,13 @@ test("PC and mobile chat render sticker assets through an image element that pre
   }
 });
 
-test("Cloudflare storage relay serves GIF assets with the GIF MIME type", () => {
+test("KuroLab storage relay preserves GIF MIME types and KURO SNS serves migrated stickers from Cloudinary", () => {
   assert.ok(siteWorker.includes('gif: "image/gif"'));
   assert.ok(siteWorker.includes('headers.set("Content-Type", liveContentType)'));
-  assert.ok(snsWorker.includes("stickerAssetGatewayUrl(sticker?.imageUrl)"));
+  assert.ok(snsWorker.includes("stickerAssetUrl(sticker?.imageUrl)"));
+  assert.ok(snsWorker.includes("kuro_sns_sticker_packs WHERE is_published=1"));
+  assert.ok(snsWorker.includes("res.cloudinary.com"));
+  assert.equal(snsWorker.includes("kuro-storage-relay"), false);
 });
 
 test("Supabase bucket migration allows GIF without changing the existing file-size setting", () => {
