@@ -75,8 +75,28 @@ const KUROGAME_MOVED_API_PATHS = new Set([
   "/api/kuro-d1/portal-history",
   "/api/kuro-d1/public-profiles",
   "/api/kuro-d1/security-gate",
-  "/api/kuro-d1/usage-events"
+  "/api/kuro-d1/usage-events",
+  "/api/kuro-auth/credentials",
+  "/api/kuro-auth/gate",
+  "/api/kuro-economy/admin",
+  "/api/kuro-economy/level-activity",
+  "/api/kuro-economy/notifications",
+  "/api/kuro-economy/public-cosmetics",
+  "/api/kuro-economy/public-stickers",
+  "/api/kuro-economy/store",
+  "/api/kuro-storage-relay",
+  "/api/migration/health",
+  "/api/migration/level-preview",
+  "/api/migration/structure",
+  "/api/online-room"
 ]);
+const KUROGAME_MOVED_API_PREFIXES = [
+  "/api/kuro-auth",
+  "/api/kuro-economy",
+  "/api/kuro-storage-relay",
+  "/api/migration",
+  "/api/online-room"
+];
 // 20261130: Deploy published Daifugo client optimistic-card UX changes.
 
 function applyKuroOnlineSdkVersion(html) {
@@ -5465,7 +5485,10 @@ export default {
     const url = new URL(request.url);
     // Game runtime APIs now belong to the dedicated KuroGame Cloudflare account.
     // The Studio project/key and push endpoints remain here until their secrets are re-provisioned.
-    if (KUROGAME_MOVED_API_PATHS.has(url.pathname)) {
+    if (KUROGAME_MOVED_API_PATHS.has(url.pathname) ||
+        KUROGAME_MOVED_API_PREFIXES.some(prefix =>
+          url.pathname === prefix || url.pathname.startsWith(prefix + "/")
+        )) {
       return json({
         error: "game_api_moved",
         message: "ゲームAPIはKuroGame側へ移行しました。",
