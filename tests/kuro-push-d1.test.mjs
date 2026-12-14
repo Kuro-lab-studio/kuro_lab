@@ -56,6 +56,22 @@ async function makeSubscription() {
   };
 }
 
+test("KURO SNS public domains can preflight authenticated push requests", async () => {
+  for (const origin of ["https://kurosns.cc.cd", "https://kuro2.cc.cd"]) {
+    const response = await handleKuroD1Push(new Request("https://kurolab.cc.cd/api/kuro-d1/push", {
+      method: "OPTIONS",
+      headers: {
+        Origin: origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type"
+      }
+    }), {});
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
+    assert.match(response.headers.get("Access-Control-Allow-Headers") || "", /authorization/i);
+  }
+});
+
 test("VAPID JWT uses the push endpoint origin and a verifiable ES256 signature", async () => {
   const { pair, env } = await makeVapidConfig();
   const endpoint = "https://fcm.googleapis.com/fcm/send/test-endpoint";
