@@ -45,14 +45,16 @@ for (const [label, html] of clients) {
   });
 }
 
-test("the API exposes published sticker packs through the KURO SNS worker", () => {
-  assert.match(worker, /if\(p==="\/stickers"&&m==="GET"\)/);
-  assert.match(worker, /\/api\/kuro-economy\/public-stickers/);
-  assert.match(worker, /stickerAssetGatewayUrl\(sticker\?\.imageUrl\)/);
+test("the API reads published sticker packs and Cloudinary URLs from KURO SNS D1", () => {
+  assert.match(worker, /if\(p==="\\/stickers"&&m==="GET"\)/);
+  assert.match(worker, /kuro_sns_sticker_packs WHERE is_published=1/);
+  assert.match(worker, /stickerAssetUrl\(sticker\?\\.imageUrl\)/);
+  assert.doesNotMatch(worker, /kurolab\\.cc\\.cd\\/api\\/kuro-economy\\/public-stickers/);
+  assert.doesNotMatch(worker, /kuro-storage-relay/);
 });
 
 test("the worker validates custom sticker pack and sticker IDs before accepting a send", () => {
-  const start = worker.indexOf("async function normalizeSticker(value){");
+  const start = worker.indexOf("async function normalizeSticker(env,value){");
   const end = worker.indexOf("\nconst clientMessageId", start);
   assert.ok(start >= 0 && end > start, "sticker validator must exist");
   const validator = worker.slice(start, end);
