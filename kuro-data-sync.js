@@ -31,7 +31,6 @@ const SYNC_TARGETS = Object.freeze({
     "BACKEND",
     "ADMIN",
     "GAME_DATA",
-    "GAME_ONLINE",
     "STORE"
   ],
   "notifications": [
@@ -421,7 +420,6 @@ async function runSync(env, scheduledAt) {
     APP: env?.KURO_APP_DB,
     ADMIN: env?.KURO_ADMIN_DB,
     GAME_DATA: env?.KURO_GAME_DATA_DB,
-    GAME_ONLINE: env?.KURO_GAME_ONLINE_DB,
     BACKEND: env?.KURO_BACKEND_DB,
     STORE: env?.KURO_STORE_DB
   };
