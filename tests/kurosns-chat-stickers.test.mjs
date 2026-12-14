@@ -13,6 +13,11 @@ const clients = [
 const worker = read("cloudflare/kuro-sns-api/worker.js");
 
 for (const [label, html] of clients) {
+  test(label + " push registrations save the current site origin for notification click-through", () => {
+    assert.match(html, /subscription:\{\.\.\.subscription\.toJSON\(\),origin:window\.location\.origin\}/);
+    assert.match(html, /const KURO_PUSH_ENDPOINT="https:\/\/kurolab\.cc\.cd\/api\/kuro-d1\/push"/);
+  });
+
   test(label + " chat sticker button opens the picker and sends the selected sticker", () => {
     assert.match(html, /id="chsticker"/);
     assert.match(html, /\$\('#chsticker'\)\.onclick=\(\)=>\{if\(conv\)openKuroStickerPicker\(sticker=>sendChat\(\{sticker\}\)\)\}/);
