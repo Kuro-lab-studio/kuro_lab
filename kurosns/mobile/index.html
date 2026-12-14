@@ -2391,20 +2391,17 @@ const formatMessageDateTime=value=>{
 const tm=ts=>new Date(ts).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
 const ago=ts=>{const m=Math.floor((Date.now()-ts)/6e4);return m<1?'たった今':m<60?m+'分':m<1440?Math.floor(m/60)+'時間':new Date(ts).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})};
 const safeImg=u=>/^(https?:\/\/|data:image\/|\/)/.test(u||'')?u:'';
-// LINEスタンプ画像はSupabaseへ直アクセスせず、Kurogamesmaker側のStorage Relayで取得する。
+// KURO SNS custom stickers are served from the SNS Cloudinary asset space.
 function kuroStickerImageSource(value){
   const safe=safeImg(value);
-  if(!safe||!API_BASE)return safe;
+  if(!safe)return "";
   try{
     const imageUrl=new URL(safe,window.location.href);
-    if(imageUrl.hostname==='cprvpphlfpmiegjiutjn.supabase.co'&&
-       /^\/storage\/v1\/object\/public\/kuro-store-assets\/stickers\//i.test(imageUrl.pathname)){
-      const gatewayBase=new URL(API_BASE,window.location.href);
-      return new URL('/api/kuro-storage-relay',gatewayBase.origin).href+
-        '?resource='+encodeURIComponent(imageUrl.pathname+imageUrl.search);
-    }
+    if(imageUrl.origin==="https://res.cloudinary.com"&&
+       imageUrl.pathname.startsWith("/obh7ipic/image/upload/")&&
+       imageUrl.pathname.includes("/kurosns/stickers/"))return imageUrl.href;
   }catch(_){}
-  return safe;
+  return "";
 }
 function avatarImageSource(value){
   const safe=safeImg(value);
@@ -8279,11 +8276,12 @@ async function kuroPushAccessToken(){
   if(!accessToken)throw new Error('ログインしてください。');
   return accessToken;
 }
+const KURO_PUSH_ENDPOINT="https://kurolab.cc.cd/api/kuro-d1/push";
 async function sendKuroPushEvent(event){
   if(!REMOTE)return null;
   const accessToken=await kuroPushAccessToken();
-  const response=await fetch('/api/kuro-d1/push',{
-    method:'POST',credentials:'same-origin',cache:'no-store',
+  const response=await fetch(KURO_PUSH_ENDPOINT,{
+    method:'POST',credentials:'omit',cache:'no-store',
     headers:{'Authorization':'Bearer '+accessToken,'Content-Type':'application/json','Accept':'application/json'},
     body:JSON.stringify({action:'send',event:event||{}})
   });
@@ -8326,8 +8324,8 @@ function kuroPushDecodeKey(value){
   return Uint8Array.from(binary,char=>char.charCodeAt(0));
 }
 async function kuroPushPublicKey(){
-  const endpoint=new URL('/api/kuro-d1/push',window.location.origin).toString();
-  const response=await fetch(endpoint,{cache:'no-store',credentials:'same-origin',headers:{'Accept':'application/json'}});
+  const endpoint=KURO_PUSH_ENDPOINT;
+  const response=await fetch(endpoint,{cache:'no-store',credentials:'omit',headers:{'Accept':'application/json'}});
   const raw=await response.text();
   let data={};
   try{data=raw?JSON.parse(raw):{};}catch(_){}
@@ -8377,8 +8375,8 @@ async function enableKuroPush(){
       const publicKey=await kuroPushPublicKey();
       subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:kuroPushDecodeKey(publicKey)});
     }
-    const response=await fetch('/api/kuro-d1/push',{
-      method:'POST',credentials:'same-origin',cache:'no-store',
+    const response=await fetch(KURO_PUSH_ENDPOINT,{
+      method:'POST',credentials:'omit',cache:'no-store',
       headers:{'Authorization':'Bearer '+accessToken,'Content-Type':'application/json','Accept':'application/json'},
       body:JSON.stringify({action:'upsert',subscription:subscription.toJSON()})
     });
@@ -8397,8 +8395,8 @@ async function disableKuroPush(){
     const subscription=registration&&registration.pushManager?await registration.pushManager.getSubscription():null;
     if(subscription){
       const accessToken=await kuroPushAccessToken();
-      const response=await fetch('/api/kuro-d1/push',{
-        method:'POST',credentials:'same-origin',cache:'no-store',
+      const response=await fetch(KURO_PUSH_ENDPOINT,{
+        method:'POST',credentials:'omit',cache:'no-store',
         headers:{'Authorization':'Bearer '+accessToken,'Content-Type':'application/json','Accept':'application/json'},
         body:JSON.stringify({action:'delete',endpoint:subscription.endpoint})
       });
