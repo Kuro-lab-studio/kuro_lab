@@ -51,11 +51,11 @@ for (const [label, html] of clients) {
 }
 
 test("the API reads published sticker packs and Cloudinary URLs from KURO SNS D1", () => {
-  assert.match(worker, /if\(p==="\\/stickers"&&m==="GET"\)/);
-  assert.match(worker, /kuro_sns_sticker_packs WHERE is_published=1/);
-  assert.match(worker, /stickerAssetUrl\(sticker\?\\.imageUrl\)/);
-  assert.doesNotMatch(worker, /kurolab\\.cc\\.cd\\/api\\/kuro-economy\\/public-stickers/);
-  assert.doesNotMatch(worker, /kuro-storage-relay/);
+  assert.ok(worker.includes('if(p==="/stickers"&&m==="GET")'));
+  assert.ok(worker.includes("kuro_sns_sticker_packs WHERE is_published=1"));
+  assert.ok(worker.includes("stickerAssetUrl(sticker?.imageUrl)"));
+  assert.equal(worker.includes("kurolab.cc.cd/api/kuro-economy/public-stickers"), false);
+  assert.equal(worker.includes("kuro-storage-relay"), false);
 });
 
 test("the worker validates custom sticker pack and sticker IDs before accepting a send", () => {
