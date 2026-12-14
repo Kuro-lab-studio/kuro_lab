@@ -1,37 +1,37 @@
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const now=()=>Date.now(), id=()=>crypto.randomUUID();
-const STICKER_ASSET_PREFIX="https://cprvpphlfpmiegjiutjn.supabase.co/storage/v1/object/public/kuro-store-assets/stickers/";
-const STICKER_STORAGE_GATEWAY="https://kurolab.cc.cd/api/kuro-storage-relay";
-function stickerAssetGatewayUrl(value){
+const STICKER_CLOUDINARY_ROOT="https://res.cloudinary.com/obh7ipic/image/upload/";
+function stickerAssetUrl(value){
  let parsed;
  try{parsed=new URL(String(value||""))}catch{return ""}
- if(parsed.origin==="https://kurolab.cc.cd"&&parsed.pathname==="/api/kuro-storage-relay"&&String(parsed.searchParams.get("resource")||"").startsWith("/storage/v1/object/public/kuro-store-assets/stickers/"))return parsed.href;
- if(parsed.origin!=="https://cprvpphlfpmiegjiutjn.supabase.co"||!parsed.pathname.startsWith("/storage/v1/object/public/kuro-store-assets/stickers/"))return "";
- return STICKER_STORAGE_GATEWAY+"?resource="+encodeURIComponent(parsed.pathname+parsed.search);
+ if(parsed.origin!=="https://res.cloudinary.com"||
+    !parsed.pathname.startsWith("/obh7ipic/image/upload/")||
+    !parsed.pathname.includes("/kurosns/stickers/")||
+    !/\.(?:png|gif|webp|jpe?g)$/i.test(parsed.pathname))return "";
+ return parsed.href;
 }
 function normalizeStoredSticker(value){
  if(!value||typeof value!=="object"||String(value.id||"")!=="custom")return value||null;
- const imageUrl=stickerAssetGatewayUrl(value.imageUrl);
+ const imageUrl=stickerAssetUrl(value.imageUrl);
  return imageUrl?{...value,imageUrl}:null;
 }
 const KURO_STICKER_IDS=new Set(["joy","love","sad","surprise","angry","sleep","ok","clap","heart","sorry","fire","party"]);
-async function normalizeSticker(value){
+async function normalizeSticker(env,value){
  const stickerId=typeof value==="string"?value:(value&&typeof value==="object"?String(value.id||""):"");
  if(KURO_STICKER_IDS.has(stickerId))return{id:stickerId};
  if(!value||typeof value!=="object"||stickerId!=="custom")return null;
  const packId=String(value.packId||""),customStickerId=String(value.stickerId||"");
  const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
  if(!uuidPattern.test(packId)||!uuidPattern.test(customStickerId))return null;
- const response=await fetch("https://kurolab.cc.cd/api/kuro-economy/public-stickers",{headers:{accept:"application/json"}});
- if(!response.ok)throw new Error("公開スタンプを確認できませんでした。");
- const data=await response.json().catch(()=>({})),packs=Array.isArray(data?.packs)?data.packs:[];
- const pack=packs.find(item=>String(item.id)===packId);
- const sticker=pack&&Array.isArray(pack.stickers)?pack.stickers.find(item=>String(item.id)===customStickerId):null;
- const imageUrl=stickerAssetGatewayUrl(sticker?.imageUrl);
+ const row=await first(stmt(env.DB_SOCIAL,"SELECT stickers_json FROM kuro_sns_sticker_packs WHERE id=? AND is_published=1 LIMIT 1",packId));
+ if(!row)return null;
+ let stickers=[];
+ try{stickers=JSON.parse(row.stickers_json||"[]")}catch{return null}
+ const sticker=Array.isArray(stickers)?stickers.find(item=>String(item?.id||"")===customStickerId):null;
+ const imageUrl=stickerAssetUrl(sticker?.imageUrl);
  if(!sticker||!imageUrl)return null;
  return{id:"custom",packId,stickerId:customStickerId,name:String(sticker.name||"スタンプ").slice(0,30),imageUrl};
 }
-
 const clientMessageId=value=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value||""))?String(value):id();
 const parse=async r=>{try{return await r.json()}catch{return{}}};
 function normalizeHashtag(value){
@@ -793,11 +793,15 @@ async function route(request,env,u,ctx){
  if(p==="/calls/signal"&&m==="POST")return handleAgoraCallRoute(request,env,u,"signal",ctx);
  if(p==="/health")return json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"});
  if(p==="/stickers"&&m==="GET"){
-  const response=await fetch("https://kurolab.cc.cd/api/kuro-economy/public-stickers",{headers:{accept:"application/json"}});
-  if(!response.ok)return bad("公開スタンプを読み込めませんでした",502);
-  const data=await response.json().catch(()=>({}));
-  const packs=(Array.isArray(data?.packs)?data.packs:[]).map(pack=>({...pack,stickers:(Array.isArray(pack?.stickers)?pack.stickers:[]).map(sticker=>{const imageUrl=stickerAssetGatewayUrl(sticker?.imageUrl);return imageUrl?{...sticker,imageUrl}:null;}).filter(Boolean)})).filter(pack=>pack.id&&pack.name&&pack.stickers.length);
-  return json({packs});
+  const rows=await all(stmt(env.DB_SOCIAL,"SELECT id,name,description,stickers_json,sort_order FROM kuro_sns_sticker_packs WHERE is_published=1 ORDER BY sort_order ASC,updated_at DESC"));
+  const packs=rows.map(row=>{
+   let stickers=[];try{stickers=JSON.parse(row.stickers_json||"[]")}catch{}
+   return{id:String(row.id),name:String(row.name||""),description:String(row.description||""),stickers:(Array.isArray(stickers)?stickers:[]).map(sticker=>{
+    const imageUrl=stickerAssetUrl(sticker?.imageUrl);
+    return imageUrl?{id:String(sticker.id||""),name:String(sticker.name||""),imageUrl}:null;
+   }).filter(Boolean)};
+  }).filter(pack=>pack.id&&pack.name&&pack.stickers.length);
+  return json({packs,source:"kurosns-d1"});
  }
  if(p==="/me"&&m==="GET"){await ensureOfficialCommunity(env,u._accessToken,u.id);return json(profile(u));}
  if(p==="/me"&&m==="PATCH"){
@@ -1500,7 +1504,7 @@ async function route(request,env,u,ctx){
   return json({items,next});
  }
  if(x&&m==="POST"){
-  const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b),sticker=await normalizeSticker(b.sticker);
+  const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b),sticker=await normalizeSticker(env,b.sticker);
   const profileShare=b.profileShare&&typeof b.profileShare==="object"?{
    id:String(b.profileShare.id||"").slice(0,80),
    name:String(b.profileShare.name||"ユーザー").slice(0,80),
@@ -2110,7 +2114,7 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   if(perms.sendMessages===false)return bad("送信権限がありません",403);
   const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b);
   const replyInfo=b.replyTo&&typeof b.replyTo==="object"?b.replyTo:null,replyId=replyInfo?String(replyInfo.id||""):String(b.replyTo||"");
-  const sticker=await normalizeSticker(b.sticker);
+  const sticker=await normalizeSticker(env,b.sticker);
   if(!messageText&&!media.length&&!sticker&&!b.pollId&&!b.eventId)return bad("文章、メディア、またはスタンプを追加してください",400);
   const payload={replyTo:replyInfo,forwardedFrom:b.forwardedFrom||null,sticker};
   if(b.pollId)payload.pollId=String(b.pollId);if(b.eventId)payload.eventId=String(b.eventId);
