@@ -24,8 +24,7 @@
       "/",
       "/*.html",
       "/*/",
-      "/api/*",
-      "/world-realtime*"
+      "/api/*"
     ]
   },
   "durable_objects": {
