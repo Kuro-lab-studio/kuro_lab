@@ -65,7 +65,8 @@ const KUROGAME_MOVED_API_PATHS = new Set([
   "/api/kuro-d1/player-game-stats",
   "/api/kuro-d1/public-profile-game-stats",
   "/api/kuro-d1/public-player-summary",
-  "/api/kuro-d1/level-leaderboard"
+  "/api/kuro-d1/level-leaderboard",
+  "/api/kuro-d1/studio"
 ]);
 // 20261130: Deploy published Daifugo client optimistic-card UX changes.
 
