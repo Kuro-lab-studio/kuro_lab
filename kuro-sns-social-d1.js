@@ -89,7 +89,7 @@ async function deleteStory(db,user,body){
  if(Number(result?.meta?.changes||0)!==1)throw new SocialError(404,"削除できるストーリーが見つかりません。","STORY_NOT_FOUND");
  return {deleted:true};
 }
-function profileDbs(env){return ["KURO_SNS_DB","KURO_BACKEND_DB","KURO_ADMIN_DB","KURO_GAME_DATA_DB","KURO_STORE_DB"].map(name=>getDb(env,name));}
+function profileDbs(env){return ["KURO_SNS_DB","KURO_BACKEND_DB","KURO_ADMIN_DB","KURO_STORE_DB"].map(name=>getDb(env,name));}
 async function ensureActive(token,userId){const row=await readOwnAccountSuspension(token,userId);if(row)throw new SocialError(403,"このアカウントは一時停止中のため、SNSの操作を利用できません。","ACCOUNT_SUSPENDED");}
 function safeAvatar(value,userId,current){
  if(value===current)return current;if(value===null||value==="")return null;if(typeof value!=="string"||value.length>2048)return undefined;
