@@ -8085,7 +8085,7 @@ async function enableKuroPush(){
     const response=await fetch(KURO_PUSH_ENDPOINT,{
       method:'POST',credentials:'omit',cache:'no-store',
       headers:{'Authorization':'Bearer '+accessToken,'Content-Type':'application/json','Accept':'application/json'},
-      body:JSON.stringify({action:'upsert',subscription:subscription.toJSON()})
+      body:JSON.stringify({action:'upsert',subscription:{...subscription.toJSON(),origin:window.location.origin}})
     });
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(data.error&&data.error.message||'この端末を通知先に登録できませんでした。');
