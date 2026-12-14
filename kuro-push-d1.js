@@ -4,7 +4,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const ALLOWED_ORIGINS = new Set([
   "https://kurolab.cc.cd",
   "https://www.kurolab.cc.cd",
-  "https://admin.kurolab.cc.cd"
+  "https://admin.kurolab.cc.cd",
+  "https://kurosns.cc.cd",
+  "https://www.kurosns.cc.cd",
+  "https://kuro2.cc.cd",
+  "https://www.kuro2.cc.cd"
 ]);
 
 class KuroPushError extends Error {
