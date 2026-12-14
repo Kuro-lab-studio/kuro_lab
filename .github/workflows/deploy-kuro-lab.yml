@@ -85,8 +85,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          printf 'y\\n' | npx --yes wrangler@4 secret delete KURO_STUDIO_MIGRATION_TOKEN --config wrangler.jsonc
-          printf 'y\\n' | npx --yes wrangler@4 secret delete KURO_STUDIO_PROJECT_KEY --config wrangler.jsonc
+          printf 'y\n' | npx --yes wrangler@4 secret delete KURO_STUDIO_MIGRATION_TOKEN --config wrangler.jsonc
+          printf 'y\n' | npx --yes wrangler@4 secret delete KURO_STUDIO_PROJECT_KEY --config wrangler.jsonc
 
       - name: Deploy to Cloudflare
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
