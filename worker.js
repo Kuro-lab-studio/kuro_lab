@@ -19,6 +19,7 @@ import { handleKuroD1PortalAnnouncements } from "./kuro-portal-announcements-d1.
 import { handleKuroD1UsageEvents } from "./kuro-usage-events-d1.js";
 import { handleKuroAuthGate } from "./kuro-auth-gate-d1.js";
 import { handleKuroD1Studio, handleKuroD1GameSettings, normalizeKuroGameSettingsFeatures } from "./kuro-studio-d1.js";
+import { runKuroStudioProjectRekey } from "./kuro-studio-project-rekey.js";
 import { handleKuroD1GameActivity } from "./kuro-game-activity-d1.js";
 import { SevensD1Error, runKuroD1SevensGameAction, ensureKuroD1SevensMatchRoom } from "./kuro-sevens-game-d1.js";
 import { readKuroD1SevensLeaderboard } from "./kuro-sevens-leaderboard-d1.js";
@@ -6287,6 +6288,14 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
+        if (env?.KURO_STUDIO_MIGRATION_TOKEN) {
+          try {
+            const studioRekey = await runKuroStudioProjectRekey(env);
+            if (studioRekey?.status) console.log("KURO Studio encrypted backup migration", studioRekey.status, studioRekey.count || 0);
+          } catch (studioRekeyError) {
+            console.error("KURO Studio encrypted backup migration failed", String(studioRekeyError?.message || studioRekeyError).slice(0, 240));
+          }
+        }
         const scheduledAt = Number(controller?.scheduledTime) > 0 ? Number(controller.scheduledTime) : Date.now();
         const isHourlyMaintenance = controller?.cron === "* * * * *" && new Date(scheduledAt).getUTCMinutes() === 0;
         let maintenance = { skipped: !isHourlyMaintenance };
