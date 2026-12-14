@@ -19,7 +19,6 @@ import { handleKuroD1PortalAnnouncements } from "./kuro-portal-announcements-d1.
 import { handleKuroD1UsageEvents } from "./kuro-usage-events-d1.js";
 import { handleKuroAuthGate } from "./kuro-auth-gate-d1.js";
 import { handleKuroD1Studio, handleKuroD1GameSettings, normalizeKuroGameSettingsFeatures } from "./kuro-studio-d1.js";
-import { runKuroStudioProjectRekey } from "./kuro-studio-project-rekey.js";
 import { handleKuroD1GameActivity } from "./kuro-game-activity-d1.js";
 import { SevensD1Error, runKuroD1SevensGameAction, ensureKuroD1SevensMatchRoom } from "./kuro-sevens-game-d1.js";
 import { readKuroD1SevensLeaderboard } from "./kuro-sevens-leaderboard-d1.js";
@@ -66,7 +65,17 @@ const KUROGAME_MOVED_API_PATHS = new Set([
   "/api/kuro-d1/public-profile-game-stats",
   "/api/kuro-d1/public-player-summary",
   "/api/kuro-d1/level-leaderboard",
-  "/api/kuro-d1/studio"
+  "/api/kuro-d1/studio",
+  "/api/kuro-d1/admin-activity",
+  "/api/kuro-d1/admin-check",
+  "/api/kuro-d1/admin-content",
+  "/api/kuro-d1/coin-summary",
+  "/api/kuro-d1/home-banners",
+  "/api/kuro-d1/portal-announcements",
+  "/api/kuro-d1/portal-history",
+  "/api/kuro-d1/public-profiles",
+  "/api/kuro-d1/security-gate",
+  "/api/kuro-d1/usage-events"
 ]);
 // 20261130: Deploy published Daifugo client optimistic-card UX changes.
 
@@ -6289,14 +6298,6 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
-        if (env?.KURO_STUDIO_MIGRATION_TOKEN) {
-          try {
-            const studioRekey = await runKuroStudioProjectRekey(env);
-            if (studioRekey?.status) console.log("KURO Studio encrypted backup migration", studioRekey.status, studioRekey.count || 0);
-          } catch (studioRekeyError) {
-            console.error("KURO Studio encrypted backup migration failed", String(studioRekeyError?.message || studioRekeyError).slice(0, 240));
-          }
-        }
         const scheduledAt = Number(controller?.scheduledTime) > 0 ? Number(controller.scheduledTime) : Date.now();
         const isHourlyMaintenance = controller?.cron === "* * * * *" && new Date(scheduledAt).getUTCMinutes() === 0;
         let maintenance = { skipped: !isHourlyMaintenance };
