@@ -36,12 +36,6 @@
   "migrations": [
     { "tag": "v1-kuro-market-realtime", "new_sqlite_classes": ["KuroMarketRealtime"] }
   ],
-  "services": [
-    {
-      "binding": "KURO_WORLD_REALTIME",
-      "service": "kuro-world-realtime"
-    }
-  ],
   "d1_databases": [
 {
       "binding": "KURO_APP_DB",
@@ -67,11 +61,6 @@
       "binding": "KURO_GAME_CODE_DB",
       "database_name": "kuro-game-code",
       "database_id": "ed3d70d7-8533-4977-b831-dc0c0475e38e"
-    },
-    {
-      "binding": "KURO_GAME_ONLINE_DB",
-      "database_name": "kuro-game-online",
-      "database_id": "1006e4db-3804-43bd-9cea-82e62ee1ae0b"
     },
     {
       "binding": "KURO_BACKEND_DB",
