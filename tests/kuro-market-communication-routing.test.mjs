@@ -16,7 +16,8 @@ test("static assets bypass Worker while HTML middleware and API routes remain Wo
   assert.ok(patterns.includes("/*.html"));
   assert.ok(patterns.includes("/*/"));
   assert.ok(patterns.includes("/api/*"));
-  assert.ok(patterns.includes("/world-realtime*"));
+  assert.equal(patterns.includes("/world-realtime*"), false);
+  assert.match(worker, /world_realtime_retired/);
   assert.equal(patterns.includes("/*"), false);
 });
 
