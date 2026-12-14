@@ -19,6 +19,8 @@
     return client;
   }
 
+  var KURO_PUSH_ENDPOINT = "https://kurolab.cc.cd/api/kuro-d1/push";
+
   async function sendKuroProfilePush(client, event) {
     if (!client || !client.auth || typeof client.auth.getSession !== "function") {
       throw new Error("ログイン状態を確認できません。");
@@ -27,9 +29,9 @@
     if (sessionResult && sessionResult.error) throw sessionResult.error;
     var token = sessionResult && sessionResult.data && sessionResult.data.session && sessionResult.data.session.access_token;
     if (!token) throw new Error("ログイン状態を確認できません。再ログインしてください。");
-    var response = await fetch("/api/kuro-d1/push", {
+    var response = await fetch(KURO_PUSH_ENDPOINT, {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "omit",
       cache: "no-store",
       headers: {
         "Authorization": "Bearer " + token,
