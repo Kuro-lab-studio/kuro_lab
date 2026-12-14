@@ -553,10 +553,10 @@ test("KURO SNS gateway preserves sticker assets already migrated to Cloudinary",
 test("PC and mobile KURO SNS sticker renderers load Cloudinary assets without the KuroLab Storage Relay", () => {
   for (const path of ["../kurosns/index.html", "../kurosns/mobile/index.html"]) {
     const html = fs.readFileSync(new URL(path, import.meta.url), "utf8");
-    assert.match(html, /function kuroStickerImageSource\\(value\\)/);
-    assert.match(html, /res\\.cloudinary\\.com/);
-    assert.match(html, /kurosns\\/stickers/);
-    assert.doesNotMatch(html, /api\\/kuro-storage-relay/);
+    assert.ok(html.includes("function kuroStickerImageSource(value)"));
+    assert.ok(html.includes('imageUrl.origin==="https://res.cloudinary.com"'));
+    assert.ok(html.includes("/kurosns/stickers/"));
+    assert.equal(html.includes("/api/kuro-storage-relay"), false);
     assert.match(html, /kuro-message-sticker/);
   }
 });
