@@ -525,14 +525,14 @@ test("non-auth SNS API routes do not forward browser-supplied gateway attestatio
 });
 
 
-test("KURO SNS gateway rewrites custom sticker asset URLs to Kurogamesmaker Storage Relay", async t => {
+test("KURO SNS gateway preserves sticker assets already migrated to Cloudinary", async t => {
   const originalFetch = globalThis.fetch;
-  const rawAssetUrl = "https://cprvpphlfpmiegjiutjn.supabase.co/storage/v1/object/public/kuro-store-assets/stickers/pack/sticker.webp?download=1";
+  const assetUrl = "https://res.cloudinary.com/obh7ipic/image/upload/v1797234363/kurosns/stickers/pack/sticker.webp";
   let forwarded;
   globalThis.fetch = async request => {
     forwarded = request;
     return new Response(JSON.stringify({
-      packs: [{ id: "pack", stickers: [{ id: "sticker", imageUrl: rawAssetUrl }] }],
+      packs: [{ id: "pack", stickers: [{ id: "sticker", imageUrl: assetUrl }] }],
       unrelatedImage: "https://images.example.test/other.webp"
     }), {
       status: 200,
@@ -545,20 +545,18 @@ test("KURO SNS gateway rewrites custom sticker asset URLs to Kurogamesmaker Stor
     "https://kurolab.cc.cd/kurosns-api/api/stickers"
   ));
   const result = await response.json();
-  const expected = "https://kurolab.cc.cd/api/kuro-storage-relay?resource=" +
-    encodeURIComponent("/storage/v1/object/public/kuro-store-assets/stickers/pack/sticker.webp?download=1");
-
   assert.equal(new URL(forwarded.url).href, "https://api.kurosns.cc.cd/api/stickers");
-  assert.equal(result.packs[0].stickers[0].imageUrl, expected);
+  assert.equal(result.packs[0].stickers[0].imageUrl, assetUrl);
   assert.equal(result.unrelatedImage, "https://images.example.test/other.webp");
-  assert.equal(JSON.stringify(result).includes("cprvpphlfpmiegjiutjn.supabase.co/storage/v1/object/public/kuro-store-assets/stickers/"), false);
 });
 
-test("PC and mobile KURO SNS sticker renderers route legacy sticker URLs through Kurogamesmaker", () => {
+test("PC and mobile KURO SNS sticker renderers load Cloudinary assets without the KuroLab Storage Relay", () => {
   for (const path of ["../kurosns/index.html", "../kurosns/mobile/index.html"]) {
     const html = fs.readFileSync(new URL(path, import.meta.url), "utf8");
-    assert.match(html, /function kuroStickerImageSource\(value\)/);
-    assert.match(html, /new URL\('\/api\/kuro-storage-relay',gatewayBase\.origin\)/);
+    assert.match(html, /function kuroStickerImageSource\\(value\\)/);
+    assert.match(html, /res\\.cloudinary\\.com/);
+    assert.match(html, /kurosns\\/stickers/);
+    assert.doesNotMatch(html, /api\\/kuro-storage-relay/);
     assert.match(html, /kuro-message-sticker/);
   }
 });
