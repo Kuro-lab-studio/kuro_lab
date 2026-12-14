@@ -15,11 +15,6 @@
       "database_id": "fbb77b0d-fe99-463f-9c4d-bbc39955d7a1"
     },
     {
-      "binding": "KURO_GAME_DATA_DB",
-      "database_name": "kuro-game-data",
-      "database_id": "6fbc5d53-90b7-4961-af95-98a31bb11b6e"
-    },
-    {
       "binding": "KURO_BACKEND_DB",
       "database_name": "kuro-backend-data",
       "database_id": "410e4a5d-a53a-4b18-87d9-4ff546b697cf"
