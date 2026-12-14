@@ -11,6 +11,26 @@ const ALLOWED_ORIGINS = new Set([
   "https://www.kuro2.cc.cd"
 ]);
 
+const KUROLAB_LEGACY_PUSH_ORIGINS = new Set([
+  "https://kurolab.cc.cd",
+  "https://www.kurolab.cc.cd",
+  "https://admin.kurolab.cc.cd"
+]);
+
+function pushClickUrl(subscription, targetUrl) {
+  const requestedOrigin = String(subscription?.origin || "");
+  const origin = ALLOWED_ORIGINS.has(requestedOrigin) ? requestedOrigin : "https://kurolab.cc.cd";
+  let path = String(targetUrl || "/kurosns/");
+  if (!path.startsWith("/")) path = "/kurosns/";
+  if (KUROLAB_LEGACY_PUSH_ORIGINS.has(origin)) {
+    if (!path.startsWith("/kurosns/")) path = "/kurosns/";
+  } else if (path === "/kurosns/" || path.startsWith("/kurosns/?")) {
+    path = path.slice("/kurosns".length) || "/";
+  }
+  try { return new URL(path, origin).href; }
+  catch (_) { return origin + "/"; }
+}
+
 class KuroPushError extends Error {
   constructor(status, message, code) {
     super(message);
@@ -108,9 +128,12 @@ function normalizeSubscription(value) {
   if (expirationTime !== null && (!Number.isFinite(expirationTime) || expirationTime < 0)) {
     throw new KuroPushError(400, "通知登録の有効期限が正しくありません。", "INVALID_EXPIRATION");
   }
+  const requestedOrigin = String(value.origin || "");
+  const origin = ALLOWED_ORIGINS.has(requestedOrigin) ? requestedOrigin : "https://kurolab.cc.cd";
   return {
     endpoint,
     expirationTime,
+    origin,
     keys: { p256dh, auth }
   };
 }
@@ -483,15 +506,15 @@ export async function sendKuroD1PushForNotification(env, row) {
     if (group?.name) title = String(group.name).slice(0, 80);
   }
   const body = String(details.message || labels[kind] || "新しい通知が届きました").slice(0, 160);
-  const payload = JSON.stringify({
-    title,
-    body,
-    url: "/kurosns/?notification=" + encodeURIComponent(notificationId),
-    tag: "kuro-notification-" + notificationId
-  });
   getVapidConfig(env);
   const results = await mapWithConcurrency(subscriptions, 20, async subscription => {
     try {
+      const payload = JSON.stringify({
+        title,
+        body,
+        url: pushClickUrl(subscription.subscription, "/kurosns/?notification=" + encodeURIComponent(notificationId)),
+        tag: "kuro-notification-" + notificationId
+      });
       await sendWebPush(subscription.subscription, payload, env);
       return { id: subscription.id, user_id: subscription.user_id, ok: true, stale: false };
     } catch (error) {
@@ -853,7 +876,15 @@ export async function handleKuroD1Push(request, env) {
   }
   if (request.method === "OPTIONS") {
     if (origin && !ALLOWED_ORIGINS.has(origin)) return new Response(null, { status: 403 });
-    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+    const headers = new Headers({
+      "Cache-Control": "no-store",
+      "Vary": "Origin",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "authorization, content-type, accept",
+      "Access-Control-Max-Age": "86400"
+    });
+    if (origin && ALLOWED_ORIGINS.has(origin)) headers.set("Access-Control-Allow-Origin", origin);
+    return new Response(null, { status: 204, headers });
   }
   if (origin && !ALLOWED_ORIGINS.has(origin)) {
     return json({ error: { message: "Origin not allowed", code: "ORIGIN_NOT_ALLOWED" } }, 403, origin);
@@ -940,15 +971,15 @@ export async function handleKuroD1Push(request, env) {
       const title = String(resolved.title || "KURO").slice(0, 80);
       const message = String(resolved.message || "新しい通知が届きました").slice(0, 160);
       const tag = String(resolved.tag || "kuro-notification").slice(0, 120);
-      const payload = JSON.stringify({
-        title,
-        body: message,
-        tag,
-        url: resolved.url || "/kurosns/",
-        ...(resolved.closeTag ? { closeTag: String(resolved.closeTag).slice(0, 120) } : {})
-      });
       const results = await mapWithConcurrency(subscriptions, 20, async (row) => {
         try {
+          const payload = JSON.stringify({
+            title,
+            body: message,
+            tag,
+            url: pushClickUrl(row.subscription, resolved.url || "/kurosns/"),
+            ...(resolved.closeTag ? { closeTag: String(resolved.closeTag).slice(0, 120) } : {})
+          });
           await sendWebPush(row.subscription, payload, env);
           return { id: String(row.id), ok: true, statusCode: null, stale: false };
         } catch (error) {
