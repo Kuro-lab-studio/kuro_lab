@@ -95,63 +95,49 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
     table.name,
     (table.indexes || []).map(sql => String(sql).match(/CREATE INDEX IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1]).filter(Boolean)
   ]));
+  let fetchCalls = 0;
   globalThis.fetch = async (_input, init = {}) => {
+    fetchCalls++;
     const body = JSON.parse(init.body || "{}");
-    const execute = body.requests?.find(item => item.type === "execute");
-    const sql = String(execute?.stmt?.sql || "").trim();
-    let cols = [];
-    let rows = [];
-    const tableMatch = sql.match(/(?:PRAGMA table_info|PRAGMA index_list)\s*\(\"?(market_[a-z0-9_]+)\"?\)/i);
-    if (/^SELECT name FROM sqlite_master/i.test(sql)) {
-      cols = [{name:"name"}];
-    } else if (/^SELECT status,tables_json/i.test(sql)) {
-      cols = [{name:"status"}];
-    } else if (/^PRAGMA table_info/i.test(sql)) {
-      cols = [{name:"cid"},{name:"name"},{name:"type"}];
-      rows = [[
-        {type:"integer",value:"0"},
-        {type:"text",value:"id"},
-        {type:"text",value:"INTEGER"}
-      ]];
-    } else if (/^PRAGMA index_list/i.test(sql)) {
-      cols = [{name:"seq"},{name:"name"},{name:"unique"},{name:"origin"},{name:"partial"}];
-      const names = indexByTable.get(tableMatch?.[1]) || [];
-      rows = names.map((name,index)=>[
-        {type:"integer",value:String(index)},
-        {type:"text",value:name},
-        {type:"integer",value:"0"},
-        {type:"text",value:"c"},
-        {type:"integer",value:"0"}
-      ]);
-    } else if (/^SELECT COUNT\(\*\) AS row_count FROM/i.test(sql)) {
-      cols = [{name:"row_count"}];
-      const name = sql.match(/FROM\s+(\"?market_[a-z0-9_]+\"?)/i)?.[1]?.replace(/\"/g,"");
-      rows = [[{type:"integer",value:String(MARKET_TURSO_SEEDED_ROW_COUNTS[name]||0)}]];
-    } else if (/^SELECT tables_json FROM/i.test(sql)) {
-      cols = [{name:"tables_json"}];
-      rows = [];
-    } else if (/^SELECT state_json FROM market_shared_state/i.test(sql)) {
-      cols = [{name:"state_json"}];
-      rows = [];
-    } else if (/^SELECT enabled FROM market_bot_settings/i.test(sql) ||
-               /^SELECT enabled FROM market_ai_company_settings/i.test(sql)) {
-      cols = [{name:"enabled"}];
-      rows = [[{type:"integer",value:"0"}]];
-    } else if (/^SELECT cursor_bot_id,last_run_at,last_batch_id FROM market_bot_runtime/i.test(sql)) {
-      cols = [{name:"cursor_bot_id"},{name:"last_run_at"},{name:"last_batch_id"}];
-      rows = [[{type:"text",value:""},{type:"null"},{type:"null"}]];
-    } else if (/^SELECT market_signature,last_event_run_at_ms FROM market_bot_trigger_state/i.test(sql)) {
-      cols = [{name:"market_signature"},{name:"last_event_run_at_ms"}];
-      rows = [[{type:"text",value:""},{type:"integer",value:"0"}]];
-    } else if (/^SELECT enabled,chat_enabled,delivery_version FROM market_news_sns_state/i.test(sql)) {
-      cols = [{name:"enabled"},{name:"chat_enabled"},{name:"delivery_version"}];
-      rows = [[{type:"integer",value:"0"},{type:"integer",value:"1"},{type:"integer",value:"1"}]];
-    }
-    const result = {
-      type:"ok",
-      response:{result:{cols,rows}}
-    };
-    return new Response(JSON.stringify({results:[result,{type:"ok"}]}), {
+    const results = (body.requests || []).map(item => {
+      if (item.type !== "execute") return {type:"ok"};
+      const sql = String(item.stmt?.sql || "").trim();
+      let cols = [];
+      let rows = [];
+      if (/^PRAGMA table_info\("market_turso_migration_progress"\)/i.test(sql)) {
+        cols = [{name:"name"}];
+        rows = [
+          [{type:"text",value:"cleanup_status"}],
+          [{type:"text",value:"cleanup_at"}]
+        ];
+      } else if (/^PRAGMA table_info/i.test(sql)) {
+        cols = [{name:"cid"},{name:"name"},{name:"type"}];
+        rows = [[
+          {type:"integer",value:"0"},
+          {type:"text",value:"id"},
+          {type:"text",value:"INTEGER"}
+        ]];
+      } else if (/^SELECT name FROM sqlite_master WHERE type='table'/i.test(sql)) {
+        cols = [{name:"name"}];
+        rows = [];
+      } else if (/^SELECT name FROM sqlite_master WHERE type='index'/i.test(sql)) {
+        cols = [{name:"name"}];
+        const names = [...indexByTable.values()].flat();
+        rows = names.map(name=>[{type:"text",value:name}]);
+      } else if (/^SELECT status,tables_json/i.test(sql)) {
+        cols = [{name:"status"},{name:"tables_json"}];
+        rows = [];
+      } else if (/^SELECT 'market_/i.test(sql)) {
+        cols = [{name:"table_name"},{name:"row_count"}];
+        const matches = [...sql.matchAll(/SELECT '([^']+)' AS table_name, COUNT\(\*\) AS row_count FROM "?([^" ]+)"?/gi)];
+        rows = matches.map(match=>[
+          {type:"text",value:match[1]},
+          {type:"integer",value:String(MARKET_TURSO_SEEDED_ROW_COUNTS[match[2]]||0)}
+        ]);
+      }
+      return {type:"ok",response:{result:{cols,rows}}};
+    });
+    return new Response(JSON.stringify({results}), {
       status:200,headers:{"Content-Type":"application/json"}
     });
   };
@@ -180,6 +166,7 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
     assert.equal(result.seededRows,10007);
     assert.equal(result.d1Cleanup,"pending");
     assert.equal(d1Touched,false);
+    assert.ok(fetchCalls <= 20, `Turso setup should stay within the Worker subrequest budget (used ${fetchCalls} fetches)`);
   } finally {
     globalThis.fetch = originalFetch;
   }
