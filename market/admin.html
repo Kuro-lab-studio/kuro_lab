@@ -202,14 +202,10 @@ window.marketAdminAuthReady=(async()=>{
    return false;
   }
   await window.KuroSecurityGate.verify(db,"center");
-  const response=await fetch("/api/kuro-d1/admin-check",{
-   method:"GET",headers:{"Authorization":"Bearer "+data.session.access_token,"Accept":"application/json"},
-   credentials:"same-origin",cache:"no-store"
-  });
-  const result=await response.json().catch(()=>null);
-  if(!response.ok)throw new Error(result?.error||"管理者権限を確認できませんでした。");
-  const adminRole=String(result?.role||"").trim().toLowerCase();
-  if(result?.isAdmin!==true||result.userId!==data.session.user.id||!["admin","owner"].includes(adminRole))throw new Error("KURO MARKETの管理画面はKUROADMINのadmin/owner権限を持つアカウントのみ利用できます。");
+  const {data:adminResult,error:adminError}=await db.functions.invoke("admin-console",{body:{action:"check_admin_access"}});
+  if(adminError)throw new Error(adminError.message||"Supabaseの管理者権限を確認できませんでした。");
+  const adminRole=String(adminResult?.role||"").trim().toLowerCase();
+  if(adminResult?.isAdmin!==true||adminResult.userId!==data.session.user.id||!["admin","owner"].includes(adminRole))throw new Error("KURO MARKETの管理画面はSupabaseのadmin/owner権限を持つアカウントのみ利用できます。");
   window.marketAdminAuthorized=true;
   async function marketAdminRequest(makeRequest){
    const {data:current,error:sessionError}=await db.auth.getSession();
@@ -272,6 +268,17 @@ const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(v>=0?'+'
 const pct=c=>c&&Number(c.p)>0&&Number(c.o)>0?(Number(c.p)/Number(c.o)-1)*100:null;
 const val=id=>$(id).value,num=id=>+$(id).value,txt=id=>$(id).value.trim();
 let S=null,tab='dash',marketAccounts=[],marketAudit=[],marketTargetUserId='',marketStateVersion=1,marketAccountVersion=1;
+let marketTursoMigrationStatus={status:'未確認',migratedRows:0,completedTables:0,totalTables:0,cleanupStatus:'pending'};
+let marketTursoCleanupAccess={backupConfirmed:false,approved:false,available:false};
+function emptyMarketAdminState(){
+ return {
+  cos:[],fx:[],news:[],newsArticles:[],
+  newsSettings:{autoGenerate:false,intervalHours:2,eventDriven:true,eventCooldownMinutes:2,dailyArticleLimit:120},
+  newsMonitor:{lastCheckedAt:0,monitorStatus:'未接続',queuedEventCount:0,events:[],agentLogs:[]},
+  newsAgents:[],notice:null,halt:false,peg:{c:'USD',n:1},corp:{},fxUpdatedAt:0,chartEpoch:0,priceHistory:{},
+  cash:0,hold:{},wal:{},ord:[],hist:[],fxh:[],log:[]
+ };
+}
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
 let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,maxEvaluationsPerTick:250},summary:{},strategyStats:[],batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
@@ -651,6 +658,22 @@ sys(){const s=S;
  return`<div class="grid g2"><div class="card"><h2>バックアップ</h2><div class="body"><button class="btn" onclick="exportData()">データを書き出す（JSON）</button>
  <div style="margin:16px 0 6px;font-size:12px;color:var(--sub)">バックアップから復元（現在のデータは上書きされます）</div><input type="file" id="imp" accept="application/json,.json" onchange="importData(this)"></div></div>
  <div class="card"><h2>管理者パスコード</h2><div class="body"><div class="frm">${field('新しいパスコード（4文字以上）','<input id="npw" type="password" autocomplete="off">')}<button class="btn" onclick="changePw()">変更</button></div></div></div></div>
+ <div class="card mt"><h2>Tursoへの切り替え・旧D1整理</h2><div class="body">
+ <p class="note" style="margin:0 0 12px">既存のSupabase admin/owner権限で本人確認します。企業・株式・残高・取引などの古い業務データはコピーせず、空のTurso DBを構築します。</p>
+ <p>新環境：<strong>${esc(marketTursoMigrationStatus.status||'未確認')}</strong></p>
+ <p class="note">スキーマ確認：${Number(marketTursoMigrationStatus.completedTables)||0} / ${Number(marketTursoMigrationStatus.totalTables)||0} テーブル ／ 旧データ移行：${Number(marketTursoMigrationStatus.migratedRows)||0} 行</p>
+ <p class="note">新規システム初期データ：${Number(marketTursoMigrationStatus.seededRows)||10007} 行（仮想BOT投資家10,000人を含む）</p>
+ ${marketTursoMigrationStatus.status==='copying'?'<p class="note" style="color:var(--down)">旧コピー処理の再開は禁止されています。「空の状態で構築」を実行すると、旧データをコピーせず新スキーマを作成します。</p>':''}
+ <p>旧D1業務データ：<strong>${esc(marketTursoMigrationStatus.cleanupStatus||'pending')}</strong></p>
+ <p class="note">Turso構築・事前検証中は本番Marketの書き込みを止めます。検証合格後に本番切り替えし、その後にログイン・企業設立・株式発行・売買・権限・AI処理を実機確認してください。旧D1データはその間も残ります。</p>
+ <p class="note">バックアップ確認：${marketTursoCleanupAccess.backupConfirmed?'済み':'未確認'} ／ 最終削除承認：${marketTursoCleanupAccess.approved?'済み':'未承認'}</p>
+ ${marketTursoMigrationStatus.error?'<p class="note" style="color:var(--down)">'+esc(marketTursoMigrationStatus.error)+'</p>':''}
+ ${['未確認','not_started','copying','copied','finalizing','resetting','prepare_failed','reset_failed'].includes(marketTursoMigrationStatus.status)?'<button class="btn r" onclick="initializeKuroMarketTurso()">Tursoを空の状態で構築</button>':''}
+ ${marketTursoMigrationStatus.status==='prepared'?'<button class="btn" onclick="verifyKuroMarketTurso()">Tursoの事前検証を実行</button>':''}
+ ${marketTursoMigrationStatus.status==='tested'?'<button class="btn r" onclick="activateKuroMarketTurso()">本番保存先をTursoへ切り替え</button>':''}
+ ${marketTursoMigrationStatus.status==='verified'&&marketTursoCleanupAccess.available&&marketTursoMigrationStatus.cleanupStatus!=='completed'?'<button class="btn r" onclick="cleanupKuroMarketOldD1Data()">旧D1業務データを最終削除</button>':''}
+ <button class="btn o" onclick="loadKuroMarketTursoStatus()">状態を再確認</button>
+ </div></div>
  <div class="card mt"><h2>操作ログ（直近${s.log.length}件）<button class="btn sm o" onclick="clearLog()" ${s.log.length?'':'disabled'}>ログを消去</button></h2><div class="scroll"><table><thead><tr><th class="l">日時</th><th class="l">内容</th></tr></thead><tbody>${trow(s.log.map(l=>`<tr><td class="l">${esc(l.t)}</td><td class="l" style="white-space:normal">${esc(l.a)}</td></tr>`).join(''),2,'操作ログはありません')}</tbody></table></div></div>`}};
 /* ===== 介入モード・確認ダイアログ ===== */
 let edit=false,editEnd=0,editTimer=null;const EDIT_MS=10*60*1000;
@@ -955,8 +978,131 @@ async function toggleOfficialAccountChat(enabled){
  }catch(error){toast(error?.message||'トーク配信設定を変更できませんでした',1);}
 }
 
+async function loadKuroMarketTursoStatus(){
+ try{
+  const result=await window.marketAdminApi('GET',null,null,'/api/kuro-market/turso-migration');
+  marketTursoMigrationStatus=result.migration||marketTursoMigrationStatus;
+  marketTursoCleanupAccess=result.cleanup||marketTursoCleanupAccess;
+ }catch(error){
+  marketTursoMigrationStatus={...marketTursoMigrationStatus,error:error?.message||'状態を確認できませんでした'};
+ }
+ if(tab==='sys')render();
+}
+async function verifyKuroMarketTurso(){
+ if(!need())return;
+ try{
+  toast('Tursoのスキーマ・初期データを検証しています…');
+  const result=await window.marketAdminApi('POST',{action:'verify'},null,'/api/kuro-market/turso-migration');
+  if(result?.result?.ok!==true||result?.migration?.status!=='tested'){
+   throw new Error(result?.result?.error||result?.result?.reason||'Tursoの検証に失敗しました。');
+  }
+  marketTursoMigrationStatus=result.migration;
+  await loadKuroMarketTursoStatus();
+  render();
+  toast('TursoのDB検証に合格しました。本番切り替え前の確認が完了しました。');
+ }catch(error){
+  toast(error?.message||'Tursoの検証に失敗しました。',1);
+  await loadKuroMarketTursoStatus();
+ }
+}
+async function activateKuroMarketTurso(){
+ if(!need())return;
+ const confirmed=await ask({
+  title:'KURO MARKETの本番保存先をTursoへ切り替えます',
+  danger:true,
+  word:'本番切替',
+  ok:'Tursoへ切り替える',
+  lines:[
+   'Tursoの空DB構築・スキーマ検証が完了しています。',
+   'ここからKURO MARKETの本番APIがTursoを使用します。',
+   '旧D1のデータは削除せず、機能テストとバックアップ確認が終わるまで保持します。',
+   '切り替え後、ログイン・企業設立・株式発行・売買・権限・AI処理を確認してください。'
+  ]
+ });
+ if(!confirmed)return;
+ try{
+  const result=await window.marketAdminApi('POST',{action:'activate'},null,'/api/kuro-market/turso-migration');
+  if(result?.result?.ok!==true||result?.migration?.status!=='verified'){
+   throw new Error(result?.result?.reason||'本番切り替えを完了できませんでした。');
+  }
+  marketTursoMigrationStatus=result.migration;
+  await loadAdminData(marketTargetUserId);
+  await loadKuroMarketTursoStatus();
+  render();
+  toast('KURO MARKETの本番保存先をTursoへ切り替えました。旧D1データは保持されています。');
+ }catch(error){
+  toast(error?.message||'本番切り替えに失敗しました。',1);
+  await loadKuroMarketTursoStatus();
+ }
+}
+async function cleanupKuroMarketOldD1Data(){
+ if(!need())return;
+ if(!marketTursoCleanupAccess.available){
+  toast('旧D1データの削除には、バックアップ確認とCloudflare側の最終承認が必要です。',1);
+  return;
+ }
+ const confirmed=await ask({
+  title:'旧D1のKURO MARKETデータを削除します',
+  danger:true,
+  word:'旧D1削除',
+  ok:'旧D1データを削除する',
+  lines:[
+   'Tursoの初期化と切り替え後の動作確認が完了していることを確認してください。',
+   'バックアップが復元可能であることを確認済みの状態です。',
+   'Cloudflare D1内の market_* テーブルの行データだけを削除します。テーブル構造は残します。',
+   'Supabase Auth、profiles、follows、admin_users、ほかのKUROLABデータは削除しません。',
+   'この操作後、旧D1データへ戻すことはできません。'
+  ]
+ });
+ if(!confirmed)return;
+ try{
+  const result=await window.marketAdminApi('POST',{action:'cleanup'},null,'/api/kuro-market/turso-migration');
+  if(result?.result?.status!=='completed'||result?.migration?.cleanupStatus!=='completed'){
+   throw new Error(result?.result?.status||'旧D1データの削除を完了できませんでした。');
+  }
+  marketTursoMigrationStatus=result.migration;
+  await loadKuroMarketTursoStatus();
+  render();
+  toast('旧D1のKURO MARKET業務データを削除しました。');
+ }catch(error){
+  toast(error?.message||'旧D1データの削除に失敗しました。',1);
+  await loadKuroMarketTursoStatus();
+ }
+}
+async function initializeKuroMarketTurso(){
+ if(!need())return;
+ const confirmed=await ask({
+  title:'KURO MARKETをTursoで初期化します',
+  danger:true,
+  word:'市場初期化',
+  ok:'市場データを初期化する',
+  lines:[
+   'Tursoの市場DBを現行スキーマだけで作り直します。旧企業・株式・残高・保有資産・注文・取引履歴・BOT/AI企業データは引き継ぎません。',
+   'Cloudflare D1の旧 market_* データはこの段階では削除せず、動作テストとバックアップ確認が終わるまで保持します。',
+   'KUROLABのSupabase Authアカウント、共有プロフィール、フォロー関係、admin_usersの管理者権限は削除しません。',
+   '初期化後、新規に作成されるMarket口座には現在の初期残高設定が適用されます。'
+  ]
+ });
+ if(!confirmed)return;
+ try{
+  toast('KURO MARKETを初期化しています…');
+  const result=await window.marketAdminApi('POST',{action:'initialize'},null,'/api/kuro-market/turso-migration');
+  if(result?.result?.ok!==true||result?.migration?.status!=='prepared'){
+   const reason=result?.result?.reason||result?.result?.error||'Tursoの空DB構築が完了しませんでした。';
+   throw new Error(reason);
+  }
+  marketTursoMigrationStatus=result.migration;
+  await loadKuroMarketTursoStatus();
+  render();
+  toast('Tursoの空DBを構築しました。D1はまだ稼働状態・旧データも保持しています。続けて検証してください。');
+ }catch(error){
+  toast(error?.message||'KURO MARKETの初期化に失敗しました',1);
+  await loadKuroMarketTursoStatus();
+ }
+}
+
 /* ===== 描画 ===== */
-function setTab(t){tab=t;render();scrollTo(0,0);if(t==='news')refreshKuroMarketNewsAdmin().catch(error=>toast(error?.message||'AIニュース状態を取得できませんでした',1));if(t==='sns')loadOfficialAccount();if(t==='bots')loadMarketBots();if(t==='aico')loadMarketAiCompanies()}
+function setTab(t){tab=t;render();scrollTo(0,0);if(t==='news')refreshKuroMarketNewsAdmin().catch(error=>toast(error?.message||'AIニュース状態を取得できませんでした',1));if(t==='sns')loadOfficialAccount();if(t==='bots')loadMarketBots();if(t==='aico')loadMarketAiCompanies();if(t==='sys')loadKuroMarketTursoStatus()}
 function render(){
  const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav').hidden=!ok;const bn=$('bn');
  if(!ok){$('hl').innerHTML='';bn.hidden=true;$('view').innerHTML=lockView();return}
@@ -979,8 +1125,21 @@ $('marketUserSelect').addEventListener('change',async event=>{
 $('marketUserSearch').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();searchMarketUsers()}});
 window.marketAdminAuthReady.then(async ok=>{
  if(!ok)return;
- try{await loadAdminData();render();}
- catch(error){console.error('KURO MARKET admin D1 load failed:',error);toast(error?.message||'市場データを読み込めませんでした',1);}
+ try{
+  await loadAdminData();
+  render();
+ }catch(error){
+  console.error('KURO MARKET admin data load failed:',error);
+  try{await loadKuroMarketTursoStatus()}catch(_){}
+  S=emptyMarketAdminState();
+  render();
+  toast(
+   ['preparing','resetting','prepared','tested'].includes(marketTursoMigrationStatus.status)
+    ?'KURO MARKETはTurso切り替え準備中です。手順は「ログ・バックアップ」タブを確認してください。'
+    :(error?.message||'市場データを読み込めませんでした'),
+   !['preparing','resetting','prepared','tested'].includes(marketTursoMigrationStatus.status)
+  );
+ }
 });
 </script>
 </body>

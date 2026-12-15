@@ -1,4 +1,4 @@
-import { handleKuroD1AdminCheck } from "./kuro-security-d1.js";
+import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
 
 import { getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
 
@@ -97,16 +97,12 @@ async function ensureSchema(db) {
     PRIMARY KEY(company_symbol, user_id)
   )`).run();
 }
-async function authenticateAdmin(request, env) {
-  const checkRequest = new Request(request.url, { method: "GET", headers: request.headers });
-  const response = await handleKuroD1AdminCheck(checkRequest, env);
-  if (!response.ok) return { response };
-  const result = await response.json().catch(() => null);
-  const role = String(result?.role || "").trim().toLowerCase();
-  if (!result || result.isAdmin !== true || !result.userId || !["admin", "owner"].includes(role)) {
-    return { response: json({ error: "KUROADMINで管理者以上に設定されたアカウントが必要です。" }, 403, request.headers.get("Origin")) };
+async function authenticateAdmin(request) {
+  const access = await verifyKuroMarketAdmin(request);
+  if (!access.ok) {
+    return { response: json({ error: access.error }, access.status, request.headers.get("Origin")) };
   }
-  return { userId: result.userId, role };
+  return { userId: access.userId, role: access.role };
 }
 async function findCredential(db, symbol) {
   return db.prepare(
