@@ -5680,7 +5680,14 @@ export default {
     }
 
     if (url.pathname === "/api/kuro-market/turso-migration") {
-      return await handleKuroMarketTursoMigrationAdmin(request, env);
+      const response = await handleKuroMarketTursoMigrationAdmin(request, env);
+      if (request.method === "POST" && response.ok) {
+        const payload = await response.clone().json().catch(() => null);
+        if (payload?.migration?.status === "verified" && payload?.result?.ok === true) {
+          queueKuroMarketPublicSnapshot(ctx, env);
+        }
+      }
+      return response;
     }
 
     if (url.pathname === "/api/kuro-market/turso-status") {
