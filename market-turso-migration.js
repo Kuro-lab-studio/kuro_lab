@@ -286,10 +286,10 @@ async function requireMarketAdmin(request) {
 }
 
 /**
- * Rebuilds the KURO MARKET database from schema only.
- * No market rows are read or copied from D1. Once Turso is verified, only
- * market_* rows are deleted from the two source D1 databases. Supabase Auth,
- * shared KUROLAB profiles, and admin_users are deliberately not touched.
+ * Rebuilds the KURO MARKET database from code-defined and D1-discovered schema only.
+ * No legacy market rows are read or copied from D1. D1 cleanup is a separate
+ * post-cutover action gated by a confirmed backup and explicit approval.
+ * Supabase Auth, shared KUROLAB profiles, follows and admin_users are never touched.
  */
 export async function runKuroMarketTursoMigration(env, options = {}) {
   if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
@@ -535,7 +535,13 @@ export async function verifyKuroMarketTursoPrepared(env) {
     }
 
     await updateProgress(env, { status: "tested", lastError: null });
-    return { ok: true, status: "tested", checkedTables: names.size, migratedRows: 0 };
+    return {
+      ok: true,
+      status: "tested",
+      checkedTables: names.size,
+      migratedRows: 0,
+      seededRows: Object.values(MARKET_TURSO_SEEDED_ROW_COUNTS).reduce((sum, count) => sum + Number(count || 0), 0)
+    };
   } catch (error) {
     const message = String(error?.message || error).slice(0, 220);
     try { await updateProgress(env, { status: "prepare_failed", lastError: message }); } catch (_) {}
