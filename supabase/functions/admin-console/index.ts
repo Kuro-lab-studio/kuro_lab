@@ -117,7 +117,7 @@ async function callD1Economy(req: Request, payload: Record<string, unknown>) {
   if (!authorization.startsWith("Bearer ")) throw new Error("ログイン状態を確認できません。");
   let upstream: Response;
   try {
-    upstream = await fetch("https://kurolab.cc.cd/api/kuro-economy/admin", {
+    upstream = await fetch("https://api.kurogame.cc.cd/api/kuro-economy/admin", {
       method: "POST",
       headers: {
         "Authorization": authorization,
@@ -172,7 +172,7 @@ async function callD1AdminActivity(req: Request, payload: Record<string, unknown
   if (!authorization.startsWith("Bearer ")) throw new Error("ログイン状態を確認できません。");
   let upstream: Response;
   try {
-    upstream = await fetch("https://kurolab.cc.cd/api/kuro-d1/admin-activity", {
+    upstream = await fetch("https://api.kurogame.cc.cd/api/kuro-d1/admin-activity", {
       method: "POST",
       headers: {
         "Authorization": authorization,
@@ -206,7 +206,7 @@ async function callD1AdminContent(req: Request, payload: Record<string, unknown>
       const value = req.headers.get(name);
       if (value) headers.set(name, value);
     }
-    upstream = await fetch("https://kurolab.cc.cd/api/kuro-d1/admin-content", {
+    upstream = await fetch("https://api.kurogame.cc.cd/api/kuro-d1/admin-content", {
       method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(10000)
     });
   } catch (_) {
