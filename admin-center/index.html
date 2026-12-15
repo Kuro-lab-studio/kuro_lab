@@ -170,10 +170,15 @@ main{padding:32px 0 60px}
   <section class="catalog">
    <div class="catalog-head"><div><h2>管理ツール一覧</h2><p id="catalogDescription">利用する管理機能を選択してください。</p></div><label class="search-wrap"><span aria-hidden="true">⌕</span><input class="search" id="searchInput" type="search" placeholder="ツール名・機能で検索…" autocomplete="off"></label></div>
    <div class="tool-grid" id="toolGrid">
-    <article class="tool-card admin featured" data-group="admin" data-search="管理画面 admin console ユーザー アカウント ポイント 残高 レベル xp 報酬 通知 ランキング 統計 sns lab 運営 設定">
+    <article class="tool-card admin featured" data-group="admin" data-search="管理画面 admin console ユーザー アカウント ポイント 残高 レベル xp 報酬 通知 ランキング 統計 sns lab 運営 設定 モデレーション 通報 監査ログ IP BAN システム設定 監視 配信">
      <div class="card-top"><div class="tool-icon" aria-hidden="true">◈</div><div class="card-title"><div class="card-kicker">CORE MANAGEMENT</div><h3>KURO Admin</h3></div><button class="favorite-btn" type="button" data-favorite="admin" aria-label="KURO Adminをお気に入りに登録">☆</button></div>
-     <div class="card-title"><p>ユーザー管理、レベル・XP、ポイント、報酬、通知、ランキングや各サービスの運営管理を行います。</p></div>
-     <div class="card-footer"><a class="launch tool-link" data-tool-id="admin" href="/admin/">管理画面を開く <span>↗</span></a><span class="card-meta">ADMIN CONSOLE</span></div>
+     <div class="card-title"><p>ゲームだけでなく、ユーザー・アカウント管理、SNSモデレーション、通報審査、監査ログ、IP BAN、通知配信、監視、システム設定など各サービスの運営管理を行います。</p></div>
+     <div class="card-footer"><a class="launch tool-link" data-tool-id="admin" href="/admin/?product=ops">運営管理コンソールを開く <span>↗</span></a><span class="card-meta">ADMIN CONSOLE</span></div>
+     <div class="quick-links">
+      <a class="quick-link tool-link" data-tool-id="admin-ops" href="/admin/?product=ops">◈ 共通・全体の運営管理 ↗</a>
+      <a class="quick-link tool-link" data-tool-id="admin-sns" href="/admin/?product=sns">◎ KURO SNS管理 ↗</a>
+      <a class="quick-link tool-link" data-tool-id="admin-lab" href="/admin/?product=lab">⌂ KURO Lab管理 ↗</a>
+     </div>
     </article>
 
     <article class="tool-card" data-group="market" data-search="経済 market KCO コイン ポイント 為替 株式 企業 市場 取引 残高">
@@ -251,7 +256,10 @@ const db=window.supabase.createClient(SUPABASE_URL,PUBLISHABLE_KEY,{auth:{persis
 const FAVORITES_KEY="kuro-admin-center-favorites-v1";
 const RECENT_KEY="kuro-admin-center-recent-v1";
 const toolInfo={
- admin:{name:"KURO Admin",url:"/admin/",icon:"◈",group:"admin"},
+ admin:{name:"KURO Admin",url:"/admin/?product=ops",icon:"◈",group:"admin"},
+ "admin-ops":{name:"KURO Admin 運営管理",url:"/admin/?product=ops",icon:"◈",group:"admin"},
+ "admin-sns":{name:"KURO SNS 運営管理",url:"/admin/?product=sns",icon:"◎",group:"admin"},
+ "admin-lab":{name:"KURO Lab 管理",url:"/admin/?product=lab",icon:"⌂",group:"admin"},
  "game-projects":{name:"Game Studio プロジェクト",url:"/game-studio/projects.html",icon:"⌘",group:"studio"},
  "game-editor":{name:"Game Studio コードエディター",url:"/game-studio/code.html",icon:"✎",group:"studio"},
  "game-online":{name:"Game Studio オンライン設定",url:"/game-studio/online.html",icon:"◎",group:"studio"},
@@ -359,7 +367,7 @@ function applyFilter(){
  document.querySelectorAll(".tool-card").forEach(card=>{
   const group=card.dataset.group;
   const favoriteId=cardFavoriteMap[group];
-  const ids=group==="admin"?["admin"]:group==="studio"?["game-projects","game-editor","game-online","game-manual"]:group==="shop"?["shop-studio"]:group==="security"?["security-monitor"]:group==="market"?["market-admin"]:[];
+  const ids=group==="admin"?["admin","admin-ops","admin-sns","admin-lab"]:group==="studio"?["game-projects","game-editor","game-online","game-manual"]:group==="shop"?["shop-studio"]:group==="security"?["security-monitor"]:group==="market"?["market-admin"]:[];
   const matchQuery=!q||(card.innerText+" "+card.dataset.search).toLocaleLowerCase().includes(q);
   let matchFilter=activeFilter==="all"||activeFilter===group;
   if(activeFilter==="favorites")matchFilter=favorites.includes(favoriteId);
