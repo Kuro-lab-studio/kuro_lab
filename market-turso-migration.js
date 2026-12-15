@@ -115,7 +115,7 @@ async function sourceTables(db, sourceName, { includeSnapshot = false } = {}) {
   const snapshotClause = includeSnapshot ? "" : "AND name<>'market_public_snapshot' ";
   const result = await db.prepare(
     "SELECT name,sql FROM sqlite_master WHERE type='table' AND name LIKE 'market_%' " +
-    snapshotClause + "AND sql IS NOT NULL ORDER BY name"
+    "AND name<>'market_turso_migration_progress' " + snapshotClause + "AND sql IS NOT NULL ORDER BY name"
   ).all();
   const rows = Array.isArray(result?.results) ? result.results : [];
   return rows
