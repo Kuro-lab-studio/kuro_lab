@@ -5488,6 +5488,17 @@ async function cleanupExpiredAdminTelemetry(env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.hostname === "admin.kurolab.cc.cd" &&
+        (url.pathname === "/" || url.pathname === "/index.html")) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          "Location": "/admin/?product=ops",
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+          "Pragma": "no-cache"
+        }
+      });
+    }
     // Game runtime APIs now belong to the dedicated KuroGame Cloudflare account.
     // The Studio project/key and push endpoints remain here until their secrets are re-provisioned.
     if (KUROGAME_MOVED_API_PATHS.has(url.pathname) ||
