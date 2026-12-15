@@ -12,7 +12,12 @@ import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMark
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
 import { handleKuroMarketSupplyReviewQueue } from "./market-supply-review-queue.js";
-import { handleKuroMarketTursoMigrationAdmin } from "./market-turso-migration.js";
+import {
+  handleKuroMarketTursoMigrationAdmin,
+  runKuroMarketTursoMigration,
+  verifyKuroMarketTursoPrepared,
+  activateKuroMarketTurso
+} from "./market-turso-migration.js";
 export { KuroMarketRealtime } from "./kuro-market-realtime.js";
 import { handleKuroD1AdminContent } from "./kuro-admin-content-d1.js";
 import { handleKuroD1PortalAnnouncements } from "./kuro-portal-announcements-d1.js";
@@ -6329,6 +6334,41 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
+        // One-shot operator bootstrap. The trigger is a secret binding managed only
+        // from the Cloudflare account. It prepares a schema-only empty Turso database,
+        // verifies it, and activates it; it never copies or deletes legacy D1 rows.
+        if (env?.KURO_MARKET_TURSO_BOOTSTRAP_ONCE === "true") {
+          let current = await getKuroMarketMigrationStatus(env);
+          if (String(current?.status || "") !== "verified") {
+            if (!["prepared", "tested"].includes(String(current?.status || ""))) {
+              const prepared = await runKuroMarketTursoMigration(env, { forceReset: false });
+              if (prepared?.ok !== true || prepared?.status !== "prepared") {
+                throw new Error("KURO MARKET Turso prepare failed: " +
+                  String(prepared?.reason || prepared?.error || prepared?.status || "unknown").slice(0, 160));
+              }
+            }
+            const verified = await verifyKuroMarketTursoPrepared(env);
+            if (verified?.ok !== true || verified?.status !== "tested") {
+              throw new Error("KURO MARKET Turso validation failed: " +
+                String(verified?.reason || verified?.error || verified?.status || "unknown").slice(0, 160));
+            }
+            const activated = await activateKuroMarketTurso(env);
+            if (activated?.ok !== true || activated?.status !== "verified") {
+              throw new Error("KURO MARKET Turso activation failed: " +
+                String(activated?.reason || activated?.error || activated?.status || "unknown").slice(0, 160));
+            }
+            current = await getKuroMarketMigrationStatus(env);
+          }
+          if (String(current?.status || "") !== "verified") {
+            throw new Error("KURO MARKET Turso bootstrap did not reach verified status");
+          }
+          console.log("KURO MARKET one-shot Turso bootstrap completed", {
+            status: current.status,
+            migratedRows: Number(current.migrated_rows) || 0
+          });
+          return;
+        }
+
         const scheduledAt = Number(controller?.scheduledTime) > 0 ? Number(controller.scheduledTime) : Date.now();
         const isHourlyMaintenance = controller?.cron === "* * * * *" && new Date(scheduledAt).getUTCMinutes() === 0;
         let maintenance = { skipped: !isHourlyMaintenance };
