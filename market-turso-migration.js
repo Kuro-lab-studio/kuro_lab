@@ -1,5 +1,5 @@
 import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
-import { MARKET_TURSO_SYSTEM_SCHEMA, MARKET_TURSO_SEEDED_TABLES } from "./market-turso-schema.js";
+import { MARKET_TURSO_SYSTEM_SCHEMA, MARKET_TURSO_SEEDED_ROW_COUNTS } from "./market-turso-schema.js";
 
 const PROGRESS_TABLE = "market_turso_migration_progress";
 
@@ -198,14 +198,78 @@ async function verifyTableSchema(env, sourceDb, table) {
   }
 }
 
-async function verifyTablesEmpty(env, tables, seededTables) {
-  const expected = new Set(seededTables);
+async function verifyInitialRowCounts(env, tables) {
   for (const table of tables) {
     const row = (await tursoRows(env, "SELECT COUNT(*) AS row_count FROM " + safeTableName(table.name)))[0];
     const actual = Number(row?.row_count) || 0;
-    const target = expected.has(table.name) ? 1 : 0;
-    if (actual !== target) throw new Error("Unexpected initial row count for " + table.name);
+    const target = Number(MARKET_TURSO_SEEDED_ROW_COUNTS[table.name] || 0);
+    if (actual !== target) {
+      throw new Error("Unexpected initial row count for " + table.name +
+        " (expected " + target + ", got " + actual + ")");
+    }
   }
+}
+async function seedKuroMarketDefaultInvestors(env, now) {
+  const starters = [
+    ["kuro-bot-momentum-01","トレンド観測01","momentum"],
+    ["kuro-bot-momentum-02","トレンド観測02","momentum"],
+    ["kuro-bot-momentum-03","トレンド観測03","momentum"],
+    ["kuro-bot-value-01","バリュー調査01","value"],
+    ["kuro-bot-value-02","バリュー調査02","value"],
+    ["kuro-bot-value-03","バリュー調査03","value"],
+    ["kuro-bot-contrarian-01","逆張り分析01","contrarian"],
+    ["kuro-bot-contrarian-02","逆張り分析02","contrarian"],
+    ["kuro-bot-contrarian-03","逆張り分析03","contrarian"],
+    ["kuro-bot-news-01","ニュース読解01","news"],
+    ["kuro-bot-news-02","ニュース読解02","news"],
+    ["kuro-bot-news-03","ニュース読解03","news"],
+    ["kuro-bot-balanced-01","市場バランス01","balanced"],
+    ["kuro-bot-balanced-02","市場バランス02","balanced"],
+    ["kuro-bot-balanced-03","市場バランス03","balanced"]
+  ];
+  const values = starters.flatMap(([botId,name,strategy]) => [
+    botId,name,strategy,1,10000,"{}","[]",0,null,"",1,now,now
+  ]);
+  const tuple = "(?,?,?,?,?,?,?,?,?,?,?,?,?)";
+  await tursoExec(env,
+    "INSERT OR IGNORE INTO market_bot_accounts(" +
+    "bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,last_trade_at,last_error,version,created_at,updated_at) VALUES " +
+    starters.map(() => tuple).join(","),
+    values
+  );
+  await tursoExec(env, `
+    WITH digits(d) AS (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)),
+    generated AS (
+      SELECT a.d*1000+b.d*100+c.d*10+d.d+1 AS seq
+      FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d
+    )
+    INSERT OR IGNORE INTO market_bot_accounts(
+      bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,
+      last_trade_at,last_error,version,created_at,updated_at
+    )
+    SELECT
+      'kuro-bot-' ||
+      CASE ((seq-16)%5)
+        WHEN 0 THEN 'momentum'
+        WHEN 1 THEN 'value'
+        WHEN 2 THEN 'contrarian'
+        WHEN 3 THEN 'news'
+        ELSE 'balanced'
+      END || '-' || printf('%05d',seq),
+      '投資家 ' || printf('%05d',seq),
+      CASE ((seq-16)%5)
+        WHEN 0 THEN 'momentum'
+        WHEN 1 THEN 'value'
+        WHEN 2 THEN 'contrarian'
+        WHEN 3 THEN 'news'
+        ELSE 'balanced'
+      END,
+      1,
+      5000 + ((seq*7919)%15001),
+      '{}','[]',0,NULL,'',1,?,?
+    FROM generated
+    WHERE seq BETWEEN 16 AND 10000
+  `, [now,now]);
 }
 
 function json(data, status = 200) {
@@ -336,6 +400,9 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       "VALUES(1,0,3,180,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,max_trades_per_tick=3,cooldown_seconds=180,updated_at=excluded.updated_at,updated_by=NULL",
       [now]
     );
+    // Recreate the version-controlled synthetic investor population. This is fresh
+    // system seed data, not a copy of the old BOT balances or trading histories.
+    await seedKuroMarketDefaultInvestors(env, now);
     await tursoExec(env,
       "INSERT INTO market_ai_company_settings(id,enabled,interval_minutes,max_runs_per_tick,updated_at,updated_by) " +
       "VALUES(1,0,360,1,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,interval_minutes=360,max_runs_per_tick=1,updated_at=excluded.updated_at,updated_by=NULL",
@@ -371,7 +438,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
       await verifyTableSchema(env, sourceDb, table);
     }
-    await verifyTablesEmpty(env, tables, MARKET_TURSO_SEEDED_TABLES);
+    await verifyInitialRowCounts(env, tables);
 
     // This status flips the active database adapter from D1 to Turso only after schema verification.
     await tursoExec(env,
@@ -393,6 +460,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       migratedRows: 0,
       completedTables: tables.length,
       totalTables: tables.length,
+      seededRows: Object.values(MARKET_TURSO_SEEDED_ROW_COUNTS).reduce((sum, count) => sum + Number(count || 0), 0),
       d1Cleanup: "pending"
     };
   } catch (error) {
@@ -431,13 +499,12 @@ export async function verifyKuroMarketTursoPrepared(env) {
       if (!names.has(required)) throw new Error("Required market table is missing: " + required);
     }
 
-    const seeded = MARKET_TURSO_SEEDED_TABLES;
     for (const name of names) {
       const count = (await tursoRows(env,
         "SELECT COUNT(*) AS row_count FROM " + safeTableName(name)
       ))[0];
       const actual = Number(count?.row_count) || 0;
-      const expected = seeded.has(name) ? 1 : 0;
+      const expected = Number(MARKET_TURSO_SEEDED_ROW_COUNTS[name] || 0);
       if (actual !== expected) throw new Error("Unexpected row count in " + name + " (expected " + expected + ", got " + actual + ").");
     }
 
@@ -457,7 +524,9 @@ export async function verifyKuroMarketTursoPrepared(env) {
     const botTrigger = (await tursoRows(env, "SELECT market_signature,last_event_run_at_ms FROM market_bot_trigger_state WHERE id=1 LIMIT 1"))[0];
     const sns = (await tursoRows(env, "SELECT enabled,chat_enabled,delivery_version FROM market_news_sns_state WHERE id=1 LIMIT 1"))[0];
     const snapshot = (await tursoRows(env, "SELECT COUNT(*) AS row_count FROM market_public_snapshot"))[0];
-    if (Number(bot?.enabled) !== 0 || Number(ai?.enabled) !== 0 ||
+    const botInvestors = (await tursoRows(env, "SELECT COUNT(*) AS row_count FROM market_bot_accounts"))[0];
+    if (Number(botInvestors?.row_count) !== 10000 ||
+        Number(bot?.enabled) !== 0 || Number(ai?.enabled) !== 0 ||
         String(botRuntime?.cursor_bot_id || "") !== "" || botRuntime?.last_run_at || botRuntime?.last_batch_id ||
         String(botTrigger?.market_signature || "") !== "" || Number(botTrigger?.last_event_run_at_ms) !== 0 ||
         Number(sns?.enabled) !== 0 || Number(sns?.chat_enabled) !== 1 || Number(sns?.delivery_version) !== 1 ||
