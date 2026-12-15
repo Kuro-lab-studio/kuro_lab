@@ -380,6 +380,15 @@ export async function cleanupKuroMarketD1AfterCutover(env) {
   if (env?.KURO_MARKET_D1_CLEANUP_APPROVED !== "true") {
     return { ok: false, status: "blocked", reason: "d1_cleanup_not_approved" };
   }
+  if (String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim() ||
+      env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true") {
+    return { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" };
+  }
+  if (!String(env?.TURSO_DATABASE_URL || "").trim() ||
+      !String(env?.TURSO_AUTH_TOKEN || "").trim() ||
+      !String(env?.TURSO_PRIVATE_DATA_KEY || "").trim()) {
+    return { ok: false, status: "blocked", reason: "turso_connection_not_configured" };
+  }
   const progress = await readProgress(env);
   if (progress.status !== "verified") {
     return { ok: false, status: "blocked", reason: "turso_cutover_not_verified" };
