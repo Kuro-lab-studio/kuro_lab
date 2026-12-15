@@ -72,37 +72,61 @@ async function tursoExec(env, sql, args = []) {
   return requests[0];
 }
 
+async function tursoExecBatch(env, statements) {
+  const list = Array.isArray(statements) ? statements : [];
+  if (!list.length) return [];
+  return tursoPipeline(env, list.map(statement => ({
+    type: "execute",
+    stmt: {
+      sql: String(statement.sql || ""),
+      args: (Array.isArray(statement.args) ? statement.args : []).map(hranaValue),
+      want_rows: statement.wantRows !== false
+    }
+  })));
+}
+
 async function tursoRows(env, sql, args = []) {
   return parseRows(await tursoExec(env, sql, args));
 }
 
 async function ensureProgressSchema(env) {
-  await tursoExec(env, `
-    CREATE TABLE IF NOT EXISTS ${PROGRESS_TABLE} (
-      id INTEGER PRIMARY KEY CHECK(id=1),
-      status TEXT NOT NULL,
-      tables_json TEXT NOT NULL,
-      table_index INTEGER NOT NULL DEFAULT 0,
-      last_rowid INTEGER NOT NULL DEFAULT 0,
-      migrated_rows INTEGER NOT NULL DEFAULT 0,
-      completed_tables INTEGER NOT NULL DEFAULT 0,
-      current_table TEXT,
-      last_error TEXT,
-      started_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      cleanup_status TEXT NOT NULL DEFAULT 'pending',
-      cleanup_at TEXT
-    )
-  `);
-  const columns = await tursoRows(env, "PRAGMA table_info(" + '"' + PROGRESS_TABLE + '"' + ")");
+  const results = await tursoExecBatch(env, [
+    {
+      sql: `
+        CREATE TABLE IF NOT EXISTS ${PROGRESS_TABLE} (
+          id INTEGER PRIMARY KEY CHECK(id=1),
+          status TEXT NOT NULL,
+          tables_json TEXT NOT NULL,
+          table_index INTEGER NOT NULL DEFAULT 0,
+          last_rowid INTEGER NOT NULL DEFAULT 0,
+          migrated_rows INTEGER NOT NULL DEFAULT 0,
+          completed_tables INTEGER NOT NULL DEFAULT 0,
+          current_table TEXT,
+          last_error TEXT,
+          started_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          cleanup_status TEXT NOT NULL DEFAULT 'pending',
+          cleanup_at TEXT
+        )
+      `
+    },
+    { sql: "PRAGMA table_info(" + '"' + PROGRESS_TABLE + '"' + ")" }
+  ]);
+  const columns = parseRows(results[1]);
   const names = new Set(columns.map(column => String(column.name || "")));
+  const alterations = [];
   if (!names.has("cleanup_status")) {
-    await tursoExec(env, "ALTER TABLE " + '"' + PROGRESS_TABLE + '"' +
-      " ADD COLUMN cleanup_status TEXT NOT NULL DEFAULT 'pending'");
+    alterations.push({
+      sql: "ALTER TABLE " + '"' + PROGRESS_TABLE + '"' +
+        " ADD COLUMN cleanup_status TEXT NOT NULL DEFAULT 'pending'"
+    });
   }
   if (!names.has("cleanup_at")) {
-    await tursoExec(env, "ALTER TABLE " + '"' + PROGRESS_TABLE + '"' + " ADD COLUMN cleanup_at TEXT");
+    alterations.push({
+      sql: "ALTER TABLE " + '"' + PROGRESS_TABLE + '"' + " ADD COLUMN cleanup_at TEXT"
+    });
   }
+  if (alterations.length) await tursoExecBatch(env, alterations);
 }
 
 function safeTableName(value) {
@@ -193,45 +217,50 @@ async function seedKuroMarketDefaultInvestors(env, now) {
     botId,name,strategy,1,10000,"{}","[]",0,null,"",1,now,now
   ]);
   const tuple = "(?,?,?,?,?,?,?,?,?,?,?,?,?)";
-  await tursoExec(env,
-    "INSERT OR IGNORE INTO market_bot_accounts(" +
-    "bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,last_trade_at,last_error,version,created_at,updated_at) VALUES " +
-    starters.map(() => tuple).join(","),
-    values
-  );
-  await tursoExec(env, `
-    WITH digits(d) AS (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)),
-    generated AS (
-      SELECT a.d*1000+b.d*100+c.d*10+d.d+1 AS seq
-      FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d
-    )
-    INSERT OR IGNORE INTO market_bot_accounts(
-      bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,
-      last_trade_at,last_error,version,created_at,updated_at
-    )
-    SELECT
-      'kuro-bot-' ||
-      CASE ((seq-16)%5)
-        WHEN 0 THEN 'momentum'
-        WHEN 1 THEN 'value'
-        WHEN 2 THEN 'contrarian'
-        WHEN 3 THEN 'news'
-        ELSE 'balanced'
-      END || '-' || printf('%05d',seq),
-      '投資家 ' || printf('%05d',seq),
-      CASE ((seq-16)%5)
-        WHEN 0 THEN 'momentum'
-        WHEN 1 THEN 'value'
-        WHEN 2 THEN 'contrarian'
-        WHEN 3 THEN 'news'
-        ELSE 'balanced'
-      END,
-      1,
-      5000 + ((seq*7919)%15001),
-      '{}','[]',0,NULL,'',1,?,?
-    FROM generated
-    WHERE seq BETWEEN 16 AND 10000
-  `, [now,now]);
+  await tursoExecBatch(env, [
+    {
+      sql: "INSERT OR IGNORE INTO market_bot_accounts(" +
+        "bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,last_trade_at,last_error,version,created_at,updated_at) VALUES " +
+        starters.map(() => tuple).join(","),
+      args: values
+    },
+    {
+      sql: `
+        WITH digits(d) AS (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)),
+        generated AS (
+          SELECT a.d*1000+b.d*100+c.d*10+d.d+1 AS seq
+          FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d
+        )
+        INSERT OR IGNORE INTO market_bot_accounts(
+          bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,
+          last_trade_at,last_error,version,created_at,updated_at
+        )
+        SELECT
+          'kuro-bot-' ||
+          CASE ((seq-16)%5)
+            WHEN 0 THEN 'momentum'
+            WHEN 1 THEN 'value'
+            WHEN 2 THEN 'contrarian'
+            WHEN 3 THEN 'news'
+            ELSE 'balanced'
+          END || '-' || printf('%05d',seq),
+          '投資家 ' || printf('%05d',seq),
+          CASE ((seq-16)%5)
+            WHEN 0 THEN 'momentum'
+            WHEN 1 THEN 'value'
+            WHEN 2 THEN 'contrarian'
+            WHEN 3 THEN 'news'
+            ELSE 'balanced'
+          END,
+          1,
+          5000 + ((seq*7919)%15001),
+          '{}','[]',0,NULL,'',1,?,?
+        FROM generated
+        WHERE seq BETWEEN 16 AND 10000
+      `,
+      args: [now, now]
+    }
+  ]);
 }
 
 function json(data, status = 200) {
@@ -308,26 +337,34 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       [JSON.stringify(tableNames), now, now]
     );
 
-    // Drop all prior market-prefixed tables except this migration ledger.
+    // Drop old market-only tables in one Hrana request batch, preserving the
+    // migration ledger and all non-market objects.
     const existing = await tursoRows(env,
       "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'market_%' AND name<>'" +
       PROGRESS_TABLE + "' ORDER BY name"
     );
-    for (const row of existing) {
-      const name = String(row.name || "");
-      if (/^market_[a-z0-9_]+$/i.test(name)) {
-        await tursoExec(env, "DROP TABLE IF EXISTS " + safeTableName(name));
+    const dropStatements = existing
+      .map(row => String(row.name || ""))
+      .filter(name => /^market_[a-z0-9_]+$/i.test(name))
+      .map(name => ({ sql: "DROP TABLE IF EXISTS " + safeTableName(name), wantRows: false }));
+    if (dropStatements.length) await tursoExecBatch(env, dropStatements);
+
+    // Recreate the canonical schema and all indexes in a single network subrequest.
+    const schemaStatements = [];
+    for (const table of tables) {
+      const ddl = String(table.createSql || "").trim();
+      if (!/^CREATE TABLE(?: IF NOT EXISTS)? /i.test(ddl)) {
+        throw new Error("Invalid table schema for " + table.name);
+      }
+      schemaStatements.push({
+        sql: ddl.replace(/^CREATE TABLE(?: IF NOT EXISTS)? /i, "CREATE TABLE IF NOT EXISTS "),
+        wantRows: false
+      });
+      for (const indexSql of table.indexes || []) {
+        schemaStatements.push({ sql: String(indexSql), wantRows: false });
       }
     }
-
-    // Recreate every current market table and its indexes, but never copy legacy rows.
-    for (const table of tables) await createDestinationTable(env, table);
-    for (const table of tables) await createDestinationIndexes(env, table);
-
-    // Public snapshot is an output cache, not source data. Recreate it empty.
-    await tursoExec(env,
-      "CREATE TABLE IF NOT EXISTS market_public_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL)"
-    );
+    await tursoExecBatch(env, schemaStatements);
 
     const initialState = {
       cos: [], fx: [], news: [], newsArticles: [],
@@ -340,64 +377,97 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       notice: null, halt: false, peg: { c: "USD", n: 1 },
       corp: {}, fxUpdatedAt: 0, chartEpoch: 0, priceHistory: {}
     };
-    await tursoExec(env,
-      "INSERT INTO market_shared_state(id,state_json,version,config_version,last_tick_ms,updated_at,updated_by) " +
-      "VALUES(1,?,1,1,0,?,NULL) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json," +
-      "version=1,config_version=1,last_tick_ms=0,updated_at=excluded.updated_at,updated_by=NULL",
-      [JSON.stringify(initialState), now]
-    );
-
-    // Keep the features but leave BOT and AI-company execution disabled and empty.
-    await tursoExec(env,
-      "INSERT INTO market_bot_settings(id,enabled,max_trades_per_tick,cooldown_seconds,updated_at,updated_by) " +
-      "VALUES(1,0,3,180,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,max_trades_per_tick=3,cooldown_seconds=180,updated_at=excluded.updated_at,updated_by=NULL",
-      [now]
-    );
-    // Recreate the version-controlled synthetic investor population. This is fresh
-    // system seed data, not a copy of the old BOT balances or trading histories.
+    const seedStatements = [
+      {
+        sql: "CREATE TABLE IF NOT EXISTS market_public_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL)",
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_shared_state(id,state_json,version,config_version,last_tick_ms,updated_at,updated_by) " +
+          "VALUES(1,?,1,1,0,?,NULL) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json," +
+          "version=1,config_version=1,last_tick_ms=0,updated_at=excluded.updated_at,updated_by=NULL",
+        args: [JSON.stringify(initialState), now],
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_bot_settings(id,enabled,max_trades_per_tick,cooldown_seconds,updated_at,updated_by) " +
+          "VALUES(1,0,3,180,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,max_trades_per_tick=3,cooldown_seconds=180,updated_at=excluded.updated_at,updated_by=NULL",
+        args: [now],
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_ai_company_settings(id,enabled,interval_minutes,max_runs_per_tick,updated_at,updated_by) " +
+          "VALUES(1,0,360,1,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,interval_minutes=360,max_runs_per_tick=1,updated_at=excluded.updated_at,updated_by=NULL",
+        args: [now],
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_supply_review_control(id,next_allowed_at) VALUES(1,0) " +
+          "ON CONFLICT(id) DO UPDATE SET next_allowed_at=0",
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_bot_runtime(id,cursor_bot_id,last_run_at,last_batch_id,version,updated_at) " +
+          "VALUES(1,'',NULL,NULL,1,?) ON CONFLICT(id) DO UPDATE SET cursor_bot_id='',last_run_at=NULL,last_batch_id=NULL,version=1,updated_at=excluded.updated_at",
+        args: [now],
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_bot_trigger_state(id,market_signature,last_event_run_at_ms,version,updated_at) " +
+          "VALUES(1,'',0,1,?) ON CONFLICT(id) DO UPDATE SET market_signature='',last_event_run_at_ms=0,version=1,updated_at=excluded.updated_at",
+        args: [now],
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_news_sns_state(id,enabled_at,enabled,chat_enabled,delivery_version) " +
+          "VALUES(1,?,0,1,1) ON CONFLICT(id) DO UPDATE SET enabled_at=excluded.enabled_at,enabled=0,chat_enabled=1,delivery_version=1",
+        args: [Date.now()],
+        wantRows: false
+      }
+    ];
+    await tursoExecBatch(env, seedStatements);
+    // New system BOT investors are seeded in a separate batched statement. These are
+    // generated defaults, not old user, company, balance or trade records.
     await seedKuroMarketDefaultInvestors(env, now);
-    await tursoExec(env,
-      "INSERT INTO market_ai_company_settings(id,enabled,interval_minutes,max_runs_per_tick,updated_at,updated_by) " +
-      "VALUES(1,0,360,1,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,interval_minutes=360,max_runs_per_tick=1,updated_at=excluded.updated_at,updated_by=NULL",
-      [now]
-    );
-    await tursoExec(env,
-      "INSERT INTO market_supply_review_control(id,next_allowed_at) VALUES(1,0) " +
-      "ON CONFLICT(id) DO UPDATE SET next_allowed_at=0"
-    );
-    await tursoExec(env,
-      "INSERT INTO market_bot_runtime(id,cursor_bot_id,last_run_at,last_batch_id,version,updated_at) " +
-      "VALUES(1,'',NULL,NULL,1,?) ON CONFLICT(id) DO UPDATE SET cursor_bot_id='',last_run_at=NULL,last_batch_id=NULL,version=1,updated_at=excluded.updated_at",
-      [now]
-    );
-    await tursoExec(env,
-      "INSERT INTO market_bot_trigger_state(id,market_signature,last_event_run_at_ms,version,updated_at) " +
-      "VALUES(1,'',0,1,?) ON CONFLICT(id) DO UPDATE SET market_signature='',last_event_run_at_ms=0,version=1,updated_at=excluded.updated_at",
-      [now]
-    );
-    await tursoExec(env,
-      "INSERT INTO market_news_sns_state(id,enabled_at,enabled,chat_enabled,delivery_version) " +
-      "VALUES(1,?,0,1,1) ON CONFLICT(id) DO UPDATE SET enabled_at=excluded.enabled_at,enabled=0,chat_enabled=1,delivery_version=1",
-      [Date.now()]
-    );
 
-    // Verify every copied table definition before cutover.
-    for (const table of tables) {
-      const columns = await tursoRows(env, "PRAGMA table_info(" + safeTableName(table.name) + ")");
-      if (!columns.length) throw new Error("Canonical system table schema missing for " + table.name);
-      const expectedIndexes = table.indexes || [];
-      if (expectedIndexes.length) {
-        const indexes = await tursoRows(env, "PRAGMA index_list(" + safeTableName(table.name) + ")");
-        const indexNames = new Set(indexes.map(index => String(index.name || "")));
-        for (const sql of expectedIndexes) {
-          const indexName = String(sql).match(/CREATE INDEX IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1];
-          if (!indexName || !indexNames.has(indexName)) {
-            throw new Error("Canonical index missing for " + table.name);
-          }
-        }
+    // Validate table definitions and indexes in batches to stay within Cloudflare
+    // Free's per-invocation subrequest budget.
+    const tablePragmas = await tursoExecBatch(env,
+      tables.map(table => ({ sql: "PRAGMA table_info(" + safeTableName(table.name) + ")" }))
+    );
+    for (let index = 0; index < tables.length; index++) {
+      if (!parseRows(tablePragmas[index]).length) {
+        throw new Error("Canonical system table schema missing for " + tables[index].name);
       }
     }
-    await verifyInitialRowCounts(env, tables);
+
+    const expectedIndexes = tables.flatMap(table =>
+      (table.indexes || []).map(sql => String(sql).match(/CREATE INDEX IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1])
+    ).filter(Boolean);
+    if (expectedIndexes.length) {
+      const quotedIndexes = expectedIndexes.map(name => "'" + name.replace(/'/g, "''") + "'").join(",");
+      const actualIndexes = await tursoRows(env,
+        "SELECT name FROM sqlite_master WHERE type='index' AND name IN (" + quotedIndexes + ")"
+      );
+      const actualIndexNames = new Set(actualIndexes.map(row => String(row.name || "")));
+      for (const name of expectedIndexes) {
+        if (!actualIndexNames.has(name)) throw new Error("Canonical index missing: " + name);
+      }
+    }
+
+    const rowCountsSql = tables.map(table =>
+      "SELECT '" + table.name + "' AS table_name, COUNT(*) AS row_count FROM " + safeTableName(table.name)
+    ).join(" UNION ALL ");
+    const rowCounts = await tursoRows(env, rowCountsSql);
+    const rowCountMap = new Map(rowCounts.map(row => [String(row.table_name), Number(row.row_count) || 0]));
+    for (const table of tables) {
+      const actual = rowCountMap.get(table.name) || 0;
+      const target = Number(MARKET_TURSO_SEEDED_ROW_COUNTS[table.name] || 0);
+      if (actual !== target) {
+        throw new Error("Unexpected initial row count for " + table.name +
+          " (expected " + target + ", got " + actual + ")");
+      }
+    }
 
     // This status flips the active database adapter from D1 to Turso only after schema verification.
     await tursoExec(env,
@@ -458,18 +528,28 @@ export async function verifyKuroMarketTursoPrepared(env) {
       if (!names.has(required)) throw new Error("Required market table is missing: " + required);
     }
 
+    const countSql = Array.from(names).map(name =>
+      "SELECT '" + name + "' AS table_name, COUNT(*) AS row_count FROM " + safeTableName(name)
+    ).join(" UNION ALL ");
+    const countRows = await tursoRows(env, countSql);
+    const counts = new Map(countRows.map(row => [String(row.table_name), Number(row.row_count) || 0]));
     for (const name of names) {
-      const count = (await tursoRows(env,
-        "SELECT COUNT(*) AS row_count FROM " + safeTableName(name)
-      ))[0];
-      const actual = Number(count?.row_count) || 0;
+      const actual = counts.get(name) || 0;
       const expected = Number(MARKET_TURSO_SEEDED_ROW_COUNTS[name] || 0);
       if (actual !== expected) throw new Error("Unexpected row count in " + name + " (expected " + expected + ", got " + actual + ").");
     }
 
-    const stateRow = (await tursoRows(env,
-      "SELECT state_json FROM market_shared_state WHERE id=1 LIMIT 1"
-    ))[0];
+    const initialStateResults = await tursoExecBatch(env, [
+      { sql: "SELECT state_json FROM market_shared_state WHERE id=1 LIMIT 1" },
+      { sql: "SELECT enabled FROM market_bot_settings WHERE id=1 LIMIT 1" },
+      { sql: "SELECT enabled FROM market_ai_company_settings WHERE id=1 LIMIT 1" },
+      { sql: "SELECT cursor_bot_id,last_run_at,last_batch_id FROM market_bot_runtime WHERE id=1 LIMIT 1" },
+      { sql: "SELECT market_signature,last_event_run_at_ms FROM market_bot_trigger_state WHERE id=1 LIMIT 1" },
+      { sql: "SELECT enabled,chat_enabled,delivery_version FROM market_news_sns_state WHERE id=1 LIMIT 1" },
+      { sql: "SELECT COUNT(*) AS row_count FROM market_public_snapshot" },
+      { sql: "SELECT COUNT(*) AS row_count FROM market_bot_accounts" }
+    ]);
+    const stateRow = parseRows(initialStateResults[0])[0];
     const state = JSON.parse(String(stateRow?.state_json || "{}"));
     if (["cos", "fx", "news", "newsArticles"].some(key => !Array.isArray(state?.[key]) || state[key].length !== 0) ||
         !state?.corp || Object.keys(state.corp).length !== 0 ||
@@ -477,13 +557,13 @@ export async function verifyKuroMarketTursoPrepared(env) {
       throw new Error("The new shared market state is not empty.");
     }
 
-    const bot = (await tursoRows(env, "SELECT enabled FROM market_bot_settings WHERE id=1 LIMIT 1"))[0];
-    const ai = (await tursoRows(env, "SELECT enabled FROM market_ai_company_settings WHERE id=1 LIMIT 1"))[0];
-    const botRuntime = (await tursoRows(env, "SELECT cursor_bot_id,last_run_at,last_batch_id FROM market_bot_runtime WHERE id=1 LIMIT 1"))[0];
-    const botTrigger = (await tursoRows(env, "SELECT market_signature,last_event_run_at_ms FROM market_bot_trigger_state WHERE id=1 LIMIT 1"))[0];
-    const sns = (await tursoRows(env, "SELECT enabled,chat_enabled,delivery_version FROM market_news_sns_state WHERE id=1 LIMIT 1"))[0];
-    const snapshot = (await tursoRows(env, "SELECT COUNT(*) AS row_count FROM market_public_snapshot"))[0];
-    const botInvestors = (await tursoRows(env, "SELECT COUNT(*) AS row_count FROM market_bot_accounts"))[0];
+    const bot = parseRows(initialStateResults[1])[0];
+    const ai = parseRows(initialStateResults[2])[0];
+    const botRuntime = parseRows(initialStateResults[3])[0];
+    const botTrigger = parseRows(initialStateResults[4])[0];
+    const sns = parseRows(initialStateResults[5])[0];
+    const snapshot = parseRows(initialStateResults[6])[0];
+    const botInvestors = parseRows(initialStateResults[7])[0];
     if (Number(botInvestors?.row_count) !== 10000 ||
         Number(bot?.enabled) !== 0 || Number(ai?.enabled) !== 0 ||
         String(botRuntime?.cursor_bot_id || "") !== "" || botRuntime?.last_run_at || botRuntime?.last_batch_id ||
