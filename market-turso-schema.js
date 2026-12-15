@@ -342,12 +342,13 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
   }
 ];
 
-export const MARKET_TURSO_SEEDED_TABLES = new Set([
-  "market_shared_state",
-  "market_bot_settings",
-  "market_bot_runtime",
-  "market_bot_trigger_state",
-  "market_ai_company_settings",
-  "market_supply_review_control",
-  "market_news_sns_state"
-]);
+export const MARKET_TURSO_SEEDED_ROW_COUNTS = Object.freeze({
+  market_shared_state: 1,
+  market_bot_settings: 1,
+  market_bot_accounts: 10000,
+  market_bot_runtime: 1,
+  market_bot_trigger_state: 1,
+  market_ai_company_settings: 1,
+  market_supply_review_control: 1,
+  market_news_sns_state: 1
+});
