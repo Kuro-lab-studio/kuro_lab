@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   runKuroMarketTursoMigration,
+  verifyKuroMarketTursoPrepared,
+  activateKuroMarketTurso,
   cleanupKuroMarketD1AfterCutover,
   handleKuroMarketTursoMigrationAdmin
 } from "../market-turso-migration.js";
@@ -66,4 +68,17 @@ test("old D1 cleanup also requires a separate final approval", async () => {
   });
   assert.equal(result.status, "blocked");
   assert.equal(result.reason, "d1_cleanup_not_approved");
+});
+
+
+test("Turso verification cannot be run before the private database connection is configured", async () => {
+  const result = await verifyKuroMarketTursoPrepared({});
+  assert.equal(result.status, "blocked");
+  assert.equal(result.reason, "turso_connection_not_configured");
+});
+
+test("Turso production activation requires a completed validation stage", async () => {
+  const result = await activateKuroMarketTurso({});
+  assert.equal(result.status, "blocked");
+  assert.equal(result.reason, "turso_connection_not_configured");
 });
