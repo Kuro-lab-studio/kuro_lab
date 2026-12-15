@@ -270,48 +270,41 @@ class KuroMarketTursoDatabase {
     return row;
   }
   async getPrivateAccount(userId) {
-    const keys = await this.privateKeys();
-    const key = await this.privateUserKey(userId, keys);
-    const row = await this.prepare(
-      "SELECT encrypted_payload FROM " + VAULT_TABLE + " WHERE user_key=? LIMIT 1"
-    ).bind(key).first();
-    return row?.encrypted_payload ? this.decryptPrivateAccount(row.encrypted_payload, keys) : null;
+    return await this.prepare(
+      "SELECT user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at " +
+      "FROM market_user_accounts WHERE user_id=? LIMIT 1"
+    ).bind(String(userId)).first();
   }
   async getAllPrivateAccounts() {
-    const keys = await this.privateKeys();
-    const accounts = [];
-    let cursor = "";
-    while (true) {
-      const rows = await this.prepare(
-        "SELECT user_key,encrypted_payload FROM " + VAULT_TABLE +
-        " WHERE user_key>? ORDER BY user_key ASC LIMIT ?"
-      ).bind(cursor, PAGE_SIZE).all();
-      const page = Array.isArray(rows?.results) ? rows.results : [];
-      if (!page.length) break;
-      for (const row of page) accounts.push(await this.decryptPrivateAccount(row.encrypted_payload, keys));
-      cursor = String(page[page.length - 1].user_key || "");
-      if (page.length < PAGE_SIZE) break;
-    }
-    return accounts;
+    const result = await this.prepare(
+      "SELECT user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at " +
+      "FROM market_user_accounts ORDER BY user_id ASC"
+    ).all();
+    return Array.isArray(result?.results) ? result.results : [];
   }
   async preparePrivateAccountInsert(row) {
-    const keys = await this.privateKeys();
-    const userKey = await this.privateUserKey(row.user_id, keys);
-    const payload = await this.encryptPrivateAccount(row, keys);
     return this.prepare(
-      "INSERT OR IGNORE INTO " + VAULT_TABLE +
-      "(user_key,encrypted_payload,version,source_rowid,created_at,updated_at) VALUES(?,?,?,0,?,?)"
-    ).bind(userKey, payload, Number(row.version) || 1, String(row.created_at || ""), String(row.updated_at || ""));
+      "INSERT OR IGNORE INTO market_user_accounts" +
+      "(user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) " +
+      "VALUES(?,?,?,?,?,?,?,?,?,?)"
+    ).bind(
+      String(row.user_id), Number(row.cash) || 0, String(row.holdings_json || "{}"),
+      String(row.wallets_json || "{}"), String(row.orders_json || "[]"),
+      String(row.history_json || "[]"), String(row.fx_history_json || "[]"),
+      Number(row.version) || 1, String(row.created_at || new Date().toISOString()),
+      String(row.updated_at || new Date().toISOString())
+    );
   }
   async preparePrivateAccountUpdate(row, expectedVersion) {
-    const keys = await this.privateKeys();
-    const userKey = await this.privateUserKey(row.user_id, keys);
-    const nextRow = { ...row, version: Number(expectedVersion) + 1, updated_at: String(row.updated_at || new Date().toISOString()) };
-    const payload = await this.encryptPrivateAccount(nextRow, keys);
     return this.prepare(
-      "UPDATE " + VAULT_TABLE +
-      " SET encrypted_payload=?,version=?,updated_at=? WHERE user_key=? AND version=?"
-    ).bind(payload, nextRow.version, nextRow.updated_at, userKey, Number(expectedVersion));
+      "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?," +
+      "version=version+1,updated_at=? WHERE user_id=? AND version=?"
+    ).bind(
+      Number(row.cash) || 0, String(row.holdings_json || "{}"), String(row.wallets_json || "{}"),
+      String(row.orders_json || "[]"), String(row.history_json || "[]"),
+      String(row.fx_history_json || "[]"), String(row.updated_at || new Date().toISOString()),
+      String(row.user_id), Number(expectedVersion) || 1
+    );
   }
   async preparePrivateAccountUpsert(row, expectedVersion) {
     const existing = await this.getPrivateAccount(row.user_id);

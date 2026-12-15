@@ -12,11 +12,7 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 const DEFAULT_FX = [];
 const REMOVED_COMPANY_SYMBOLS = new Set(["KREN", "KRMT"]);
-const DEFAULT_COMPANIES = [
-  { s: "KRTC", n: "KURO TECH", sec: "テクノロジー" },
-  { s: "KRBK", n: "KURO BANK", sec: "金融" },
-  { s: "KRFD", n: "KURO FOODS", sec: "食品" }
-];
+const DEFAULT_COMPANIES = [];
 
 function json(body, status = 200, origin = null) {
   const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Vary": "Origin" };
