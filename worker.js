@@ -264,7 +264,7 @@ async function webSearchCacheKey(request, query, mode) {
 
 async function handleTurnstileVerify(request, env) {
  const origin=request.headers.get("Origin")||"";
- const allowedOrigins=new Set(["https://kurolab.cc.cd","https://www.kurolab.cc.cd"]);
+ const allowedOrigins=new Set(["https://kurolab.cc.cd","https://www.kurolab.cc.cd","https://admin.kurolab.cc.cd"]);
  if(request.method==="OPTIONS"){
   return new Response(null,{status:allowedOrigins.has(origin)?204:403,headers:{
    "access-control-allow-origin":allowedOrigins.has(origin)?origin:"null",
@@ -320,7 +320,7 @@ async function handleTurnstileVerify(request, env) {
    console.warn("Turnstile Siteverify rejected token",{errorCodes});
    return json({success:false,code:"turnstile_rejected",errorCodes,message:"人間確認に失敗しました。ページを再読み込みして、もう一度お試しください。"},403);
   }
-  const expectedHostnames=new Set(["kurolab.cc.cd","www.kurolab.cc.cd"]);
+  const expectedHostnames=new Set(["kurolab.cc.cd","www.kurolab.cc.cd","admin.kurolab.cc.cd"]);
   if(typeof result.hostname!=="string"||!expectedHostnames.has(result.hostname.toLowerCase())){
    console.warn("Turnstile hostname mismatch",{hostname:typeof result.hostname==="string"?result.hostname:"missing"});
    return json({success:false,code:"hostname_mismatch",message:"認証元ドメインが一致しません。サイト設定を確認してください。"},403);
