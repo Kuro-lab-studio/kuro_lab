@@ -159,7 +159,7 @@ test("market BOT API requires a full KURO MARKET admin role", async () => {
       KURO_BACKEND_DB: db, KURO_ADMIN_DB: db
     });
     assert.equal(response.status, 403);
-  });
+  }, { adminRole: "support" });
 });
 
 test("public market news endpoint only returns published AI articles and related D1 chart data", async () => {
