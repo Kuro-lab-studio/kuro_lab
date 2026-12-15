@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   MARKET_TURSO_SYSTEM_SCHEMA,
-  MARKET_TURSO_SEEDED_TABLES
+  MARKET_TURSO_SEEDED_ROW_COUNTS
 } from "../market-turso-schema.js";
 
 test("KURO MARKET canonical Turso schema contains every current business and system table", () => {
@@ -26,20 +26,21 @@ test("canonical table and index statements are idempotent and never contain busi
     assert.match(table.createSql, /^CREATE TABLE IF NOT EXISTS /i, table.name);
     for (const sql of table.indexes || []) assert.match(sql, /^CREATE INDEX IF NOT EXISTS /i, table.name);
   }
-  assert.deepEqual([...MARKET_TURSO_SEEDED_TABLES].sort(), [
-    "market_ai_company_settings",
-    "market_bot_runtime",
-    "market_bot_settings",
-    "market_bot_trigger_state",
-    "market_news_sns_state",
-    "market_shared_state",
-    "market_supply_review_control"
-  ]);
-  for (const forbidden of [
-    "market_user_accounts", "market_bot_accounts", "market_bot_trades",
+  assert.deepEqual(MARKET_TURSO_SEEDED_ROW_COUNTS, {
+    market_shared_state: 1,
+    market_bot_settings: 1,
+    market_bot_accounts: 10000,
+    market_bot_runtime: 1,
+    market_bot_trigger_state: 1,
+    market_ai_company_settings: 1,
+    market_supply_review_control: 1,
+    market_news_sns_state: 1
+  });
+  for (const notSeeded of [
+    "market_user_accounts", "market_bot_trades",
     "market_ai_companies", "market_ai_company_decisions",
     "market_ai_company_actions", "market_company_credentials",
     "market_company_sessions", "market_currency_exchanges",
     "market_news_sns_outbox", "market_restore_backups"
-  ]) assert.equal(MARKET_TURSO_SEEDED_TABLES.has(forbidden), false, forbidden);
+  ]) assert.equal(MARKET_TURSO_SEEDED_ROW_COUNTS[notSeeded], undefined, notSeeded);
 });
