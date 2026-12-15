@@ -180,12 +180,6 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
     return { skipped: true, reason: "source_database_unavailable" };
   }
-  if (!String(env?.TURSO_DATABASE_URL || "").trim() || !String(env?.TURSO_AUTH_TOKEN || "").trim()) {
-    return { ok: false, status: "blocked", reason: "turso_connection_not_configured" };
-  }
-  if (!String(env?.TURSO_PRIVATE_DATA_KEY || "").trim()) {
-    return { ok: false, status: "blocked", reason: "private_data_key_missing" };
-  }
   // A broad readonly token was previously exposed to browsers. Never reuse this DB
   // until its old token has been revoked in Turso and the operator confirms that.
   if (String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim()) {
@@ -193,6 +187,12 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   }
   if (env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true") {
     return { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" };
+  }
+  if (!String(env?.TURSO_DATABASE_URL || "").trim() || !String(env?.TURSO_AUTH_TOKEN || "").trim()) {
+    return { ok: false, status: "blocked", reason: "turso_connection_not_configured" };
+  }
+  if (!String(env?.TURSO_PRIVATE_DATA_KEY || "").trim()) {
+    return { ok: false, status: "blocked", reason: "private_data_key_missing" };
   }
 
   const priorProgress = await readProgress(env);
