@@ -3,13 +3,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const read = path => readFile(new URL("../" + path, import.meta.url), "utf8");
-const [admin, center, gate, security, edge, legacyWorker] = await Promise.all([
+const [admin, center, gate, security, edge, legacyWorker, suspension, games, marketCompany, gameStudio, securityFunction] = await Promise.all([
   read("admin/index.html"),
   read("admin-center/index.html"),
   read("security/kuro-security-gate.js"),
   read("admin/security.html"),
   read("supabase/functions/admin-console/index.ts"),
-  read("worker.js")
+  read("worker.js"),
+  read("suspension-guard.js"),
+  read("games/index.html"),
+  read("market/company.html"),
+  read("game-studio/code-core-v4.js"),
+  read("supabase/functions/kuro-security-gate/index.ts")
 ]);
 
 const API = "https://api.kurogame.cc.cd";
@@ -38,6 +43,15 @@ test("admin-console Edge Function forwards moved APIs to KuroGame", () => {
   assert.ok(edge.includes(API + "/api/kuro-d1/admin-content"));
   assert.ok(edge.includes(API + "/api/kuro-economy/admin"));
   assert.doesNotMatch(edge, /fetch\(["']https:\/\/kurolab\.cc\.cd\/api\/kuro-(?:d1|economy)\/(?:admin-activity|admin-content|admin)/);
+});
+
+
+test("other migrated security and suspension consumers use KuroGame", () => {
+  assert.ok(suspension.includes(API + "/api/kuro-d1/admin-activity"));
+  assert.ok(games.includes(API + "/api/kuro-d1/admin-activity"));
+  assert.ok(marketCompany.includes(API + "/api/kuro-d1/admin-check"));
+  assert.ok(gameStudio.includes(API + "/api/kuro-d1/security-gate"));
+  assert.ok(securityFunction.includes(API + "/api/kuro-d1/security-gate"));
 });
 
 test("KUROLAB Worker keeps moved game APIs retired instead of serving stale local handlers", () => {
