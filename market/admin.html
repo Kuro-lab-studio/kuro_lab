@@ -202,14 +202,10 @@ window.marketAdminAuthReady=(async()=>{
    return false;
   }
   await window.KuroSecurityGate.verify(db,"center");
-  const response=await fetch("/api/kuro-d1/admin-check",{
-   method:"GET",headers:{"Authorization":"Bearer "+data.session.access_token,"Accept":"application/json"},
-   credentials:"same-origin",cache:"no-store"
-  });
-  const result=await response.json().catch(()=>null);
-  if(!response.ok)throw new Error(result?.error||"管理者権限を確認できませんでした。");
-  const adminRole=String(result?.role||"").trim().toLowerCase();
-  if(result?.isAdmin!==true||result.userId!==data.session.user.id||!["admin","owner"].includes(adminRole))throw new Error("KURO MARKETの管理画面はKUROADMINのadmin/owner権限を持つアカウントのみ利用できます。");
+  const {data:adminResult,error:adminError}=await db.functions.invoke("admin-console",{body:{action:"check_admin_access"}});
+  if(adminError)throw new Error(adminError.message||"Supabaseの管理者権限を確認できませんでした。");
+  const adminRole=String(adminResult?.role||"").trim().toLowerCase();
+  if(adminResult?.isAdmin!==true||adminResult.userId!==data.session.user.id||!["admin","owner"].includes(adminRole))throw new Error("KURO MARKETの管理画面はSupabaseのadmin/owner権限を持つアカウントのみ利用できます。");
   window.marketAdminAuthorized=true;
   async function marketAdminRequest(makeRequest){
    const {data:current,error:sessionError}=await db.auth.getSession();
@@ -272,6 +268,7 @@ const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(v>=0?'+'
 const pct=c=>c&&Number(c.p)>0&&Number(c.o)>0?(Number(c.p)/Number(c.o)-1)*100:null;
 const val=id=>$(id).value,num=id=>+$(id).value,txt=id=>$(id).value.trim();
 let S=null,tab='dash',marketAccounts=[],marketAudit=[],marketTargetUserId='',marketStateVersion=1,marketAccountVersion=1;
+let marketTursoMigrationStatus={status:'未確認',migratedRows:0,completedTables:0,totalTables:0};
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
 let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,maxEvaluationsPerTick:250},summary:{},strategyStats:[],batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
@@ -651,6 +648,14 @@ sys(){const s=S;
  return`<div class="grid g2"><div class="card"><h2>バックアップ</h2><div class="body"><button class="btn" onclick="exportData()">データを書き出す（JSON）</button>
  <div style="margin:16px 0 6px;font-size:12px;color:var(--sub)">バックアップから復元（現在のデータは上書きされます）</div><input type="file" id="imp" accept="application/json,.json" onchange="importData(this)"></div></div>
  <div class="card"><h2>管理者パスコード</h2><div class="body"><div class="frm">${field('新しいパスコード（4文字以上）','<input id="npw" type="password" autocomplete="off">')}<button class="btn" onclick="changePw()">変更</button></div></div></div></div>
+ <div class="card mt"><h2>Turso市場データの初期化</h2><div class="body">
+ <p class="note" style="margin:0 0 12px">Supabaseのadmin/owner権限で本人確認してから実行します。旧市場データは移行せず、空のKURO MARKETとして開始します。</p>
+ <p>初期化状態：<strong>${esc(marketTursoMigrationStatus.status||'未確認')}</strong></p>
+ <p class="note">完了テーブル：${Number(marketTursoMigrationStatus.completedTables)||0} / ${Number(marketTursoMigrationStatus.totalTables)||0} ／ 移行行数：${Number(marketTursoMigrationStatus.migratedRows)||0}</p>
+ ${marketTursoMigrationStatus.error?'<p class="note" style="color:var(--down)">'+esc(marketTursoMigrationStatus.error)+'</p>':''}
+ <button class="btn r" onclick="initializeKuroMarketTurso()">KURO MARKETを初期化する</button>
+ <button class="btn o" onclick="loadKuroMarketTursoStatus()">状態を再確認</button>
+ </div></div>
  <div class="card mt"><h2>操作ログ（直近${s.log.length}件）<button class="btn sm o" onclick="clearLog()" ${s.log.length?'':'disabled'}>ログを消去</button></h2><div class="scroll"><table><thead><tr><th class="l">日時</th><th class="l">内容</th></tr></thead><tbody>${trow(s.log.map(l=>`<tr><td class="l">${esc(l.t)}</td><td class="l" style="white-space:normal">${esc(l.a)}</td></tr>`).join(''),2,'操作ログはありません')}</tbody></table></div></div>`}};
 /* ===== 介入モード・確認ダイアログ ===== */
 let edit=false,editEnd=0,editTimer=null;const EDIT_MS=10*60*1000;
@@ -955,8 +960,54 @@ async function toggleOfficialAccountChat(enabled){
  }catch(error){toast(error?.message||'トーク配信設定を変更できませんでした',1);}
 }
 
+async function loadKuroMarketTursoStatus(){
+ try{
+  const result=await window.marketAdminApi('GET',null,null,'/api/kuro-market/turso-migration');
+  marketTursoMigrationStatus=result.migration||marketTursoMigrationStatus;
+ }catch(error){
+  marketTursoMigrationStatus={...marketTursoMigrationStatus,error:error?.message||'状態を確認できませんでした'};
+ }
+ if(tab==='sys')render();
+}
+async function initializeKuroMarketTurso(){
+ if(!need())return;
+ const confirmed=await ask({
+  title:'KURO MARKETをTursoで初期化します',
+  danger:true,
+  word:'市場初期化',
+  ok:'市場データを初期化する',
+  lines:[
+   'Tursoの市場DBを現行スキーマだけで作り直します。旧企業・株式・残高・保有資産・注文・取引履歴・BOT/AI企業データは引き継ぎません。',
+   'Cloudflare D1に残る market_* データも削除します。',
+   'KUROLABのSupabase Authアカウント、共有プロフィール、フォロー関係、admin_usersの管理者権限は削除しません。',
+   '初期化後、新規に作成されるMarket口座には現在の初期残高設定が適用されます。'
+  ]
+ });
+ if(!confirmed)return;
+ try{
+  toast('KURO MARKETを初期化しています…');
+  const result=await window.marketAdminApi('POST',{action:'initialize'},null,'/api/kuro-market/turso-migration');
+  if(result?.result?.ok!==true||result?.migration?.status!=='verified'){
+   const reason=result?.result?.reason||result?.result?.error||'Tursoの初期化が完了しませんでした。';
+   throw new Error(reason);
+  }
+  marketTursoMigrationStatus=result.migration;
+  await loadAdminData(marketTargetUserId);
+  render();
+  const cleanup=result.result?.sourceCleanup||{};
+  const failed=Object.entries(cleanup).filter(([,value])=>value?.cleared!==true);
+  toast(failed.length
+   ?'Turso初期化は完了しましたが、D1旧データの一部削除に失敗しました。状態を確認してください。'
+   :'KURO MARKETを初期化しました（市場データの移行件数 0 件）',failed.length>0);
+  await loadKuroMarketTursoStatus();
+ }catch(error){
+  toast(error?.message||'KURO MARKETの初期化に失敗しました',1);
+  await loadKuroMarketTursoStatus();
+ }
+}
+
 /* ===== 描画 ===== */
-function setTab(t){tab=t;render();scrollTo(0,0);if(t==='news')refreshKuroMarketNewsAdmin().catch(error=>toast(error?.message||'AIニュース状態を取得できませんでした',1));if(t==='sns')loadOfficialAccount();if(t==='bots')loadMarketBots();if(t==='aico')loadMarketAiCompanies()}
+function setTab(t){tab=t;render();scrollTo(0,0);if(t==='news')refreshKuroMarketNewsAdmin().catch(error=>toast(error?.message||'AIニュース状態を取得できませんでした',1));if(t==='sns')loadOfficialAccount();if(t==='bots')loadMarketBots();if(t==='aico')loadMarketAiCompanies();if(t==='sys')loadKuroMarketTursoStatus()}
 function render(){
  const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav').hidden=!ok;const bn=$('bn');
  if(!ok){$('hl').innerHTML='';bn.hidden=true;$('view').innerHTML=lockView();return}
