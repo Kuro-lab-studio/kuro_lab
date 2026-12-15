@@ -126,8 +126,11 @@ async function sourceTables(db, sourceName, { includeSnapshot = false } = {}) {
 
 async function createDestinationTable(env, table) {
   const ddl = String(table.createSql || "").trim();
-  if (!/^CREATE TABLE /i.test(ddl)) throw new Error("Invalid table schema for " + table.name);
-  await tursoExec(env, ddl.replace(/^CREATE TABLE /i, "CREATE TABLE IF NOT EXISTS "));
+  if (!/^CREATE TABLE(?: IF NOT EXISTS)? /i.test(ddl)) {
+    throw new Error("Invalid table schema for " + table.name);
+  }
+  const normalized = ddl.replace(/^CREATE TABLE(?: IF NOT EXISTS)? /i, "CREATE TABLE IF NOT EXISTS ");
+  await tursoExec(env, normalized);
 }
 
 async function createDestinationIndexes(env, sourceDb, table) {
