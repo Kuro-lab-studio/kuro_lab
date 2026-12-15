@@ -13,3 +13,12 @@ test("KUROADMIN alias hostname is allowed by Turnstile origin and hostname valid
     /const expectedHostnames=new Set\(\["kurolab\.cc\.cd","www\.kurolab\.cc\.cd","admin\.kurolab\.cc\.cd"\]\);/
   );
 });
+
+test("KUROADMIN hostname root redirects to the operations console", async () => {
+  const worker = await readFile(new URL("../worker.js", import.meta.url), "utf8");
+  assert.match(
+    worker,
+    /url\.hostname === "admin\.kurolab\.cc\.cd" &&\s*\(url\.pathname === "\/" \|\| url\.pathname === "\/index\.html"\)/
+  );
+  assert.match(worker, /"Location": "\/admin\/\?product=ops"/);
+});
