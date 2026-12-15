@@ -93,7 +93,7 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
   let d1Touched = false;
   const indexByTable = new Map(MARKET_TURSO_SYSTEM_SCHEMA.map(table => [
     table.name,
-    (table.indexes || []).map(sql => String(sql).match(/CREATE INDEX IF NOT EXISTS\\s+([A-Za-z0-9_]+)/i)?.[1]).filter(Boolean)
+    (table.indexes || []).map(sql => String(sql).match(/CREATE INDEX IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1]).filter(Boolean)
   ]));
   globalThis.fetch = async (_input, init = {}) => {
     const body = JSON.parse(init.body || "{}");
@@ -101,7 +101,7 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
     const sql = String(execute?.stmt?.sql || "").trim();
     let cols = [];
     let rows = [];
-    const tableMatch = sql.match(/(?:PRAGMA table_info|PRAGMA index_list)\\s*\\(\\"?(market_[a-z0-9_]+)\\"?\\)/i);
+    const tableMatch = sql.match(/(?:PRAGMA table_info|PRAGMA index_list)\s*\(\"?(market_[a-z0-9_]+)\"?\)/i);
     if (/^SELECT name FROM sqlite_master/i.test(sql)) {
       cols = [{name:"name"}];
     } else if (/^SELECT status,tables_json/i.test(sql)) {
@@ -123,9 +123,9 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
         {type:"text",value:"c"},
         {type:"integer",value:"0"}
       ]);
-    } else if (/^SELECT COUNT\\(\\*\\) AS row_count FROM/i.test(sql)) {
+    } else if (/^SELECT COUNT\(\*\) AS row_count FROM/i.test(sql)) {
       cols = [{name:"row_count"}];
-      const name = sql.match(/FROM\s+(\\"?market_[a-z0-9_]+\\"?)/i)?.[1]?.replace(/\\"/g,"");
+      const name = sql.match(/FROM\s+(\"?market_[a-z0-9_]+\"?)/i)?.[1]?.replace(/\"/g,"");
       rows = [[{type:"integer",value:String(MARKET_TURSO_SEEDED_ROW_COUNTS[name]||0)}]];
     } else if (/^SELECT tables_json FROM/i.test(sql)) {
       cols = [{name:"tables_json"}];
