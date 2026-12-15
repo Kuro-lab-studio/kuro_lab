@@ -661,12 +661,14 @@ sys(){const s=S;
  <div class="card mt"><h2>Tursoへの切り替え・旧D1整理</h2><div class="body">
  <p class="note" style="margin:0 0 12px">既存のSupabase admin/owner権限で本人確認します。企業・株式・残高・取引などの古い業務データはコピーせず、空のTurso DBを構築します。</p>
  <p>新環境：<strong>${esc(marketTursoMigrationStatus.status||'未確認')}</strong></p>
- <p class="note">スキーマ確認：${Number(marketTursoMigrationStatus.completedTables)||0} / ${Number(marketTursoMigrationStatus.totalTables)||0} テーブル ／ データ移行：${Number(marketTursoMigrationStatus.migratedRows)||0} 行</p>
+ <p class="note">スキーマ確認：${Number(marketTursoMigrationStatus.completedTables)||0} / ${Number(marketTursoMigrationStatus.totalTables)||0} テーブル ／ 旧データ移行：${Number(marketTursoMigrationStatus.migratedRows)||0} 行</p>
+ <p class="note">新規システム初期データ：${Number(marketTursoMigrationStatus.seededRows)||10007} 行（仮想BOT投資家10,000人を含む）</p>
+ ${marketTursoMigrationStatus.status==='copying'?'<p class="note" style="color:var(--down)">旧コピー処理の再開は禁止されています。「空の状態で構築」を実行すると、旧データをコピーせず新スキーマを作成します。</p>':''}
  <p>旧D1業務データ：<strong>${esc(marketTursoMigrationStatus.cleanupStatus||'pending')}</strong></p>
  <p class="note">Turso構築・事前検証中は本番Marketの書き込みを止めます。検証合格後に本番切り替えし、その後にログイン・企業設立・株式発行・売買・権限・AI処理を実機確認してください。旧D1データはその間も残ります。</p>
  <p class="note">バックアップ確認：${marketTursoCleanupAccess.backupConfirmed?'済み':'未確認'} ／ 最終削除承認：${marketTursoCleanupAccess.approved?'済み':'未承認'}</p>
  ${marketTursoMigrationStatus.error?'<p class="note" style="color:var(--down)">'+esc(marketTursoMigrationStatus.error)+'</p>':''}
- ${['未確認','not_started','prepare_failed','reset_failed'].includes(marketTursoMigrationStatus.status)?'<button class="btn r" onclick="initializeKuroMarketTurso()">Tursoを空の状態で構築</button>':''}
+ ${['未確認','not_started','copying','copied','finalizing','resetting','prepare_failed','reset_failed'].includes(marketTursoMigrationStatus.status)?'<button class="btn r" onclick="initializeKuroMarketTurso()">Tursoを空の状態で構築</button>':''}
  ${marketTursoMigrationStatus.status==='prepared'?'<button class="btn" onclick="verifyKuroMarketTurso()">Tursoの事前検証を実行</button>':''}
  ${marketTursoMigrationStatus.status==='tested'?'<button class="btn r" onclick="activateKuroMarketTurso()">本番保存先をTursoへ切り替え</button>':''}
  ${marketTursoMigrationStatus.status==='verified'&&marketTursoCleanupAccess.available&&marketTursoMigrationStatus.cleanupStatus!=='completed'?'<button class="btn r" onclick="cleanupKuroMarketOldD1Data()">旧D1業務データを最終削除</button>':''}
