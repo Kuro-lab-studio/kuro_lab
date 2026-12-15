@@ -270,6 +270,15 @@ const val=id=>$(id).value,num=id=>+$(id).value,txt=id=>$(id).value.trim();
 let S=null,tab='dash',marketAccounts=[],marketAudit=[],marketTargetUserId='',marketStateVersion=1,marketAccountVersion=1;
 let marketTursoMigrationStatus={status:'未確認',migratedRows:0,completedTables:0,totalTables:0,cleanupStatus:'pending'};
 let marketTursoCleanupAccess={backupConfirmed:false,approved:false,available:false};
+function emptyMarketAdminState(){
+ return {
+  cos:[],fx:[],news:[],newsArticles:[],
+  newsSettings:{autoGenerate:false,intervalHours:2,eventDriven:true,eventCooldownMinutes:2,dailyArticleLimit:120},
+  newsMonitor:{lastCheckedAt:0,monitorStatus:'未接続',queuedEventCount:0,events:[],agentLogs:[]},
+  newsAgents:[],notice:null,halt:false,peg:{c:'USD',n:1},corp:{},fxUpdatedAt:0,chartEpoch:0,priceHistory:{},
+  cash:0,hold:{},wal:{},ord:[],hist:[],fxh:[],log:[]
+ };
+}
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
 let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,maxEvaluationsPerTick:250},summary:{},strategyStats:[],batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
@@ -657,7 +666,7 @@ sys(){const s=S;
  <p class="note">Turso構築・事前検証中は本番Marketの書き込みを止めます。検証合格後に本番切り替えし、その後にログイン・企業設立・株式発行・売買・権限・AI処理を実機確認してください。旧D1データはその間も残ります。</p>
  <p class="note">バックアップ確認：${marketTursoCleanupAccess.backupConfirmed?'済み':'未確認'} ／ 最終削除承認：${marketTursoCleanupAccess.approved?'済み':'未承認'}</p>
  ${marketTursoMigrationStatus.error?'<p class="note" style="color:var(--down)">'+esc(marketTursoMigrationStatus.error)+'</p>':''}
- ${['未確認','not_started','prepare_failed','reset_failed','reset_failed','verified','completed'].includes(marketTursoMigrationStatus.status)?'<button class="btn r" onclick="initializeKuroMarketTurso()">Tursoを空の状態で構築</button>':''}
+ ${['未確認','not_started','prepare_failed','reset_failed'].includes(marketTursoMigrationStatus.status)?'<button class="btn r" onclick="initializeKuroMarketTurso()">Tursoを空の状態で構築</button>':''}
  ${marketTursoMigrationStatus.status==='prepared'?'<button class="btn" onclick="verifyKuroMarketTurso()">Tursoの事前検証を実行</button>':''}
  ${marketTursoMigrationStatus.status==='tested'?'<button class="btn r" onclick="activateKuroMarketTurso()">本番保存先をTursoへ切り替え</button>':''}
  ${marketTursoMigrationStatus.status==='verified'&&marketTursoCleanupAccess.available&&marketTursoMigrationStatus.cleanupStatus!=='completed'?'<button class="btn r" onclick="cleanupKuroMarketOldD1Data()">旧D1業務データを最終削除</button>':''}
@@ -1114,8 +1123,21 @@ $('marketUserSelect').addEventListener('change',async event=>{
 $('marketUserSearch').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();searchMarketUsers()}});
 window.marketAdminAuthReady.then(async ok=>{
  if(!ok)return;
- try{await loadAdminData();render();}
- catch(error){console.error('KURO MARKET admin D1 load failed:',error);toast(error?.message||'市場データを読み込めませんでした',1);}
+ try{
+  await loadAdminData();
+  render();
+ }catch(error){
+  console.error('KURO MARKET admin data load failed:',error);
+  try{await loadKuroMarketTursoStatus()}catch(_){}
+  S=emptyMarketAdminState();
+  render();
+  toast(
+   ['preparing','resetting','prepared','tested'].includes(marketTursoMigrationStatus.status)
+    ?'KURO MARKETはTurso切り替え準備中です。手順は「ログ・バックアップ」タブを確認してください。'
+    :(error?.message||'市場データを読み込めませんでした'),
+   !['preparing','resetting','prepared','tested'].includes(marketTursoMigrationStatus.status)
+  );
+ }
 });
 </script>
 </body>
