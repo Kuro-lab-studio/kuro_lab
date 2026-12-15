@@ -446,6 +446,9 @@ export async function verifyKuroMarketTursoPrepared(env) {
 }
 
 export async function activateKuroMarketTurso(env) {
+  if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN || !env?.TURSO_PRIVATE_DATA_KEY) {
+    return { ok: false, status: "blocked", reason: "turso_connection_not_configured" };
+  }
   const progress = await readProgress(env);
   if (progress.status !== "tested") {
     return { ok: false, status: "blocked", reason: "turso_validation_not_passed" };
