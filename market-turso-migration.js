@@ -111,19 +111,6 @@ function safeTableName(value) {
   return '"' + name.replace(/"/g, '""') + '"';
 }
 
-async function sourceTables(db, sourceName, { includeSnapshot = false } = {}) {
-  if (!db) return [];
-  const snapshotClause = includeSnapshot ? "" : "AND name<>'market_public_snapshot' ";
-  const result = await db.prepare(
-    "SELECT name,sql FROM sqlite_master WHERE type='table' AND name LIKE 'market_%' " +
-    "AND name<>'market_turso_migration_progress' " + snapshotClause + "AND sql IS NOT NULL ORDER BY name"
-  ).all();
-  const rows = Array.isArray(result?.results) ? result.results : [];
-  return rows
-    .filter(row => /^market_[a-z0-9_]+$/i.test(String(row.name || "")))
-    .map(row => ({ source: sourceName, name: String(row.name), createSql: String(row.sql || "") }));
-}
-
 async function createDestinationTable(env, table) {
   const ddl = String(table.createSql || "").trim();
   if (!/^CREATE TABLE(?: IF NOT EXISTS)? /i.test(ddl)) {
@@ -133,20 +120,9 @@ async function createDestinationTable(env, table) {
   await tursoExec(env, normalized);
 }
 
-async function createDestinationIndexes(env, sourceDb, table) {
-  if (table.source === "system") {
-    for (const ddl of table.indexes || []) {
-      await tursoExec(env, String(ddl));
-    }
-    return;
-  }
-  const result = await sourceDb.prepare(
-    "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name"
-  ).bind(table.name).all();
-  for (const row of (Array.isArray(result?.results) ? result.results : [])) {
-    const ddl = String(row.sql || "").trim();
-    if (!/^CREATE (UNIQUE )?INDEX /i.test(ddl)) continue;
-    await tursoExec(env, ddl.replace(/^CREATE (UNIQUE )?INDEX /i, match => match + "IF NOT EXISTS "));
+async function createDestinationIndexes(env, table) {
+  for (const ddl of table.indexes || []) {
+    await tursoExec(env, String(ddl));
   }
 }
 
@@ -182,21 +158,6 @@ async function updateProgress(env, fields) {
     [status, fields.lastError == null ? null : String(fields.lastError).slice(0, 220), updatedAt,
       fields.cleanupStatus ?? null, fields.cleanupAt ?? null]
   );
-}
-
-async function verifyTableSchema(env, sourceDb, table) {
-  const sourceResult = await sourceDb.prepare("PRAGMA table_info(" + safeTableName(table.name) + ")").all();
-  const sourceColumns = Array.isArray(sourceResult?.results) ? sourceResult.results : [];
-  const destinationColumns = await tursoRows(env, "PRAGMA table_info(" + safeTableName(table.name) + ")");
-  const summarize = rows => rows.map(row => ({
-    name: String(row.name || ""),
-    type: String(row.type || "").trim().toUpperCase(),
-    notnull: Number(row.notnull) || 0,
-    pk: Number(row.pk) || 0
-  }));
-  if (!sourceColumns.length || JSON.stringify(summarize(sourceColumns)) !== JSON.stringify(summarize(destinationColumns))) {
-    throw new Error("Turso schema verification failed for " + table.name);
-  }
 }
 
 async function verifyInitialRowCounts(env, tables) {
@@ -360,10 +321,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
 
     // Recreate every current market table and its indexes, but never copy legacy rows.
     for (const table of tables) await createDestinationTable(env, table);
-    for (const table of tables) {
-      const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
-      await createDestinationIndexes(env, sourceDb, table);
-    }
+    for (const table of tables) await createDestinationIndexes(env, table);
 
     // Public snapshot is an output cache, not source data. Recreate it empty.
     await tursoExec(env,
@@ -424,13 +382,19 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
 
     // Verify every copied table definition before cutover.
     for (const table of tables) {
-      if (table.source === "system") {
-        const columns = await tursoRows(env, "PRAGMA table_info(" + safeTableName(table.name) + ")");
-        if (!columns.length) throw new Error("Canonical system table schema missing for " + table.name);
-        continue;
+      const columns = await tursoRows(env, "PRAGMA table_info(" + safeTableName(table.name) + ")");
+      if (!columns.length) throw new Error("Canonical system table schema missing for " + table.name);
+      const expectedIndexes = table.indexes || [];
+      if (expectedIndexes.length) {
+        const indexes = await tursoRows(env, "PRAGMA index_list(" + safeTableName(table.name) + ")");
+        const indexNames = new Set(indexes.map(index => String(index.name || "")));
+        for (const sql of expectedIndexes) {
+          const indexName = String(sql).match(/CREATE INDEX IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1];
+          if (!indexName || !indexNames.has(indexName)) {
+            throw new Error("Canonical index missing for " + table.name);
+          }
+        }
       }
-      const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
-      await verifyTableSchema(env, sourceDb, table);
     }
     await verifyInitialRowCounts(env, tables);
 
