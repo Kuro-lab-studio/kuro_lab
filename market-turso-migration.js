@@ -1,4 +1,5 @@
 import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
+import { MARKET_TURSO_SYSTEM_SCHEMA, MARKET_TURSO_SEEDED_TABLES } from "./market-turso-schema.js";
 
 const PROGRESS_TABLE = "market_turso_migration_progress";
 
@@ -130,6 +131,12 @@ async function createDestinationTable(env, table) {
 }
 
 async function createDestinationIndexes(env, sourceDb, table) {
+  if (table.source === "system") {
+    for (const ddl of table.indexes || []) {
+      await tursoExec(env, String(ddl));
+    }
+    return;
+  }
   const result = await sourceDb.prepare(
     "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name"
   ).bind(table.name).all();
@@ -243,7 +250,15 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
 
   const backendTables = await sourceTables(env.KURO_BACKEND_DB, "backend");
   const adminTables = await sourceTables(env.KURO_ADMIN_DB, "admin");
-  const tables = [...backendTables, ...adminTables].sort((left, right) =>
+  const canonicalNames = new Set(MARKET_TURSO_SYSTEM_SCHEMA.map(table => table.name));
+  const discoveredTables = [...backendTables, ...adminTables].filter(table => !canonicalNames.has(table.name));
+  const embeddedTables = MARKET_TURSO_SYSTEM_SCHEMA.map(table => ({
+    source: "system",
+    name: table.name,
+    createSql: table.createSql,
+    indexes: Array.isArray(table.indexes) ? table.indexes : []
+  }));
+  const tables = [...discoveredTables, ...embeddedTables].sort((left, right) =>
     (left.source + "." + left.name).localeCompare(right.source + "." + right.name)
   );
   if (!tables.length) return { ok: false, status: "blocked", reason: "no_market_schema_found" };
@@ -327,18 +342,33 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       "INSERT INTO market_supply_review_control(id,next_allowed_at) VALUES(1,0) " +
       "ON CONFLICT(id) DO UPDATE SET next_allowed_at=0"
     );
+    await tursoExec(env,
+      "INSERT INTO market_bot_runtime(id,cursor_bot_id,last_run_at,last_batch_id,version,updated_at) " +
+      "VALUES(1,'',NULL,NULL,1,?) ON CONFLICT(id) DO UPDATE SET cursor_bot_id='',last_run_at=NULL,last_batch_id=NULL,version=1,updated_at=excluded.updated_at",
+      [now]
+    );
+    await tursoExec(env,
+      "INSERT INTO market_bot_trigger_state(id,market_signature,last_event_run_at_ms,version,updated_at) " +
+      "VALUES(1,'',0,1,?) ON CONFLICT(id) DO UPDATE SET market_signature='',last_event_run_at_ms=0,version=1,updated_at=excluded.updated_at",
+      [now]
+    );
+    await tursoExec(env,
+      "INSERT INTO market_news_sns_state(id,enabled_at,enabled,chat_enabled,delivery_version) " +
+      "VALUES(1,?,0,1,1) ON CONFLICT(id) DO UPDATE SET enabled_at=excluded.enabled_at,enabled=0,chat_enabled=1,delivery_version=1",
+      [Date.now()]
+    );
 
     // Verify every copied table definition before cutover.
     for (const table of tables) {
+      if (table.source === "system") {
+        const columns = await tursoRows(env, "PRAGMA table_info(" + safeTableName(table.name) + ")");
+        if (!columns.length) throw new Error("Canonical system table schema missing for " + table.name);
+        continue;
+      }
       const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
       await verifyTableSchema(env, sourceDb, table);
     }
-    await verifyTablesEmpty(env, tables, new Set([
-      "market_shared_state",
-      "market_bot_settings",
-      "market_ai_company_settings",
-      "market_supply_review_control"
-    ]));
+    await verifyTablesEmpty(env, tables, MARKET_TURSO_SEEDED_TABLES);
 
     // This status flips the active database adapter from D1 to Turso only after schema verification.
     await tursoExec(env,
@@ -394,22 +424,11 @@ export async function verifyKuroMarketTursoPrepared(env) {
       safeTableName(name);
       return name;
     }));
-    for (const required of [
-      "market_shared_state",
-      "market_user_accounts",
-      "market_bot_settings",
-      "market_ai_company_settings",
-      "market_supply_review_control"
-    ]) {
+    for (const required of MARKET_TURSO_SYSTEM_SCHEMA.map(table => table.name)) {
       if (!names.has(required)) throw new Error("Required market table is missing: " + required);
     }
 
-    const seeded = new Set([
-      "market_shared_state",
-      "market_bot_settings",
-      "market_ai_company_settings",
-      "market_supply_review_control"
-    ]);
+    const seeded = MARKET_TURSO_SEEDED_TABLES;
     for (const name of names) {
       const count = (await tursoRows(env,
         "SELECT COUNT(*) AS row_count FROM " + safeTableName(name)
@@ -431,9 +450,16 @@ export async function verifyKuroMarketTursoPrepared(env) {
 
     const bot = (await tursoRows(env, "SELECT enabled FROM market_bot_settings WHERE id=1 LIMIT 1"))[0];
     const ai = (await tursoRows(env, "SELECT enabled FROM market_ai_company_settings WHERE id=1 LIMIT 1"))[0];
+    const botRuntime = (await tursoRows(env, "SELECT cursor_bot_id,last_run_at,last_batch_id FROM market_bot_runtime WHERE id=1 LIMIT 1"))[0];
+    const botTrigger = (await tursoRows(env, "SELECT market_signature,last_event_run_at_ms FROM market_bot_trigger_state WHERE id=1 LIMIT 1"))[0];
+    const sns = (await tursoRows(env, "SELECT enabled,chat_enabled,delivery_version FROM market_news_sns_state WHERE id=1 LIMIT 1"))[0];
     const snapshot = (await tursoRows(env, "SELECT COUNT(*) AS row_count FROM market_public_snapshot"))[0];
-    if (Number(bot?.enabled) !== 0 || Number(ai?.enabled) !== 0 || Number(snapshot?.row_count) !== 0) {
-      throw new Error("Market BOT/AI/snapshot initial state verification failed.");
+    if (Number(bot?.enabled) !== 0 || Number(ai?.enabled) !== 0 ||
+        String(botRuntime?.cursor_bot_id || "") !== "" || botRuntime?.last_run_at || botRuntime?.last_batch_id ||
+        String(botTrigger?.market_signature || "") !== "" || Number(botTrigger?.last_event_run_at_ms) !== 0 ||
+        Number(sns?.enabled) !== 0 || Number(sns?.chat_enabled) !== 1 || Number(sns?.delivery_version) !== 1 ||
+        Number(snapshot?.row_count) !== 0) {
+      throw new Error("Market automation, SNS or snapshot initial state verification failed.");
     }
 
     await updateProgress(env, { status: "tested", lastError: null });
