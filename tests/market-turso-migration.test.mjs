@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   runKuroMarketTursoMigration,
+  cleanupKuroMarketD1AfterCutover,
   handleKuroMarketTursoMigrationAdmin
 } from "../market-turso-migration.js";
 
@@ -40,4 +41,29 @@ test("private market migration stays blocked until the exposed Turso token is re
     }),
     { ok: false, status: "blocked", reason: "legacy_public_token_still_configured" }
   );
+});
+
+
+test("old D1 cleanup cannot run before a backup is explicitly confirmed", async () => {
+  const untouchedDb = { prepare() { throw new Error("D1 must not be touched before backup confirmation"); } };
+  const result = await cleanupKuroMarketD1AfterCutover({
+    KURO_BACKEND_DB: untouchedDb,
+    KURO_ADMIN_DB: untouchedDb,
+    KURO_MARKET_D1_BACKUP_CONFIRMED: "false",
+    KURO_MARKET_D1_CLEANUP_APPROVED: "true"
+  });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.reason, "d1_backup_not_confirmed");
+});
+
+test("old D1 cleanup also requires a separate final approval", async () => {
+  const untouchedDb = { prepare() { throw new Error("D1 must not be touched before final approval"); } };
+  const result = await cleanupKuroMarketD1AfterCutover({
+    KURO_BACKEND_DB: untouchedDb,
+    KURO_ADMIN_DB: untouchedDb,
+    KURO_MARKET_D1_BACKUP_CONFIRMED: "true",
+    KURO_MARKET_D1_CLEANUP_APPROVED: "false"
+  });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.reason, "d1_cleanup_not_approved");
 });
