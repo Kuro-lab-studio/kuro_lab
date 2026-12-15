@@ -262,7 +262,8 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   if (String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim()) {
     return { ok: false, status: "blocked", reason: "legacy_public_token_still_configured" };
   }
-  if (env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true") {
+  if (env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true" &&
+      env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOCATION_CONFIRMED !== "true") {
     return { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" };
   }
   if (!String(env?.TURSO_DATABASE_URL || "").trim() || !String(env?.TURSO_AUTH_TOKEN || "").trim()) {
@@ -530,7 +531,8 @@ export async function cleanupKuroMarketD1AfterCutover(env) {
     return { ok: false, status: "blocked", reason: "d1_cleanup_not_approved" };
   }
   if (String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim() ||
-      env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true") {
+      (env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true" &&
+       env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOCATION_CONFIRMED !== "true")) {
     return { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" };
   }
   if (!String(env?.TURSO_DATABASE_URL || "").trim() ||
