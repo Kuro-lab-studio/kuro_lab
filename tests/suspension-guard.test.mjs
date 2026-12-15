@@ -82,7 +82,7 @@ test("suspension guard uses the valid session stored by the same-origin SNS prox
     "sb-kurolab-auth-token": storedSession(token)
   });
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, "/api/kuro-d1/admin-activity");
+  assert.equal(requests[0].url, "https://api.kurogame.cc.cd/api/kuro-d1/admin-activity");
   assert.equal(requests[0].options.headers.Authorization, "Bearer " + token);
 });
 
