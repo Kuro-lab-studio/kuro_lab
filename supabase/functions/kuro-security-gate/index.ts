@@ -62,7 +62,7 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const upstream=await fetch("https://kurolab.cc.cd/api/kuro-d1/security-gate",{
+    const upstream=await fetch("https://api.kurogame.cc.cd/api/kuro-d1/security-gate",{
       method:"POST",
       headers,
       body:JSON.stringify({action,tool}),
