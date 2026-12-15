@@ -204,7 +204,7 @@ test("KURO Admin economy API is restricted to the Worker admin endpoint with Clo
   assert.ok(deployWorkflow.includes("Custom host routes are managed directly in Cloudflare"));
   assert.ok(worker.includes('url.pathname === "/api/kuro-economy/admin"'));
   assert.ok(economy.includes('const isAdmin = url.pathname === "/api/kuro-economy/admin"'));
-  assert.ok(edge.includes('fetch("https://kurolab.cc.cd/api/kuro-economy/admin"'));
+  assert.ok(edge.includes('fetch("https://api.kurogame.cc.cd/api/kuro-economy/admin"'));
 });
 
 
