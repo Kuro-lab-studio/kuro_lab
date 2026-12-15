@@ -105,16 +105,6 @@ async function ensureProgressSchema(env) {
       updated_at TEXT NOT NULL
     )
   `);
-  await tursoExec(env, `
-    CREATE TABLE IF NOT EXISTS ${PRIVATE_VAULT_TABLE} (
-      user_key TEXT PRIMARY KEY,
-      encrypted_payload TEXT NOT NULL,
-      version INTEGER NOT NULL DEFAULT 1,
-      source_rowid INTEGER NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )
-  `);
 }
 async function derivePrivateKeys(env) {
   const secret = String(env?.TURSO_PRIVATE_DATA_KEY || "").trim();
@@ -303,7 +293,6 @@ async function loadOrCreateProgress(env) {
   };
 }
 async function createDestinationTable(env, table) {
-  if (table.name === "market_user_accounts") return;
   const ddl = String(table.createSql || "").trim();
   if (!ddl.toUpperCase().startsWith("CREATE TABLE ")) {
     throw new Error("Invalid table schema for " + table.name);
@@ -312,7 +301,6 @@ async function createDestinationTable(env, table) {
   await tursoExec(env, safeDdl);
 }
 async function createDestinationIndexes(env, sourceDb, table) {
-  if (table.name === "market_user_accounts") return;
   const result = await sourceDb.prepare(
     "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name"
   ).bind(table.name).all();
@@ -477,152 +465,138 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
     return { skipped: true, reason: "source_database_unavailable" };
   }
-  // A previously exposed read-only database token must be revoked at Turso
-  // before any private market rows are copied into this database.
+  if (!String(env?.TURSO_DATABASE_URL || "").trim() || !String(env?.TURSO_AUTH_TOKEN || "").trim()) {
+    return { ok: false, status: "blocked", reason: "turso_connection_not_configured" };
+  }
+  if (!String(env?.TURSO_PRIVATE_DATA_KEY || "").trim()) {
+    return { ok: false, status: "blocked", reason: "private_data_key_missing" };
+  }
+  // This database previously had a broad readonly token exposed to browsers.
+  // Do not clear or reinitialize it until that token is confirmed revoked.
   if (String(env?.TURSO_PUBLIC_READONLY_TOKEN || "").trim()) {
     return { ok: false, status: "blocked", reason: "legacy_public_token_still_configured" };
   }
   if (env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true") {
     return { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" };
   }
-  let progress = await loadOrCreateProgress(env);
-  if (String(progress.status) === "verified") return { skipped: true, status: "verified" };
-  try {
-    await assertPublicTokenIsScoped(env);
-  } catch (error) {
-    progress = await saveProgress(env, progress, {
-      status: "blocked",
-      current_table: null,
-      last_error: String(error?.message || error).slice(0, 220)
-    });
-    return { ok: false, status: "blocked", reason: "public_token_scope_required" };
-  }
 
-  const privateKeys = await derivePrivateKeys(env);
-  const tables = progress.tables;
-  let finalizing = String(progress.status) === "finalizing";
-  let tableIndex = Number(progress.table_index) || 0;
-  let lastRowid = Number(progress.last_rowid) || 0;
-  let migratedRows = Number(progress.migrated_rows) || 0;
-  let completedTables = Number(progress.completed_tables) || 0;
-  let processedThisTick = 0;
+  const backendTables = await sourceTables(env.KURO_BACKEND_DB, "backend");
+  const adminTables = await sourceTables(env.KURO_ADMIN_DB, "admin");
+  const tables = [...backendTables, ...adminTables].sort((left, right) =>
+    (left.source + "." + left.name).localeCompare(right.source + "." + right.name)
+  );
+  if (!tables.length) return { ok: false, status: "blocked", reason: "no_market_schema_found" };
 
+  const now = new Date().toISOString();
+  const tableNames = tables.map(table => table.source + "." + table.name);
   try {
-    // The first pass is warm-copy: existing D1 traffic remains live.
-    // Once it is copied, briefly pause market writes and rebuild every target
-    // table from a clean slate. The second pass is the authoritative cutover copy.
-    if (!finalizing && ["copied", "finalization_failed", "verification_failed"].includes(String(progress.status))) {
-      finalizing = true;
-      tableIndex = 0;
-      lastRowid = 0;
-      completedTables = 0;
-      progress = await saveProgress(env, progress, {
-        status: "finalizing",
-        table_index: 0,
-        last_rowid: 0,
-        completed_tables: 0,
-        current_table: tables[0] ? tables[0].source + "." + tables[0].name : null,
-        last_error: null
-      });
-      await clearDestinationTables(env, tables);
+    await ensureProgressSchema(env);
+
+    // Remove every old market-prefixed table from the inactive Turso target first.
+    // The migration progress row is intentionally retained until the new schema is ready.
+    const existing = await tursoRows(env,
+      "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'market_%' AND name<>'" + PROGRESS_TABLE + "' ORDER BY name"
+    );
+    for (const row of existing) {
+      const name = String(row.name || "");
+      if (!/^market_[a-z0-9_]+$/i.test(name)) continue;
+      await tursoExec(env, "DROP TABLE IF EXISTS " + safeTableName(name));
     }
 
-    while (tableIndex < tables.length && processedThisTick < MAX_ROWS_PER_TICK) {
-      const table = tables[tableIndex];
-      const currentTable = table.source + "." + table.name;
-      const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
+    // Rebuild schema only. No SELECT of business rows and no INSERT of legacy records.
+    for (const table of tables) {
       await createDestinationTable(env, table);
-      const page = await copyPage(env, sourceDb, table, lastRowid, PAGE_SIZE, privateKeys, finalizing);
-      if (page.rows > 0) {
-        lastRowid = page.lastRowid;
-        migratedRows += page.rows;
-        processedThisTick += page.rows;
-        progress = await saveProgress(env, progress, {
-          status: finalizing ? "finalizing" : "copying",
-          table_index: tableIndex,
-          last_rowid: lastRowid,
-          migrated_rows: migratedRows,
-          completed_tables: completedTables,
-          current_table: currentTable,
-          last_error: null
-        });
-        continue;
-      }
-
+    }
+    for (const table of tables) {
+      const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
       await createDestinationIndexes(env, sourceDb, table);
-      if (finalizing) {
-        const counts = await countRows(env, sourceDb, table);
-        if (counts.source !== counts.target) {
-          const message = "Row count mismatch for " + table.name + " (" + counts.source + "/" + counts.target + ")";
-          progress = await saveProgress(env, progress, {
-            status: "verification_failed",
-            table_index: tableIndex,
-            last_rowid: lastRowid,
-            migrated_rows: migratedRows,
-            completed_tables: completedTables,
-            current_table: currentTable,
-            last_error: message
-          });
-          return { ok: false, status: "verification_failed", currentTable, counts };
-        }
-      }
+    }
 
-      tableIndex += 1;
-      lastRowid = 0;
-      completedTables += 1;
-      const finished = tableIndex >= tables.length;
-      const nextStatus = finished ? (finalizing ? "verified" : "copied") : (finalizing ? "finalizing" : "copying");
-      progress = await saveProgress(env, progress, {
-        status: nextStatus,
-        table_index: tableIndex,
-        last_rowid: 0,
-        migrated_rows: migratedRows,
-        completed_tables: completedTables,
-        current_table: finished ? null : tables[tableIndex].source + "." + tables[tableIndex].name,
-        last_error: null
-      });
+    // Internal/public support tables are recreated empty; they do not contain business state.
+    await tursoExec(env,
+      "CREATE TABLE IF NOT EXISTS market_public_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL)"
+    );
 
-      if (finished && !finalizing && processedThisTick < MAX_ROWS_PER_TICK) {
-        await clearDestinationTables(env, tables);
-        finalizing = true;
-        tableIndex = 0;
-        lastRowid = 0;
-        completedTables = 0;
-        progress = await saveProgress(env, progress, {
-          status: "finalizing",
-          table_index: 0,
-          last_rowid: 0,
-          completed_tables: 0,
-          current_table: tables[0] ? tables[0].source + "." + tables[0].name : null,
-          last_error: null
-        });
-      }
+    const initialState = {
+      cos: [],
+      fx: [],
+      news: [],
+      newsArticles: [],
+      newsSettings: {
+        autoGenerate: false, intervalHours: 2, capacityVersion: 2,
+        lastAttemptAt: 0, lastGeneratedAt: 0, lastEventGeneratedAt: 0,
+        monitorEnabled: true, eventDriven: true, eventCooldownMinutes: 2,
+        dailyArticleLimit: 120, lastStatus: "未生成", lastError: ""
+      },
+      notice: null, halt: false, peg: { c: "USD", n: 1 },
+      corp: {}, fxUpdatedAt: 0, chartEpoch: 0, priceHistory: {}
+    };
+    await tursoExec(env,
+      "INSERT INTO market_shared_state(id,state_json,version,config_version,last_tick_ms,updated_at,updated_by) " +
+      "VALUES(1,?,1,1,0,?,NULL) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json," +
+      "version=1,config_version=1,last_tick_ms=0,updated_at=excluded.updated_at,updated_by=NULL",
+      [JSON.stringify(initialState), now]
+    );
+
+    // Create clean default control rows, not previous BOT/AI company profiles or balances.
+    await tursoExec(env,
+      "INSERT INTO market_bot_settings(id,enabled,max_trades_per_tick,cooldown_seconds,updated_at,updated_by) " +
+      "VALUES(1,0,3,180,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,max_trades_per_tick=3,cooldown_seconds=180,updated_at=excluded.updated_at,updated_by=NULL",
+      [now]
+    );
+    await tursoExec(env,
+      "INSERT INTO market_ai_company_settings(id,enabled,interval_minutes,max_runs_per_tick,updated_at,updated_by) " +
+      "VALUES(1,0,360,1,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,interval_minutes=360,max_runs_per_tick=1,updated_at=excluded.updated_at,updated_by=NULL",
+      [now]
+    );
+    await tursoExec(env,
+      "INSERT INTO market_supply_review_control(id,next_allowed_at) VALUES(1,0) " +
+      "ON CONFLICT(id) DO UPDATE SET next_allowed_at=0"
+    );
+
+    // A successful schema-only reset is the cutover marker. From this point forward
+    // KURO MARKET reads/writes use Turso; Supabase Auth and admin_users remain untouched.
+    await tursoExec(env,
+      "INSERT INTO " + PROGRESS_TABLE +
+      "(id,status,tables_json,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error,started_at,updated_at) " +
+      "VALUES(1,'verified',?, ?,0,0,?,NULL,NULL,?,?) " +
+      "ON CONFLICT(id) DO UPDATE SET status='verified',tables_json=excluded.tables_json,table_index=excluded.table_index," +
+      "last_rowid=0,migrated_rows=0,completed_tables=excluded.completed_tables,current_table=NULL,last_error=NULL,updated_at=excluded.updated_at",
+      [JSON.stringify(tableNames), tables.length, tables.length, now, now]
+    );
+
+    // Clear old D1 rows only after the new empty Turso schema is ready and active.
+    // Only market_* tables are touched; admin_users, Supabase Auth, profiles and KUROLAB data are preserved.
+    const sourceCleanup = {};
+    for (const [sourceName, sourceDb, sourceRows] of [
+      ["backend", env.KURO_BACKEND_DB, backendTables],
+      ["admin", env.KURO_ADMIN_DB, adminTables]
+    ]) {
+      const statements = sourceRows.map(table => sourceDb.prepare("DELETE FROM " + safeTableName(table.name)));
+      const results = statements.length ? await sourceDb.batch(statements) : [];
+      sourceCleanup[sourceName] = {
+        tables: sourceRows.length,
+        deletedRows: (Array.isArray(results) ? results : []).reduce((sum, result) =>
+          sum + (Number(result?.meta?.changes) || 0), 0)
+      };
     }
 
     return {
       ok: true,
-      status: String(progress.status),
-      processedRows: processedThisTick,
-      completedTables,
+      status: "verified",
+      mode: "schema_only_reset",
+      migratedRows: 0,
+      completedTables: tables.length,
       totalTables: tables.length,
-      currentTable: progress.current_table || null,
-      migratedRows
+      sourceCleanup
     };
   } catch (error) {
     const message = String(error?.message || error).slice(0, 220);
-    progress = await saveProgress(env, progress, {
-      status: finalizing ? "verification_failed" : "copying",
-      table_index: tableIndex,
-      last_rowid: lastRowid,
-      migrated_rows: migratedRows,
-      completed_tables: completedTables,
-      current_table: progress.current_table || null,
-      last_error: message
-    }).catch(() => progress);
-    console.error("[KURO MARKET TURSO COPY]", message);
-    return { ok: false, status: String(progress.status), error: message };
+    console.error("[KURO MARKET TURSO RESET]", message);
+    return { ok: false, status: "reset_failed", error: message };
   }
 }
+
 async function readProgress(env) {
   await ensureProgressSchema(env);
   const row = (await tursoRows(env, `SELECT status,tables_json,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error,started_at,updated_at FROM ${PROGRESS_TABLE} WHERE id=1 LIMIT 1`))[0];
@@ -666,7 +640,7 @@ export async function handleKuroMarketTursoMigrationAdmin(request, env) {
   try {
     if (request.method === "GET") return json({ ok: true, migration: await readProgress(env) });
     const body = await request.json().catch(() => ({}));
-    if (body?.action !== "run") return json({ error: "unsupported_action" }, 400);
+    if (!["run", "reset", "initialize"].includes(String(body?.action || ""))) return json({ error: "unsupported_action" }, 400);
     const result = await runKuroMarketTursoMigration(env);
     return json({ ok: true, result, migration: await readProgress(env) });
   } catch (error) {
