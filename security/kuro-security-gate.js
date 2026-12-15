@@ -135,7 +135,7 @@ async function runVerification(client,tool,options){
   if(sessionError)throw sessionError;
   const accessToken=sessionData.session?.access_token;
   if(!accessToken)throw new Error("ログイン状態を確認できません。再ログインしてください。");
-  const response=await fetch("/api/kuro-d1/security-gate",{
+  const response=await fetch("https://api.kurogame.cc.cd/api/kuro-d1/security-gate",{
    method:"POST",
    headers:{"Authorization":"Bearer "+accessToken,"Content-Type":"application/json","Accept":"application/json"},
    credentials:"same-origin",
