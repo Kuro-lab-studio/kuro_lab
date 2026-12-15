@@ -88,9 +88,20 @@ async function ensureProgressSchema(env) {
       current_table TEXT,
       last_error TEXT,
       started_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      cleanup_status TEXT NOT NULL DEFAULT 'pending',
+      cleanup_at TEXT
     )
   `);
+  const columns = await tursoRows(env, "PRAGMA table_info(" + '"' + PROGRESS_TABLE + '"' + ")");
+  const names = new Set(columns.map(column => String(column.name || "")));
+  if (!names.has("cleanup_status")) {
+    await tursoExec(env, "ALTER TABLE " + '"' + PROGRESS_TABLE + '"' +
+      " ADD COLUMN cleanup_status TEXT NOT NULL DEFAULT 'pending'");
+  }
+  if (!names.has("cleanup_at")) {
+    await tursoExec(env, "ALTER TABLE " + '"' + PROGRESS_TABLE + '"' + " ADD COLUMN cleanup_at TEXT");
+  }
 }
 
 function safeTableName(value) {
@@ -99,11 +110,12 @@ function safeTableName(value) {
   return '"' + name.replace(/"/g, '""') + '"';
 }
 
-async function sourceTables(db, sourceName) {
+async function sourceTables(db, sourceName, { includeSnapshot = false } = {}) {
   if (!db) return [];
+  const snapshotClause = includeSnapshot ? "" : "AND name<>'market_public_snapshot' ";
   const result = await db.prepare(
     "SELECT name,sql FROM sqlite_master WHERE type='table' AND name LIKE 'market_%' " +
-    "AND name<>'market_public_snapshot' AND sql IS NOT NULL ORDER BY name"
+    snapshotClause + "AND sql IS NOT NULL ORDER BY name"
   ).all();
   const rows = Array.isArray(result?.results) ? result.results : [];
   return rows
@@ -131,10 +143,10 @@ async function createDestinationIndexes(env, sourceDb, table) {
 async function readProgress(env) {
   await ensureProgressSchema(env);
   const row = (await tursoRows(env,
-    "SELECT status,tables_json,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error,started_at,updated_at " +
+    "SELECT status,tables_json,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error,started_at,updated_at,cleanup_status,cleanup_at " +
     "FROM " + PROGRESS_TABLE + " WHERE id=1 LIMIT 1"
   ))[0];
-  if (!row) return { status: "not_started", completedTables: 0, totalTables: 0, migratedRows: 0 };
+  if (!row) return { status: "not_started", completedTables: 0, totalTables: 0, migratedRows: 0, cleanupStatus: "pending", cleanupAt: null };
   let tables = [];
   try { tables = JSON.parse(String(row.tables_json || "[]")); } catch (_) {}
   return {
@@ -145,8 +157,45 @@ async function readProgress(env) {
     currentTable: row.current_table || null,
     lastError: row.last_error || null,
     startedAt: row.started_at || null,
-    updatedAt: row.updated_at || null
+    updatedAt: row.updated_at || null,
+    cleanupStatus: row.cleanup_status || "pending",
+    cleanupAt: row.cleanup_at || null
   };
+}
+
+async function updateProgress(env, fields) {
+  const status = String(fields.status || "reset_failed");
+  const updatedAt = new Date().toISOString();
+  await tursoExec(env,
+    "UPDATE " + PROGRESS_TABLE + " SET status=?,last_error=?,updated_at=?,cleanup_status=COALESCE(?,cleanup_status),cleanup_at=COALESCE(?,cleanup_at) WHERE id=1",
+    [status, fields.lastError == null ? null : String(fields.lastError).slice(0, 220), updatedAt,
+      fields.cleanupStatus ?? null, fields.cleanupAt ?? null]
+  );
+}
+
+async function verifyTableSchema(env, sourceDb, table) {
+  const sourceResult = await sourceDb.prepare("PRAGMA table_info(" + safeTableName(table.name) + ")").all();
+  const sourceColumns = Array.isArray(sourceResult?.results) ? sourceResult.results : [];
+  const destinationColumns = await tursoRows(env, "PRAGMA table_info(" + safeTableName(table.name) + ")");
+  const summarize = rows => rows.map(row => ({
+    name: String(row.name || ""),
+    type: String(row.type || "").trim().toUpperCase(),
+    notnull: Number(row.notnull) || 0,
+    pk: Number(row.pk) || 0
+  }));
+  if (!sourceColumns.length || JSON.stringify(summarize(sourceColumns)) !== JSON.stringify(summarize(destinationColumns))) {
+    throw new Error("Turso schema verification failed for " + table.name);
+  }
+}
+
+async function verifyTablesEmpty(env, tables, seededTables) {
+  const expected = new Set(seededTables);
+  for (const table of tables) {
+    const row = (await tursoRows(env, "SELECT COUNT(*) AS row_count FROM " + safeTableName(table.name)))[0];
+    const actual = Number(row?.row_count) || 0;
+    const target = expected.has(table.name) ? 1 : 0;
+    if (actual !== target) throw new Error("Unexpected initial row count for " + table.name);
+  }
 }
 
 function json(data, status = 200) {
@@ -198,11 +247,28 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     (left.source + "." + left.name).localeCompare(right.source + "." + right.name)
   );
   if (!tables.length) return { ok: false, status: "blocked", reason: "no_market_schema_found" };
+  const schemasByName = new Map();
+  for (const table of tables) {
+    const previous = schemasByName.get(table.name);
+    if (previous && previous !== table.createSql) {
+      return { ok: false, status: "blocked", reason: "duplicate_table_schema_conflict", table: table.name };
+    }
+    schemasByName.set(table.name, table.createSql);
+  }
 
   const now = new Date().toISOString();
   const tableNames = tables.map(table => table.source + "." + table.name);
   try {
     await ensureProgressSchema(env);
+    await tursoExec(env,
+      "INSERT INTO " + PROGRESS_TABLE +
+      "(id,status,tables_json,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error,started_at,updated_at,cleanup_status,cleanup_at) " +
+      "VALUES(1,'resetting',?,0,0,0,0,NULL,NULL,?,?, 'pending',NULL) " +
+      "ON CONFLICT(id) DO UPDATE SET status='resetting',tables_json=excluded.tables_json,table_index=0,last_rowid=0," +
+      "migrated_rows=0,completed_tables=0,current_table=NULL,last_error=NULL,started_at=excluded.started_at,updated_at=excluded.updated_at," +
+      "cleanup_status='pending',cleanup_at=NULL",
+      [JSON.stringify(tableNames), now, now]
+    );
 
     // Drop all prior market-prefixed tables except this migration ledger.
     const existing = await tursoRows(env,
@@ -262,41 +328,31 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       "ON CONFLICT(id) DO UPDATE SET next_allowed_at=0"
     );
 
-    // This status flips the active database adapter from D1 to Turso.
+    // Verify every copied table definition before cutover.
+    for (const table of tables) {
+      const sourceDb = table.source === "admin" ? env.KURO_ADMIN_DB : env.KURO_BACKEND_DB;
+      await verifyTableSchema(env, sourceDb, table);
+    }
+    await verifyTablesEmpty(env, tables, new Set([
+      "market_shared_state",
+      "market_bot_settings",
+      "market_ai_company_settings",
+      "market_supply_review_control"
+    ]));
+
+    // This status flips the active database adapter from D1 to Turso only after schema verification.
     await tursoExec(env,
       "INSERT INTO " + PROGRESS_TABLE +
-      "(id,status,tables_json,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error,started_at,updated_at) " +
-      "VALUES(1,'verified',?, ?,0,0,?,NULL,NULL,?,?) " +
+      "(id,status,tables_json,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error,started_at,updated_at,cleanup_status,cleanup_at) " +
+      "VALUES(1,'verified',?, ?,0,0,?,NULL,NULL,?,?,'pending',NULL) " +
       "ON CONFLICT(id) DO UPDATE SET status='verified',tables_json=excluded.tables_json,table_index=excluded.table_index," +
-      "last_rowid=0,migrated_rows=0,completed_tables=excluded.completed_tables,current_table=NULL,last_error=NULL,updated_at=excluded.updated_at",
+      "last_rowid=0,migrated_rows=0,completed_tables=excluded.completed_tables,current_table=NULL,last_error=NULL," +
+      "updated_at=excluded.updated_at,cleanup_status='pending',cleanup_at=NULL",
       [JSON.stringify(tableNames), tables.length, tables.length, now, now]
     );
 
-    // Only after the new Turso schema is active, purge the old market rows from D1.
-    // Do not delete admin_users, Supabase Auth users, KUROLAB profiles, or other products.
-    const sourceCleanup = {};
-    for (const [sourceName, sourceDb, sourceRows] of [
-      ["backend", env.KURO_BACKEND_DB, backendTables],
-      ["admin", env.KURO_ADMIN_DB, adminTables]
-    ]) {
-      try {
-        const statements = sourceRows.map(table => sourceDb.prepare("DELETE FROM " + safeTableName(table.name)));
-        const results = statements.length ? await sourceDb.batch(statements) : [];
-        sourceCleanup[sourceName] = {
-          tables: sourceRows.length,
-          deletedRows: (Array.isArray(results) ? results : []).reduce((sum, result) =>
-            sum + (Number(result?.meta?.changes) || 0), 0),
-          cleared: true
-        };
-      } catch (cleanupError) {
-        sourceCleanup[sourceName] = {
-          tables: sourceRows.length,
-          cleared: false,
-          error: String(cleanupError?.message || cleanupError).slice(0, 180)
-        };
-      }
-    }
-
+    // Keep D1 intact during cutover and functional testing. Its rows are removed only
+    // by the separate cleanup action after backup confirmation and explicit approval.
     return {
       ok: true,
       status: "verified",
@@ -304,13 +360,75 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       migratedRows: 0,
       completedTables: tables.length,
       totalTables: tables.length,
-      sourceCleanup
+      d1Cleanup: "pending"
     };
   } catch (error) {
     const message = String(error?.message || error).slice(0, 220);
     console.error("[KURO MARKET TURSO RESET]", message);
+    try { await updateProgress(env, { status: "reset_failed", lastError: message }); } catch (_) {}
     return { ok: false, status: "reset_failed", error: message };
   }
+}
+
+export async function cleanupKuroMarketD1AfterCutover(env) {
+  if (!env?.KURO_BACKEND_DB || !env?.KURO_ADMIN_DB) {
+    return { ok: false, status: "blocked", reason: "source_database_unavailable" };
+  }
+  if (env?.KURO_MARKET_D1_BACKUP_CONFIRMED !== "true") {
+    return { ok: false, status: "blocked", reason: "d1_backup_not_confirmed" };
+  }
+  if (env?.KURO_MARKET_D1_CLEANUP_APPROVED !== "true") {
+    return { ok: false, status: "blocked", reason: "d1_cleanup_not_approved" };
+  }
+  const progress = await readProgress(env);
+  if (progress.status !== "verified") {
+    return { ok: false, status: "blocked", reason: "turso_cutover_not_verified" };
+  }
+  if (progress.cleanupStatus === "completed") {
+    return { ok: true, status: "completed", skipped: true, sourceCleanup: {} };
+  }
+
+  const sourceCleanup = {};
+  for (const [sourceName, sourceDb] of [
+    ["backend", env.KURO_BACKEND_DB],
+    ["admin", env.KURO_ADMIN_DB]
+  ]) {
+    try {
+      const rows = await sourceTables(sourceDb, sourceName, { includeSnapshot: true });
+      const statements = rows.map(table => sourceDb.prepare("DELETE FROM " + safeTableName(table.name)));
+      if (statements.length) await sourceDb.batch(statements);
+      let remainingRows = 0;
+      for (const table of rows) {
+        const count = await sourceDb.prepare("SELECT COUNT(*) AS row_count FROM " + safeTableName(table.name)).first();
+        remainingRows += Number(count?.row_count) || 0;
+      }
+      sourceCleanup[sourceName] = {
+        tables: rows.length,
+        remainingRows,
+        cleared: remainingRows === 0
+      };
+    } catch (error) {
+      sourceCleanup[sourceName] = {
+        tables: 0,
+        cleared: false,
+        error: String(error?.message || error).slice(0, 180)
+      };
+    }
+  }
+
+  const complete = Object.values(sourceCleanup).every(result => result.cleared === true);
+  const partial = Object.values(sourceCleanup).some(result => result.cleared === true);
+  const cleanupStatus = complete ? "completed" : partial ? "partial" : "failed";
+  const cleanupAt = complete ? new Date().toISOString() : null;
+  await tursoExec(env,
+    "UPDATE " + PROGRESS_TABLE + " SET cleanup_status=?,cleanup_at=?,updated_at=? WHERE id=1",
+    [cleanupStatus, cleanupAt, new Date().toISOString()]
+  );
+  return {
+    ok: complete,
+    status: cleanupStatus,
+    sourceCleanup
+  };
 }
 
 export async function handleKuroMarketTursoMigrationAdmin(request, env) {
@@ -318,10 +436,26 @@ export async function handleKuroMarketTursoMigrationAdmin(request, env) {
   const denied = await requireMarketAdmin(request, env);
   if (denied) return denied;
   try {
-    if (request.method === "GET") return json({ ok: true, migration: await readProgress(env) });
+    if (request.method === "GET") {
+      return json({
+        ok: true,
+        migration: await readProgress(env),
+        cleanup: {
+          backupConfirmed: env?.KURO_MARKET_D1_BACKUP_CONFIRMED === "true",
+          approved: env?.KURO_MARKET_D1_CLEANUP_APPROVED === "true",
+          available: env?.KURO_MARKET_D1_BACKUP_CONFIRMED === "true" &&
+            env?.KURO_MARKET_D1_CLEANUP_APPROVED === "true"
+        }
+      });
+    }
     const body = await request.json().catch(() => ({}));
-    if (!["run", "reset", "initialize"].includes(String(body?.action || ""))) return json({ error: "unsupported_action" }, 400);
-    const forceReset = ["reset", "initialize"].includes(String(body?.action || ""));
+    const action = String(body?.action || "");
+    if (action === "cleanup") {
+      const result = await cleanupKuroMarketD1AfterCutover(env);
+      return json({ ok: result.ok, result, migration: await readProgress(env) }, result.ok ? 200 : 409);
+    }
+    if (!["run", "reset", "initialize"].includes(action)) return json({ error: "unsupported_action" }, 400);
+    const forceReset = ["reset", "initialize"].includes(action);
     const result = await runKuroMarketTursoMigration(env, { forceReset });
     return json({ ok: true, result, migration: await readProgress(env) });
   } catch (error) {
