@@ -1551,7 +1551,7 @@ async function checkAdmin(user){
  if(sessionError)throw sessionError;
  const accessToken=sessionData.session?.access_token;
  if(!accessToken||sessionData.session?.user?.id!==user.id)throw new Error("ログイン状態を確認できません。再ログインしてください。");
- const response=await fetch("/api/kuro-d1/admin-check",{
+ const response=await fetch("https://api.kurogame.cc.cd/api/kuro-d1/admin-check",{
   method:"GET",
   headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},
   credentials:"same-origin",
@@ -2804,7 +2804,7 @@ async function opsAdminContentInvoke(body){
  if(!accessToken)throw new Error("管理者ログインが必要です。再ログインしてください。");
  let response;
  try{
-  response=await fetch("/api/kuro-d1/admin-content",{
+  response=await fetch("https://api.kurogame.cc.cd/api/kuro-d1/admin-content",{
    method:"POST",credentials:"same-origin",cache:"no-store",
    headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
    body:JSON.stringify(body)
@@ -2825,7 +2825,7 @@ async function opsEconomyAdminInvoke(body){
  if(!accessToken)throw new Error("管理者ログインが必要です。再ログインしてください。");
  let response;
  try{
-  response=await fetch("/api/kuro-economy/admin",{
+  response=await fetch("https://api.kurogame.cc.cd/api/kuro-economy/admin",{
    method:"POST",credentials:"same-origin",cache:"no-store",
    headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
    body:JSON.stringify(body)
