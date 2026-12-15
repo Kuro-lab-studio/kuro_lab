@@ -12,7 +12,7 @@ import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMark
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
 import { handleKuroMarketSupplyReviewQueue } from "./market-supply-review-queue.js";
-import { handleKuroMarketTursoMigrationAdmin, runKuroMarketTursoMigration } from "./market-turso-migration.js";
+import { handleKuroMarketTursoMigrationAdmin } from "./market-turso-migration.js";
 export { KuroMarketRealtime } from "./kuro-market-realtime.js";
 import { handleKuroD1AdminContent } from "./kuro-admin-content-d1.js";
 import { handleKuroD1PortalAnnouncements } from "./kuro-portal-announcements-d1.js";
@@ -6333,17 +6333,9 @@ export default {
         let maintenance = { skipped: !isHourlyMaintenance };
         let marketNews = { skipped: !isHourlyMaintenance };
 
-        // Warm-copy market data while D1 remains live. The final pass pauses market
-        // requests briefly, recopies the latest source rows, verifies content and then cuts over.
-        if (env?.KURO_MARKET_TURSO_MIGRATION === "true" && controller?.cron === "* * * * *") {
-          try {
-            const migration = await runKuroMarketTursoMigration(env);
-            if (migration?.status) console.log("KURO MARKET Turso migration", migration.status, migration.processedRows || 0);
-          } catch (migrationError) {
-            console.error("KURO MARKET Turso migration failed", String(migrationError?.message || migrationError).slice(0, 180));
-          }
-        }
-
+        // KURO MARKET reset/cutover is manual and admin-authorized only.
+        // No background migration may copy or erase business rows.
+        
         // Keep expiry/retention sweeps out of the per-minute AI scheduler.
         // Hourly maintenance preserves cleanup while avoiding repeated full-table scans.
         if (isHourlyMaintenance) {
