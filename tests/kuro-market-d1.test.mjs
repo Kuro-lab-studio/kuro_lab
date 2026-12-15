@@ -125,7 +125,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
     }
   };
 }
-async function withAuthFetch(run) {
+async function withAuthFetch(run, { adminRole = "admin" } = {}) {
   const previous = globalThis.fetch;
   globalThis.fetch = async input => {
     const url = String(input?.url || input);
@@ -134,6 +134,11 @@ async function withAuthFetch(run) {
     }
     if (url.includes("/rest/v1/account_suspensions?")) {
       return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("/functions/v1/admin-console")) {
+      return new Response(JSON.stringify({
+        isAdmin: true, userId: USER_ID, role: adminRole, source: "supabase"
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     throw new Error("Unexpected fetch: " + url);
   };
@@ -632,16 +637,16 @@ test("market admin can publish the first quote for an unpriced company", async (
   });
 });
 
-test("market admin endpoints reject support/moderator roles", async () => {
-  await withAuthFetch(async () => {
-    for (const role of ["support", "moderator"]) {
-      const db = fakeDb({ role });
+test("market admin endpoints reject support/moderator roles from Supabase admin_users", async () => {
+  for (const role of ["support", "moderator"]) {
+    await withAuthFetch(async () => {
+      const db = fakeDb();
       const response = await handleKuroMarketRequest(request("/api/kuro-market/admin"), {
         KURO_BACKEND_DB: db, KURO_ADMIN_DB: db
       });
       assert.equal(response.status, 403);
-    }
-  });
+    }, { adminRole: role });
+  }
 });
 
 test("market trades reject invalid symbols and insufficient balances without D1 writes", async () => {
