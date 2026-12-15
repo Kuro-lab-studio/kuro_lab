@@ -479,6 +479,10 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
   if (env?.KURO_MARKET_TURSO_PUBLIC_TOKEN_REVOKED !== "true") {
     return { ok: false, status: "blocked", reason: "public_token_revocation_not_confirmed" };
   }
+  const priorProgress = await readProgress(env);
+  if (String(priorProgress?.status || "") === "verified" && options?.forceReset !== true) {
+    return { skipped: true, status: "verified" };
+  }
 
   const backendTables = await sourceTables(env.KURO_BACKEND_DB, "backend");
   const adminTables = await sourceTables(env.KURO_ADMIN_DB, "admin");
@@ -572,13 +576,22 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       ["backend", env.KURO_BACKEND_DB, backendTables],
       ["admin", env.KURO_ADMIN_DB, adminTables]
     ]) {
-      const statements = sourceRows.map(table => sourceDb.prepare("DELETE FROM " + safeTableName(table.name)));
-      const results = statements.length ? await sourceDb.batch(statements) : [];
-      sourceCleanup[sourceName] = {
-        tables: sourceRows.length,
-        deletedRows: (Array.isArray(results) ? results : []).reduce((sum, result) =>
-          sum + (Number(result?.meta?.changes) || 0), 0)
-      };
+      try {
+        const statements = sourceRows.map(table => sourceDb.prepare("DELETE FROM " + safeTableName(table.name)));
+        const results = statements.length ? await sourceDb.batch(statements) : [];
+        sourceCleanup[sourceName] = {
+          tables: sourceRows.length,
+          deletedRows: (Array.isArray(results) ? results : []).reduce((sum, result) =>
+            sum + (Number(result?.meta?.changes) || 0), 0),
+          cleared: true
+        };
+      } catch (cleanupError) {
+        sourceCleanup[sourceName] = {
+          tables: sourceRows.length,
+          cleared: false,
+          error: String(cleanupError?.message || cleanupError).slice(0, 180)
+        };
+      }
     }
 
     return {
@@ -641,7 +654,8 @@ export async function handleKuroMarketTursoMigrationAdmin(request, env) {
     if (request.method === "GET") return json({ ok: true, migration: await readProgress(env) });
     const body = await request.json().catch(() => ({}));
     if (!["run", "reset", "initialize"].includes(String(body?.action || ""))) return json({ error: "unsupported_action" }, 400);
-    const result = await runKuroMarketTursoMigration(env);
+    const forceReset = ["reset", "initialize"].includes(String(body?.action || ""));
+    const result = await runKuroMarketTursoMigration(env, { forceReset });
     return json({ ok: true, result, migration: await readProgress(env) });
   } catch (error) {
     console.error("[KURO MARKET TURSO MIGRATION]", String(error?.message || error).slice(0, 180));
