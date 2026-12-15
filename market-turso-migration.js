@@ -164,6 +164,7 @@ async function readProgress(env) {
     completedTables: Number(row.completed_tables) || 0,
     totalTables: Array.isArray(tables) ? tables.length : 0,
     migratedRows: Number(row.migrated_rows) || 0,
+    seededRows: Object.values(MARKET_TURSO_SEEDED_ROW_COUNTS).reduce((sum, count) => sum + Number(count || 0), 0),
     currentTable: row.current_table || null,
     lastError: row.last_error || null,
     startedAt: row.started_at || null,
@@ -315,19 +316,12 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     return { skipped: true, status: priorProgress.status };
   }
 
-  const backendTables = await sourceTables(env.KURO_BACKEND_DB, "backend");
-  const adminTables = await sourceTables(env.KURO_ADMIN_DB, "admin");
-  const canonicalNames = new Set(MARKET_TURSO_SYSTEM_SCHEMA.map(table => table.name));
-  const discoveredTables = [...backendTables, ...adminTables].filter(table => !canonicalNames.has(table.name));
-  const embeddedTables = MARKET_TURSO_SYSTEM_SCHEMA.map(table => ({
+  const tables = MARKET_TURSO_SYSTEM_SCHEMA.map(table => ({
     source: "system",
     name: table.name,
     createSql: table.createSql,
     indexes: Array.isArray(table.indexes) ? table.indexes : []
-  }));
-  const tables = [...discoveredTables, ...embeddedTables].sort((left, right) =>
-    (left.source + "." + left.name).localeCompare(right.source + "." + right.name)
-  );
+  })).sort((left, right) => left.name.localeCompare(right.name));
   if (!tables.length) return { ok: false, status: "blocked", reason: "no_market_schema_found" };
   const schemasByName = new Map();
   for (const table of tables) {
@@ -589,31 +583,39 @@ export async function cleanupKuroMarketD1AfterCutover(env) {
   }
 
   const sourceCleanup = {};
+  const knownMarketTables = [
+    ...MARKET_TURSO_SYSTEM_SCHEMA.map(table => table.name),
+    "market_public_snapshot"
+  ];
   for (const [sourceName, sourceDb] of [
     ["backend", env.KURO_BACKEND_DB],
     ["admin", env.KURO_ADMIN_DB]
   ]) {
-    try {
-      const rows = await sourceTables(sourceDb, sourceName, { includeSnapshot: true });
-      const statements = rows.map(table => sourceDb.prepare("DELETE FROM " + safeTableName(table.name)));
-      if (statements.length) await sourceDb.batch(statements);
-      let remainingRows = 0;
-      for (const table of rows) {
-        const count = await sourceDb.prepare("SELECT COUNT(*) AS row_count FROM " + safeTableName(table.name)).first();
-        remainingRows += Number(count?.row_count) || 0;
+    let deletedRows = 0;
+    let existingTables = 0;
+    let missingTables = 0;
+    const failures = [];
+    for (const name of knownMarketTables) {
+      try {
+        const result = await sourceDb.prepare("DELETE FROM " + safeTableName(name)).run();
+        existingTables += 1;
+        deletedRows += Number(result?.meta?.changes) || 0;
+      } catch (error) {
+        const message = String(error?.message || error);
+        if (/no such table|does not exist/i.test(message)) {
+          missingTables += 1;
+          continue;
+        }
+        failures.push(name + ": " + message.slice(0, 120));
       }
-      sourceCleanup[sourceName] = {
-        tables: rows.length,
-        remainingRows,
-        cleared: remainingRows === 0
-      };
-    } catch (error) {
-      sourceCleanup[sourceName] = {
-        tables: 0,
-        cleared: false,
-        error: String(error?.message || error).slice(0, 180)
-      };
     }
+    sourceCleanup[sourceName] = {
+      tables: existingTables,
+      missingTables,
+      deletedRows,
+      cleared: failures.length === 0,
+      ...(failures.length ? { errors: failures.slice(0, 5) } : {})
+    };
   }
 
   const complete = Object.values(sourceCleanup).every(result => result.cleared === true);
