@@ -5683,7 +5683,8 @@ export default {
       const response = await handleKuroMarketTursoMigrationAdmin(request, env);
       if (request.method === "POST" && response.ok) {
         const payload = await response.clone().json().catch(() => null);
-        if (payload?.migration?.status === "verified" && payload?.result?.ok === true) {
+        if (payload?.result?.mode === "schema_only_reset" &&
+            payload?.migration?.status === "verified" && payload?.result?.ok === true) {
           queueKuroMarketPublicSnapshot(ctx, env);
         }
       }
