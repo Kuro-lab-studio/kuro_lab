@@ -1,4 +1,4 @@
-import { handleKuroD1AdminCheck } from "./kuro-security-d1.js";
+import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
 
 const PROGRESS_TABLE = "market_turso_migration_progress";
 
@@ -156,17 +156,9 @@ function json(data, status = 200) {
   });
 }
 
-async function requireMarketAdmin(request, env) {
-  const checkRequest = new Request(request.url, { method: "GET", headers: request.headers });
-  const checked = await handleKuroD1AdminCheck(checkRequest, env);
-  if (!checked.ok) return checked;
-  const auth = await checked.json().catch(() => null);
-  const userId = String(auth?.userId || auth?.user?.id || "");
-  const roleRow = userId && env?.KURO_ADMIN_DB
-    ? await env.KURO_ADMIN_DB.prepare("SELECT role FROM admin_users WHERE user_id=? LIMIT 1").bind(userId).first()
-    : null;
-  const level = ({ support: 1, moderator: 2, admin: 3, owner: 4 })[String(roleRow?.role || auth?.role || "").toLowerCase()] || 0;
-  if (!userId || level < 3) return json({ error: "forbidden" }, 403);
+async function requireMarketAdmin(request) {
+  const access = await verifyKuroMarketAdmin(request);
+  if (!access.ok) return json({ error: access.error }, access.status);
   return null;
 }
 
