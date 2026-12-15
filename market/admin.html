@@ -268,7 +268,8 @@ const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(v>=0?'+'
 const pct=c=>c&&Number(c.p)>0&&Number(c.o)>0?(Number(c.p)/Number(c.o)-1)*100:null;
 const val=id=>$(id).value,num=id=>+$(id).value,txt=id=>$(id).value.trim();
 let S=null,tab='dash',marketAccounts=[],marketAudit=[],marketTargetUserId='',marketStateVersion=1,marketAccountVersion=1;
-let marketTursoMigrationStatus={status:'未確認',migratedRows:0,completedTables:0,totalTables:0};
+let marketTursoMigrationStatus={status:'未確認',migratedRows:0,completedTables:0,totalTables:0,cleanupStatus:'pending'};
+let marketTursoCleanupAccess={backupConfirmed:false,approved:false,available:false};
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
 let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,maxEvaluationsPerTick:250},summary:{},strategyStats:[],batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
@@ -648,12 +649,16 @@ sys(){const s=S;
  return`<div class="grid g2"><div class="card"><h2>バックアップ</h2><div class="body"><button class="btn" onclick="exportData()">データを書き出す（JSON）</button>
  <div style="margin:16px 0 6px;font-size:12px;color:var(--sub)">バックアップから復元（現在のデータは上書きされます）</div><input type="file" id="imp" accept="application/json,.json" onchange="importData(this)"></div></div>
  <div class="card"><h2>管理者パスコード</h2><div class="body"><div class="frm">${field('新しいパスコード（4文字以上）','<input id="npw" type="password" autocomplete="off">')}<button class="btn" onclick="changePw()">変更</button></div></div></div></div>
- <div class="card mt"><h2>Turso市場データの初期化</h2><div class="body">
- <p class="note" style="margin:0 0 12px">Supabaseのadmin/owner権限で本人確認してから実行します。旧市場データは移行せず、空のKURO MARKETとして開始します。</p>
- <p>初期化状態：<strong>${esc(marketTursoMigrationStatus.status||'未確認')}</strong></p>
- <p class="note">完了テーブル：${Number(marketTursoMigrationStatus.completedTables)||0} / ${Number(marketTursoMigrationStatus.totalTables)||0} ／ 移行行数：${Number(marketTursoMigrationStatus.migratedRows)||0}</p>
+ <div class="card mt"><h2>Tursoへの切り替え・旧D1整理</h2><div class="body">
+ <p class="note" style="margin:0 0 12px">既存のSupabase admin/owner権限で本人確認します。企業・株式・残高・取引などの古い業務データはコピーせず、空のTurso DBを構築します。</p>
+ <p>新環境：<strong>${esc(marketTursoMigrationStatus.status||'未確認')}</strong></p>
+ <p class="note">スキーマ確認：${Number(marketTursoMigrationStatus.completedTables)||0} / ${Number(marketTursoMigrationStatus.totalTables)||0} テーブル ／ データ移行：${Number(marketTursoMigrationStatus.migratedRows)||0} 行</p>
+ <p>旧D1業務データ：<strong>${esc(marketTursoMigrationStatus.cleanupStatus||'pending')}</strong></p>
+ <p class="note">初期化直後は旧D1データを残します。ログイン・新規Market口座・企業設立・株式発行・売買・権限・AI処理の動作確認と、D1バックアップ確認の後にだけ削除します。</p>
+ <p class="note">バックアップ確認：${marketTursoCleanupAccess.backupConfirmed?'済み':'未確認'} ／ 最終削除承認：${marketTursoCleanupAccess.approved?'済み':'未承認'}</p>
  ${marketTursoMigrationStatus.error?'<p class="note" style="color:var(--down)">'+esc(marketTursoMigrationStatus.error)+'</p>':''}
- <button class="btn r" onclick="initializeKuroMarketTurso()">KURO MARKETを初期化する</button>
+ <button class="btn r" onclick="initializeKuroMarketTurso()">Tursoを空の状態で構築・切り替え</button>
+ ${marketTursoCleanupAccess.available&&marketTursoMigrationStatus.status==='verified'&&marketTursoMigrationStatus.cleanupStatus!=='completed'?'<button class="btn r" onclick="cleanupKuroMarketOldD1Data()">旧D1業務データを最終削除</button>':''}
  <button class="btn o" onclick="loadKuroMarketTursoStatus()">状態を再確認</button>
  </div></div>
  <div class="card mt"><h2>操作ログ（直近${s.log.length}件）<button class="btn sm o" onclick="clearLog()" ${s.log.length?'':'disabled'}>ログを消去</button></h2><div class="scroll"><table><thead><tr><th class="l">日時</th><th class="l">内容</th></tr></thead><tbody>${trow(s.log.map(l=>`<tr><td class="l">${esc(l.t)}</td><td class="l" style="white-space:normal">${esc(l.a)}</td></tr>`).join(''),2,'操作ログはありません')}</tbody></table></div></div>`}};
@@ -964,10 +969,45 @@ async function loadKuroMarketTursoStatus(){
  try{
   const result=await window.marketAdminApi('GET',null,null,'/api/kuro-market/turso-migration');
   marketTursoMigrationStatus=result.migration||marketTursoMigrationStatus;
+  marketTursoCleanupAccess=result.cleanup||marketTursoCleanupAccess;
  }catch(error){
   marketTursoMigrationStatus={...marketTursoMigrationStatus,error:error?.message||'状態を確認できませんでした'};
  }
  if(tab==='sys')render();
+}
+async function cleanupKuroMarketOldD1Data(){
+ if(!need())return;
+ if(!marketTursoCleanupAccess.available){
+  toast('旧D1データの削除には、バックアップ確認とCloudflare側の最終承認が必要です。',1);
+  return;
+ }
+ const confirmed=await ask({
+  title:'旧D1のKURO MARKETデータを削除します',
+  danger:true,
+  word:'旧D1削除',
+  ok:'旧D1データを削除する',
+  lines:[
+   'Tursoの初期化と切り替え後の動作確認が完了していることを確認してください。',
+   'バックアップが復元可能であることを確認済みの状態です。',
+   'Cloudflare D1内の market_* テーブルの行データだけを削除します。テーブル構造は残します。',
+   'Supabase Auth、profiles、follows、admin_users、ほかのKUROLABデータは削除しません。',
+   'この操作後、旧D1データへ戻すことはできません。'
+  ]
+ });
+ if(!confirmed)return;
+ try{
+  const result=await window.marketAdminApi('POST',{action:'cleanup'},null,'/api/kuro-market/turso-migration');
+  if(result?.result?.status!=='completed'||result?.migration?.cleanupStatus!=='completed'){
+   throw new Error(result?.result?.status||'旧D1データの削除を完了できませんでした。');
+  }
+  marketTursoMigrationStatus=result.migration;
+  await loadKuroMarketTursoStatus();
+  render();
+  toast('旧D1のKURO MARKET業務データを削除しました。');
+ }catch(error){
+  toast(error?.message||'旧D1データの削除に失敗しました。',1);
+  await loadKuroMarketTursoStatus();
+ }
 }
 async function initializeKuroMarketTurso(){
  if(!need())return;
@@ -978,7 +1018,7 @@ async function initializeKuroMarketTurso(){
   ok:'市場データを初期化する',
   lines:[
    'Tursoの市場DBを現行スキーマだけで作り直します。旧企業・株式・残高・保有資産・注文・取引履歴・BOT/AI企業データは引き継ぎません。',
-   'Cloudflare D1に残る market_* データも削除します。',
+   'Cloudflare D1の旧 market_* データはこの段階では削除せず、動作テストとバックアップ確認が終わるまで保持します。',
    'KUROLABのSupabase Authアカウント、共有プロフィール、フォロー関係、admin_usersの管理者権限は削除しません。',
    '初期化後、新規に作成されるMarket口座には現在の初期残高設定が適用されます。'
   ]
@@ -997,8 +1037,8 @@ async function initializeKuroMarketTurso(){
   const cleanup=result.result?.sourceCleanup||{};
   const failed=Object.entries(cleanup).filter(([,value])=>value?.cleared!==true);
   toast(failed.length
-   ?'Turso初期化は完了しましたが、D1旧データの一部削除に失敗しました。状態を確認してください。'
-   :'KURO MARKETを初期化しました（市場データの移行件数 0 件）',failed.length>0);
+   ?'Tursoの空DB構築は完了しました。旧D1データは保持されています。'
+   :'Tursoの空DB構築が完了しました（データ移行 0 件）。旧D1データはまだ保持されています。',false);
   await loadKuroMarketTursoStatus();
  }catch(error){
   toast(error?.message||'KURO MARKETの初期化に失敗しました',1);
