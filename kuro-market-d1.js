@@ -7,6 +7,7 @@ const MARKET_TICK_MS = 3000;
 const MARKET_LIMIT = 0.2;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
+import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
 const ALLOWED_ORIGINS = new Set([
   "https://kurolab.cc.cd", "https://www.kurolab.cc.cd", "https://admin.kurolab.cc.cd"
 ]);
@@ -208,11 +209,11 @@ async function authenticate(request, env, { optional = false } = {}) {
 }
 async function requireMarketAdmin(request, env) {
   const auth = await authenticate(request, env);
-  const adminDb = env?.KURO_ADMIN_DB;
-  if (!adminDb) throw Object.assign(new Error("管理者権限データベースに接続できません。"), { status: 503 });
-  const role = await adminDb.prepare("SELECT user_id,role FROM admin_users WHERE user_id=? LIMIT 1").bind(auth.user.id).first();
-  const level = ({ support: 1, moderator: 2, admin: 3, owner: 4 })[String(role?.role || "").toLowerCase()] || 0;
-  if (level < 3) throw Object.assign(new Error("KURO MARKETの管理権限がありません。"), { status: 403 });
+  const access = await verifyKuroMarketAdmin(request);
+  if (!access.ok) throw Object.assign(new Error(access.error), { status: access.status });
+  if (access.userId !== auth.user.id) {
+    throw Object.assign(new Error("Supabaseのログインアカウントが一致しません。"), { status: 403 });
+  }
   return auth;
 }
 async function getSharedRow(db) {
