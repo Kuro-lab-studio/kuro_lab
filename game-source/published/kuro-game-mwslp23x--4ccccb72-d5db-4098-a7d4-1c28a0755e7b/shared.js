@@ -409,13 +409,8 @@ async function sevensRequest(action,params){
     'Authorization':'Bearer '+session.accessToken
   };
   var body=JSON.stringify(Object.assign({action:action,gameId:SEVENS_GAME_ID},params||{}));
-  var response;
-  if(session.useCloudflareProxy){
-    response=await sevensCloudflareRequest(path,headers,body);
-  }else{
-    var fetched=await fetch(SEVENS_API_URL+path,{method:'POST',headers:headers,body:body});
-    response={status:fetched.status,text:await fetched.text()};
-  }
+  if(!session.useCloudflareProxy)throw new Error('安全なCloudflare中継を確認できません。ゲームを再起動してください。');
+  var response=await sevensCloudflareRequest(path,headers,body);
   var data;
   try{data=JSON.parse(response.text);}
   catch(_){throw new Error('KUROGAMES ONLINEから正しい応答を受け取れませんでした。');}
@@ -438,10 +433,6 @@ function sevensCleanupRoomOnPageHide(event){
         requestId:'kuro-online-exit-'+Date.now().toString(36)+'-'+(++SEVENS_REQUEST_SEQ),
         path:path,method:'POST',headers:headers,bodyBase64:sevensEncodeBase64(body)
       },'*');
-    }catch(e){}
-  }else{
-    try{
-      fetch(SEVENS_API_URL+path,{method:'POST',headers:headers,body:body,keepalive:true}).catch(function(){});
     }catch(e){}
   }
 }
