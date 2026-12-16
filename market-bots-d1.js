@@ -15,7 +15,7 @@ const ORIGINS = new Set([
 // One aggregate market participant represents the previous 10,000-person pool.
 // Only the aggregate portfolio and per-symbol fills are persisted.
 export const MARKET_BOT_VIRTUAL_POPULATION = 10000;
-export const MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK = 100;
+export const MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK = 250;
 const MARKET_BOT_INITIAL_CASH = 125000000;
 const MARKET_BOT_ID = "kuro-market-aggregate";
 const MARKET_BOT_NAME = "統合市場BOT";
