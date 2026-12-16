@@ -1925,7 +1925,7 @@ window.kuroGamesAvatarDisplayUrl=kuroGamesAvatarDisplayUrl;
    const gateResponse=await fetch("https://api.kurogame.cc.cd/api/kuro-auth/gate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({operation:"issue",authAction,identity:username})});
    const gatePayload=await gateResponse.json().catch(()=>({}));
    if(!gateResponse.ok||!gatePayload.success||!gatePayload.token)throw new Error(gatePayload.message||"認証保護サービスで確認できませんでした。再度お試しください。");
-   const {data,error}=await window.kuroGamesDB.functions.invoke("username-auth",{body:{action:authAction,identity:username,username,email:mode==="signup"?email:undefined,password:pass,gateToken:gatePayload.token}});
+   const {data,error}=await window.kuroGamesDB.functions.invoke("username-auth",{body:{action:authAction,identity:username,username,email:mode==="signup"?email:undefined,password:pass,gateToken:gatePayload.token,clientApp:"kuro-lab"}});
    if(error){
     let message=data?.error||error.message||"認証に失敗しました。";
     try{if(error.context&&typeof error.context.clone==="function"){const detail=await error.context.clone().json();if(detail?.error)message=detail.error;}}catch(_){}

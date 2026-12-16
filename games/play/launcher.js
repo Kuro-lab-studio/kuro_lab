@@ -896,7 +896,7 @@ function kuroGameAvatarDisplayUrl(value){
   const response=await kuroCloudflareFetch("https://cprvpphlfpmiegjiutjn.supabase.co/functions/v1/username-auth",{
    method:"POST",
    headers:{"Content-Type":"application/json","apikey":"sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn"},
-   body:JSON.stringify({action,identity:username,username,email:email||undefined,password:pass,gateToken:gatePayload.token})
+   body:JSON.stringify({action,identity:username,username,email:email||undefined,password:pass,gateToken:gatePayload.token,clientApp:"kuro-lab"})
   });
   let payload={};try{payload=await response.json();}catch(_){}
   if(!response.ok||!payload.session)throw new Error(payload.error||"KURO共通アカウントの認証に失敗しました。");

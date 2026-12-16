@@ -6,6 +6,7 @@ const ALLOWED_ORIGINS = new Set([
   "https://www.kurogame.cc.cd"
 ]);
 const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,24}$/;
+const KURO_ID_PATTERN = /^KURO-[A-Z0-9]{16}$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const AUTH_ACTIONS = new Set(["login","register"]);
 const WINDOW_MS = 10 * 60 * 1000;
@@ -58,16 +59,19 @@ export async function handleKuroAuthGate(request,env) {
   const operation=String(body.operation||"");
   const authAction=String(body.authAction||"");
   const identity=String(body.identity||body.username||"").trim();
-  const normalizedIdentity=identity.toLowerCase();
   const validUsername=USERNAME_PATTERN.test(identity);
   const validEmail=EMAIL_PATTERN.test(identity)&&identity.length<=254;
-  if(!AUTH_ACTIONS.has(authAction)||!(validUsername||(authAction==="login"&&validEmail))) {
+  const validKuroId=authAction==="login"&&KURO_ID_PATTERN.test(identity);
+  if(!AUTH_ACTIONS.has(authAction)||!(validUsername||(authAction==="login"&&validEmail)||validKuroId)) {
     return json({success:false,error:"invalid_auth_gate_request"},400,origin);
   }
   const database=env?.KURO_BACKEND_DB;
   if(!database) return json({success:false,error:"auth_gate_unavailable"},503,origin);
 
   try {
+    const normalizedIdentity=validKuroId
+      ?"kuroid_"+(await sha256("kuro-auth-kuro-id:"+identity.toUpperCase())).slice(0,16)
+      :identity.toLowerCase();
     const usernameHash=await sha256("kuro-auth-username:"+normalizedIdentity);
     if(operation==="issue") {
       if(!ALLOWED_ORIGINS.has(origin)) return json({success:false,error:"origin_not_allowed"},403,origin);

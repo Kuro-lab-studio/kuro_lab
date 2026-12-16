@@ -719,7 +719,7 @@ async function usernamePasswordAuth(action,username,password,email){
  if(!gateResponse.ok||!gatePayload.success||!gatePayload.token)throw new Error(gatePayload.message||"認証保護サービスで確認できませんでした。再度お試しください。");
  var response=await cloudflareFetch(SUPABASE_URL+"/functions/v1/username-auth",{
   method:"POST",headers:{"Content-Type":"application/json","apikey":PUBLISHABLE_KEY},
-  body:JSON.stringify({action:action,identity:username,username:username,email:email||undefined,password:password,gateToken:gatePayload.token})
+  body:JSON.stringify({action:action,identity:username,username:username,email:email||undefined,password:password,gateToken:gatePayload.token,clientApp:"kuro-lab"})
  });
  var payload={};try{payload=await response.json();}catch(e){}
  if(!response.ok||!payload.session)throw new Error(payload.error||"ユーザーネーム認証に失敗しました。");
@@ -770,8 +770,8 @@ function initLogin(){
   if(description)description.textContent=register?"メールアドレス、ユーザーネーム、パスワードを設定してKUROを始めましょう。":"KURO共通アカウントにログインして、サービスを続けましょう。";
   if(submit)submit.textContent=register?"アカウントを作成":"ログイン";
   if(pw){pw.autocomplete=register?"new-password":"current-password";pw.minLength=register?8:1;}
-  if(identityLabel)identityLabel.textContent=register?"ユーザーネーム":"ユーザーネーム / メールアドレス";
-  if(identityInput)identityInput.placeholder=register?"3〜24文字のユーザーネーム":"ユーザーネームまたはメールアドレス";
+  if(identityLabel)identityLabel.textContent=register?"ユーザーネーム":"KURO ID / ユーザーネーム / メールアドレス";
+  if(identityInput)identityInput.placeholder=register?"3〜24文字のユーザーネーム":"KURO ID・ユーザーネーム・メールアドレス";
   showLoginError(register?"メールアドレスと、半角英数字・_の3〜24文字のユーザーネームを入力してください。":"");
  }
  if(loginTab)loginTab.onclick=function(){setPortalAuthMode(false);};

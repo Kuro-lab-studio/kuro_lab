@@ -317,14 +317,14 @@ async function enter(user){
  }
 }
 async function signInWithKuroD1(identity,password){
- const gateResponse=await fetch("https://api.kurogame.cc.cd/api/kuro-auth/gate",{
+ const gateResponse=await fetch("/api/kuro-auth/gate",{
   method:"POST",headers:{"Content-Type":"application/json"},
   body:JSON.stringify({operation:"issue",authAction:"login",identity})
  });
  const gate=await gateResponse.json().catch(()=>({}));
  if(!gateResponse.ok||!gate.success||!gate.token)throw new Error(gate.message||"認証保護サービスで確認できませんでした。再度お試しください。");
  const {data,error}=await db.functions.invoke("username-auth",{
-  body:{action:"login",identity,username:identity,password,gateToken:gate.token}
+  body:{action:"login",identity,username:identity,password,gateToken:gate.token,clientApp:"kuro-lab"}
  });
  if(error){
   let message=data?.error||error.message||"ログインに失敗しました。";

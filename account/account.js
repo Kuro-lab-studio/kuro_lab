@@ -507,7 +507,7 @@
   });
 
   async function signInWithUsername(username, password) {
-    const gateResponse = await fetch("https://api.kurogame.cc.cd/api/kuro-auth/gate", {
+    const gateResponse = await fetch("/api/kuro-auth/gate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ operation: "issue", authAction: "login", identity: username })
@@ -522,7 +522,7 @@
         "Content-Type": "application/json",
         "apikey": PUBLISHABLE_KEY
       },
-      body: JSON.stringify({ action: "login", identity: username, username, password, gateToken: gatePayload.token })
+      body: JSON.stringify({ action: "login", identity: username, username, password, gateToken: gatePayload.token, clientApp: "kuro-lab" })
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || !payload.session) {

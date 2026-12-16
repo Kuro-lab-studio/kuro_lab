@@ -1133,7 +1133,7 @@ buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);s
    if(!gateResponse.ok||!gatePayload.success||!gatePayload.token)
     throw new Error(gatePayload.message||"認証保護サービスで確認できませんでした。再度お試しください。");
    const {data,error}=await db.functions.invoke("username-auth",{
-    body:{action:authAction,identity:username,username,email:authMode==="signup"?email:undefined,password,gateToken:gatePayload.token}
+    body:{action:authAction,identity:username,username,email:authMode==="signup"?email:undefined,password,gateToken:gatePayload.token,clientApp:"kuro-lab"}
    });
    if(error){
     let message=data&&data.error||error.message||"認証に失敗しました。";

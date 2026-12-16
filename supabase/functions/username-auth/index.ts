@@ -15,6 +15,12 @@ const KURO_ID_PATTERN = /^KURO-[A-Z0-9]{16}$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const GENERIC_LOGIN_ERROR = "ユーザーネームまたはパスワードが正しくありません。";
 const KUROGAME_API_URL = "https://api.kurogame.cc.cd";
+const KUROLAB_GATE_URL = "https://kurolab.cc.cd";
+const KUROLAB_GATE_ORIGINS = new Set([
+  "https://kurolab.cc.cd",
+  "https://www.kurolab.cc.cd",
+  "https://admin.kurolab.cc.cd",
+]);
 
 function cors(origin: string | null) {
   const headers: Record<string, string> = {
@@ -54,9 +60,12 @@ async function createKuroIdGateIdentity(value: string) {
 async function consumeGate(action: string, identity: string, gateToken: string, origin: string | null, clientApp = "") {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (origin) headers.Origin = origin;
+  const isKuroLabRequest = clientApp === "kuro-lab" || KUROLAB_GATE_ORIGINS.has(origin || "");
   const gateUrl = clientApp === "kuro-sns"
     ? "https://api.kurosns.cc.cd/api/auth-gate"
-    : KUROGAME_API_URL + "/api/kuro-auth/gate";
+    : isKuroLabRequest
+      ? KUROLAB_GATE_URL + "/api/kuro-auth/gate"
+      : KUROGAME_API_URL + "/api/kuro-auth/gate";
   const response = await fetch(gateUrl, {
     method: "POST",
     headers,
@@ -117,7 +126,7 @@ Deno.serve(async (req: Request) => {
     const gateToken = String(body?.gateToken || "");
     const registrationEmail = norm(body?.email);
     const clientApp = String(body?.clientApp || "");
-    if (clientApp && clientApp !== "kuro-sns") return reply({ error: "不正な認証リクエストです。" }, 400, origin);
+    if (clientApp && clientApp !== "kuro-sns" && clientApp !== "kuro-lab") return reply({ error: "不正な認証リクエストです。" }, 400, origin);
     if (clientApp === "kuro-sns" && origin !== "https://kurosns.cc.cd" && origin !== "https://www.kurosns.cc.cd" && origin !== "https://kurolab.cc.cd") return reply({ error: "Origin not allowed" }, 403, origin);
 
     if (action === "change_username") {

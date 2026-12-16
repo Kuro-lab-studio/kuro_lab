@@ -102,6 +102,9 @@ test("issue requires a recognized origin and Cloudflare connection IP",async()=>
 test("username-auth consumes the Cloudflare anti-abuse gate then delegates passwords to Supabase Auth",()=>{
   const source=fs.readFileSync(new URL("../supabase/functions/username-auth/index.ts",import.meta.url),"utf8");
   assert.ok(source.includes('const KUROGAME_API_URL = "https://api.kurogame.cc.cd"'));
+  assert.ok(source.includes('const KUROLAB_GATE_URL = "https://kurolab.cc.cd"'));
+  assert.ok(source.includes('clientApp === "kuro-lab"'));
+  assert.ok(source.includes('KUROLAB_GATE_URL + "/api/kuro-auth/gate"'));
   assert.ok(source.includes('KUROGAME_API_URL + "/api/kuro-auth/gate"'));
   assert.ok(source.includes('"https://kurogame.cc.cd"'));
   assert.ok(source.includes('"https://www.kurogame.cc.cd"'));
@@ -118,6 +121,19 @@ test("username-auth consumes the Cloudflare anti-abuse gate then delegates passw
   assert.equal(source.includes("callD1"), false);
   const registerLogin=source.slice(source.indexOf('if (action !== "register"'));
   assert.doesNotMatch(registerLogin,/kuro_username_auth_rate_limit/);
+});
+
+test("KURO ID login identities pass the D1 gate without persisting the raw ID", async () => {
+  const db=fakeDb();
+  const kuroId="KURO-0123456789ABCDEF";
+  const issued=await issue(db,"login",kuroId);
+  assert.equal(issued.status,200);
+  const payload=await issued.json();
+  assert.equal(payload.success,true);
+  assert.equal((await consume(db,payload.token,"login",kuroId)).status,200);
+  assert.equal(db.statements.some(statement=>statement.values.includes(kuroId)),false);
+  const register=await handleKuroAuthGate(makeRequest({operation:"issue",authAction:"register",identity:kuroId}),{KURO_BACKEND_DB:db});
+  assert.equal(register.status,400);
 });
 
 test("email login identities pass the D1 rate-limit gate", async () => {
