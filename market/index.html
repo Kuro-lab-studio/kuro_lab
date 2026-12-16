@@ -1125,7 +1125,7 @@ buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);s
   setStatus(authMode==="signup"?"アカウントを作成しています…":"ログインしています…","");
   try{
    const authAction=authMode==="signup"?"register":"login";
-   const gateResponse=await fetch("https://api.kurogame.cc.cd/api/kuro-auth/gate",{
+   const gateResponse=await fetch("/api/kuro-auth/gate",{
     method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({operation:"issue",authAction,identity:username})
    });
