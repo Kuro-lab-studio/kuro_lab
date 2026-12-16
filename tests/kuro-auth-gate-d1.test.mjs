@@ -101,7 +101,8 @@ test("issue requires a recognized origin and Cloudflare connection IP",async()=>
 
 test("username-auth consumes the Cloudflare anti-abuse gate then delegates passwords to Supabase Auth",()=>{
   const source=fs.readFileSync(new URL("../supabase/functions/username-auth/index.ts",import.meta.url),"utf8");
-  assert.ok(source.includes('const KUROGAME_API_URL = "https://api.kurogame.cc.cd"'));\n  assert.ok(source.includes('KUROGAME_API_URL + "/api/kuro-auth/gate"'));
+  assert.ok(source.includes('const KUROGAME_API_URL = "https://api.kurogame.cc.cd"'));
+  assert.ok(source.includes('KUROGAME_API_URL + "/api/kuro-auth/gate"'));
   assert.ok(source.includes('"https://kurogame.cc.cd"'));
   assert.ok(source.includes('"https://www.kurogame.cc.cd"'));
   assert.ok(source.includes("async function consumeGate"));
