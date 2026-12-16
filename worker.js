@@ -5548,6 +5548,83 @@ async function cleanupExpiredAdminTelemetry(env) {
   };
 }
 
+const KUROGAME_ADMIN_RELAY_ENDPOINTS = new Map([
+  ["/api/kurogame-admin/admin-activity", { path: "/api/kuro-d1/admin-activity", method: "POST", maxBodyBytes: 32768 }],
+  ["/api/kurogame-admin/admin-check", { path: "/api/kuro-d1/admin-check", method: "GET", maxBodyBytes: 0 }],
+  ["/api/kurogame-admin/security-gate", { path: "/api/kuro-d1/security-gate", method: "POST", maxBodyBytes: 8192 }]
+]);
+const KUROLAB_ADMIN_RELAY_ORIGINS = new Set([
+  "https://kurolab.cc.cd",
+  "https://www.kurolab.cc.cd",
+  "https://admin.kurolab.cc.cd"
+]);
+
+async function handleKuroGameAdminRelay(request) {
+  const route = KUROGAME_ADMIN_RELAY_ENDPOINTS.get(new URL(request.url).pathname);
+  if (!route) return json({ error: "Not found" }, 404);
+  if (request.method !== route.method) return json({ error: "Method not allowed" }, 405);
+
+  const origin = request.headers.get("Origin");
+  if (origin && !KUROLAB_ADMIN_RELAY_ORIGINS.has(origin)) {
+    return json({ error: "Origin not allowed" }, 403);
+  }
+
+  const authorization = request.headers.get("Authorization") || "";
+  if (!/^Bearer\\s+\\S{1,8192}$/i.test(authorization)) {
+    return json({ error: "ログイン状態を確認できません。再ログインしてください。" }, 401);
+  }
+
+  let body;
+  if (route.method !== "GET") {
+    const contentType = request.headers.get("Content-Type") || "";
+    if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) {
+      return json({ error: "JSON request body required" }, 415);
+    }
+    body = await request.arrayBuffer();
+    if (body.byteLength > route.maxBodyBytes) {
+      return json({ error: "Request too large" }, 413);
+    }
+  }
+
+  const headers = new Headers({
+    "Authorization": authorization,
+    "Accept": "application/json",
+    "Origin": origin || "https://kurolab.cc.cd",
+    "Cache-Control": "no-store"
+  });
+  if (route.method !== "GET") headers.set("Content-Type", "application/json");
+  const clientIp = request.headers.get("CF-Connecting-IP") || "";
+  const userAgent = request.headers.get("User-Agent") || "";
+  const platform = request.headers.get("Sec-CH-UA-Platform") || "";
+  const language = request.headers.get("Accept-Language") || "";
+  if (clientIp) {
+    headers.set("CF-Connecting-IP", clientIp);
+    headers.set("X-Real-IP", clientIp);
+  }
+  if (userAgent) headers.set("User-Agent", userAgent);
+  if (platform) headers.set("Sec-CH-UA-Platform", platform);
+  if (language) headers.set("Accept-Language", language);
+
+  try {
+    const upstream = await fetch("https://api.kurogame.cc.cd" + route.path, {
+      method: route.method,
+      headers,
+      body,
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000)
+    });
+    const responseHeaders = new Headers({
+      "Content-Type": upstream.headers.get("Content-Type") || "application/json; charset=utf-8",
+      "Cache-Control": "no-store"
+    });
+    const responseBody = upstream.status === 204 || upstream.status === 304 ? null : upstream.body;
+    return new Response(responseBody, { status: upstream.status, headers: responseHeaders });
+  } catch (error) {
+    console.error("KURO Game admin relay failed", route.path, error?.message || error);
+    return json({ error: "KURO Game管理APIに接続できません。" }, 503);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
