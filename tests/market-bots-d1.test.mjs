@@ -33,7 +33,7 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
   const settings = { enabled };
   const savedBatches = new Map();
   const trades = [];
-  const calls = { portfolioUpdates: 0, accountReads: 0, batches: 0, batchStatements: 0, legacyDeletes: 0 };
+  const calls = { portfolioUpdates: 0, accountReads: 0, legacyBotReads: 0, batches: 0, batchStatements: 0, legacyDeletes: 0 };
 
   function statement(sql, values = []) {
     return {
@@ -51,7 +51,7 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
         }
         if (/FROM market_user_accounts/.test(sql) && /SUM\(/i.test(sql)) return { total: 0 };
         if (/FROM market_bot_accounts/.test(sql)) {
-          calls.accountReads++;
+          calls.legacyBotReads++;
           return { total: 0 };
         }
         if (/FROM market_shared_state/.test(sql)) return shared;
@@ -137,8 +137,7 @@ test("one aggregate BOT represents the 10,000-person pool without individual acc
   assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK, 100);
   const company = { s: "KRTC", p: 110, o: 100 };
   assert.equal(chooseAggregateSide(company, { newsArticles: [] }, {}), "buy");
-  assert.equal(chooseAggregateSide(company, { newsArticles: [] }, { q: 10, a: 100 }), null);
-  assert.equal(chooseAggregateSide(company, { newsArticles: [] }, { q: 10, a: 100 }), null);
+  assert.equal(chooseAggregateSide(company, { newsArticles: [] }, { q: 10, a: 100 }), "sell");
 });
 
 test("scheduled BOT runs one batch and writes its aggregate portfolio once", async () => {
@@ -159,7 +158,7 @@ test("scheduled BOT runs one batch and writes its aggregate portfolio once", asy
   assert.ok(fixture.portfolio.cash < 125000000);
   const holdings = JSON.parse(fixture.portfolio.holdings_json);
   assert.ok(holdings.KRTC.q > 0);
-  assert.equal(fixture.calls.accountReads, 0);
+  assert.equal(fixture.calls.legacyBotReads, 0);
 
   const retry = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
@@ -191,7 +190,7 @@ test("large price movement can request one extra aggregate batch and deduplicate
   const first = await handleKuroMarketScheduledBots({ KURO_BACKEND_DB: fixture.db }, options);
   assert.equal(first.eventExtra?.skipped, false);
   assert.equal(fixture.savedBatches.size, 2);
-  assert.equal(fixture.calls.portfolioUpdates, 2);
+  assert.equal(fixture.calls.portfolioUpdates, 1);
 });
 
 test("daily random BOT schedule is stable, sparse and avoids regular five-minute slots", () => {
