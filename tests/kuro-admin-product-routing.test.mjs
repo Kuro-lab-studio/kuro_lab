@@ -25,5 +25,5 @@ test("Admin Center exposes distinct operations, SNS, and Lab entry points", () =
 
 test("KUROADMIN keeps the server-side administrator access gates", () => {
   assert.match(adminPage, /KuroSecurityGate\.verify\(db,"admin"\)/);
-  assert.match(adminPage, /\/api\/kuro-d1\/admin-check/);
+  assert.match(adminPage, /\/api\/kurogame-admin\/admin-check/);
 });
