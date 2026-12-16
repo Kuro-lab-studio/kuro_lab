@@ -41,6 +41,15 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }, 0);
             return { total };
           }
+          if (/FROM market_bot_portfolio/.test(sql)) {
+            const symbol = String(values[0] || "").match(/^\$\."([^"]+)"\.q$/)?.[1] || "";
+            const total = botAccounts.reduce((sum, row) => {
+              const holdings = JSON.parse(row?.holdings_json || "{}");
+              const quantity = Number(holdings?.[symbol]?.q || 0);
+              return sum + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
+            }, 0);
+            return { total };
+          }
           if (/FROM market_user_accounts/.test(sql)) return accountExists ? accountRow : null;
           if (/FROM account_suspensions/.test(sql)) return null;
           if (/FROM admin_users/.test(sql)) return { user_id: USER_ID, role };
@@ -87,7 +96,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           if (/FROM market_user_accounts AS account,\s*json_each/i.test(sql)) {
             return { results: aggregate(accounts) };
           }
-          if (/FROM market_bot_accounts AS account,\s*json_each/i.test(sql)) {
+          if (/FROM market_bot_portfolio AS account,\s*json_each/i.test(sql)) {
             return { results: aggregate(botAccounts) };
           }
           return { results: /FROM market_user_accounts/.test(sql) ? accounts : [] };
@@ -843,7 +852,7 @@ test("public market state reports current share inventory including human and BO
   assert.equal(inventory.unallocatedShares, 0);
   assert.equal(inventory.isConsistent, true);
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_user_accounts AS account/.test(call.sql)));
-  assert.ok(db.calls.some(call => call.method === "all" && /FROM market_bot_accounts AS account/.test(call.sql)));
+  assert.ok(db.calls.some(call => call.method === "all" && /FROM market_bot_portfolio AS account/.test(call.sql)));
 });
 
 test("public market state aggregates pending limit orders into price-level buy and sell boards", async () => {
