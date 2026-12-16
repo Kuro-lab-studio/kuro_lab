@@ -58,3 +58,20 @@ test("KUROLAB Worker keeps moved game APIs retired instead of serving stale loca
   assert.match(legacyWorker, /KUROGAME_MOVED_API_PATHS/);
   assert.match(legacyWorker, /https:\/\/api\.kurogame\.cc\.cd/);
 });
+
+test("KURO login preflight calls the dedicated KuroGame API", async () => {
+  const paths = [
+    "admin/index.html",
+    "admin-center/index.html",
+    "account/account.js",
+    "games/play/launcher.js",
+    "games/index.html",
+    "market/index.html",
+    "supabase/functions/username-auth/index.ts"
+  ];
+  const sources = await Promise.all(paths.map(read));
+  for (const source of sources) {
+    assert.ok(source.includes(API + "/api/kuro-auth/gate"));
+    assert.doesNotMatch(source, /fetch\(["']\/api\/kuro-auth\/gate/);
+  }
+});
