@@ -22,6 +22,7 @@ function storedSession(accessToken) {
 async function runGuard(storageEntries, pathname = "/kurosns/") {
   const requests = [];
   const storageEvents = [];
+  let intervalDelay = 0;
   const windowEvents = {};
   const documentEvents = {};
   const localStorage = {
@@ -40,7 +41,7 @@ async function runGuard(storageEntries, pathname = "/kurosns/") {
     window: {
       setTimeout() { return 1; },
       clearTimeout() {},
-      setInterval() { return 2; },
+      setInterval(_callback, delay) { intervalDelay = delay; return 2; },
       addEventListener(name, callback) { windowEvents[name] = callback; }
     },
     fetch: async (url, options) => {
@@ -54,7 +55,7 @@ async function runGuard(storageEntries, pathname = "/kurosns/") {
   };
   vm.runInNewContext(source, context, { filename: "suspension-guard.js" });
   await new Promise(resolve => setImmediate(resolve));
-  return { requests, windowEvents, documentEvents, storageEvents };
+  return { requests, windowEvents, documentEvents, storageEvents, intervalDelay };
 }
 
 test("suspension guard ignores expired tokens instead of sending a guaranteed 401", async () => {
@@ -82,7 +83,7 @@ test("suspension guard uses the valid session stored by the same-origin SNS prox
     "sb-kurolab-auth-token": storedSession(token)
   });
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, "https://api.kurogame.cc.cd/api/kuro-d1/admin-activity");
+  assert.equal(requests[0].url, "/api/kurogame-admin/admin-activity");
   assert.equal(requests[0].options.headers.Authorization, "Bearer " + token);
 });
 
@@ -106,4 +107,12 @@ test("non-SNS pages prefer the canonical project session key", async () => {
   }, "/games/");
   assert.equal(requests.length, 1);
   assert.equal(requests[0].options.headers.Authorization, "Bearer " + legacyToken);
+});
+
+test("suspension guard checks at a reduced one-minute interval", async () => {
+  const token = jwt({ exp: Math.floor(Date.now() / 1000) + 3600 });
+  const { intervalDelay } = await runGuard({
+    "sb-kurolab-auth-token": storedSession(token)
+  });
+  assert.equal(intervalDelay, 60000);
 });
