@@ -239,14 +239,15 @@ export async function handleKuroMarketBotsRequest(request, env) {
   }
 
   try {
-    await ensureAggregateBotPortfolio(db);
     if (request.method === "GET") {
       await marketRequireAdmin(request, env);
+      await ensureAggregateBotPortfolio(db);
       return marketJson(await readBotAdmin(db), 200, origin);
     }
     if (request.method !== "POST") return marketJson({ error: "method_not_allowed" }, 405, origin);
 
     const auth = await marketRequireAdmin(request, env);
+    await ensureAggregateBotPortfolio(db);
     const raw = await request.text();
     if (new TextEncoder().encode(raw).byteLength > 12000) {
       throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
