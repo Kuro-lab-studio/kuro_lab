@@ -703,12 +703,15 @@ async function proxy(payload, clientIp = null, env = null, clientRequest = null)
   // Username login and registration must remain callable before a session exists.
   // The Edge Function performs its own password, one-time gate-token and user checks.
   const publicAuthFunction = target.pathname === "/functions/v1/username-auth";
+  // admin-console validates the Supabase JWT and canonical public.admin_users role itself.
+  // Do not apply a second, potentially stale D1 role check before that authoritative handler.
+  const selfAuthorizingAdminFunction = target.pathname === "/functions/v1/admin-console";
   const guardedPath = target.pathname.startsWith("/rest/v1/") ||
     target.pathname.startsWith("/storage/v1/") ||
     (target.pathname.startsWith("/functions/v1/") &&
       target.pathname !== "/functions/v1/kuro-security-gate" &&
       !publicAuthFunction);
-  if (protectedTool && guardedPath) {
+  if (protectedTool && guardedPath && !selfAuthorizingAdminFunction) {
     const authorization = requestHeaders.get("authorization") || "";
     if (!authorization.startsWith("Bearer ")) {
       return {
