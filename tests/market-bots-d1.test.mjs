@@ -135,7 +135,7 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
 
 test("one aggregate BOT represents the 10,000-person pool without individual account rows", () => {
   assert.equal(MARKET_BOT_VIRTUAL_POPULATION, 10000);
-  assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK, 100);
+  assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK, 250);
   const company = { s: "KRTC", p: 110, o: 100 };
   assert.equal(chooseAggregateSide(company, { newsArticles: [] }, {}), "buy");
   assert.equal(chooseAggregateSide(company, { newsArticles: [] }, { q: 10, a: 100 }), "sell");
