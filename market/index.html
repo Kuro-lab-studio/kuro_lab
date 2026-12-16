@@ -93,6 +93,18 @@ canvas{width:100%;display:block;touch-action:pan-y;cursor:grab;user-select:none;
 .board td.q{width:34%}.board td.p{text-align:center;font-weight:500}
 .board .bar2{position:absolute;top:2px;bottom:2px;opacity:.14;pointer-events:none}
 .board .cur td{background:var(--hover);font-weight:700;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.book-summary{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px 0;font-size:12px;color:var(--sub)}
+.book-summary b{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.share-overview{padding:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.share-kpi{min-width:0;padding:12px;border:1px solid var(--line);border-radius:3px;background:var(--bg)}
+.share-kpi.featured{background:var(--hover);border-color:var(--gold)}
+.share-kpi small,.share-kpi span{display:block;color:var(--sub);font-size:11px}
+.share-kpi strong{display:block;margin:3px 0;font:700 21px/1.25 "IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.share-kpi.featured strong{font-size:25px}
+.share-breakdown{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;padding:0 14px 14px}
+.share-breakdown>div{padding:9px 10px;border:1px solid var(--line);border-radius:3px}
+.share-breakdown small{display:block;color:var(--sub);font-size:11px}
+.share-breakdown b{display:block;margin-top:3px;font:600 14px "IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 .stats div{padding:10px 16px;border-bottom:1px solid var(--line);border-right:1px solid var(--line)}
 .stats small{display:block;color:var(--sub);font-size:12px}
@@ -190,7 +202,7 @@ const $=id=>document.getElementById(id);
 let S=load();
 function load(){
  return{cash:0,hold:{},hist:[],ord:[],wal:{},fxh:[],peg:{c:'USD',n:1},notice:null,halt:false,
-  news:[],cos:[],fx:[],priceHistory:{},shareInventory:{}}
+  news:[],cos:[],fx:[],priceHistory:{},shareInventory:{},orderBook:{}}
 }
 /* KCO残高・保有資産はブラウザへ保存せず、D1から毎回ユーザー別に取得します。 */
 function save(){}
@@ -243,6 +255,7 @@ const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
   const configChanged=nextConfigVersion!==null&&marketConfigVersion!==null&&nextConfigVersion!==marketConfigVersion;
   S={...S,...data.state};
   S.shareInventory=data.shareInventory&&typeof data.shareInventory==="object"?data.shareInventory:{};
+  S.orderBook=data.orderBook&&typeof data.orderBook==="object"?data.orderBook:{};
   if(nextConfigVersion!==null)marketConfigVersion=nextConfigVersion;
   applyMarketAccount(data.account||null);
   save();
@@ -266,6 +279,7 @@ async function marketTradeAction(payload){
  if(!response.ok||!data?.ok)return{error:data?.error||"取引を保存できませんでした。"};
  applyMarketAccount(data.account);
  if(data.shareInventory&&typeof data.shareInventory==="object")S.shareInventory=data.shareInventory;
+ if(data.orderBook&&typeof data.orderBook==="object")S.orderBook=data.orderBook;
  if(data.state&&typeof data.state==="object"){
   S={...S,...data.state};
   buildTape();
@@ -535,16 +549,39 @@ function homeMov(){const all=tradedCompanies(),L=[...all].filter(c=>pct(c)!==nul
  <div class="sub">上昇 <b class="up">${u}</b> ／ 下落 <b class="down">${dn}</b> ／ 変わらず ${L.length-u-dn}</div>`}
 function mHead(c){const change=pct(c);if(!(Number(c.p)>0))return'<div class="num" style="font-size:22px;color:var(--sub)">初値未設定 —</div>';return`<div class="num" style="font-size:30px">${f(c.p)} <small style="font-size:14px;color:var(--sub)">KCO</small><span class="${cls(change)}" style="font-size:16px;margin-left:10px">${change===null?'':`${arw(change)} ${sg(Number(c.p)-Number(c.o))}（${sg(change)}%）`}</span></div>`}
 function mBoard(c){
- const empty='<tr><td colspan="3" class="note" style="text-align:center;padding:18px">実際の注文はまだありません</td></tr>';
- return `<table class="board"><thead><tr><th style="text-align:left">売数量</th><th style="text-align:center">気配値</th><th>買数量</th></tr></thead><tbody>${empty}</tbody></table><div class="note">実際の未約定注文が入ると、ここに板情報が表示されます。</div>`
+ const book=S.orderBook?.[c.s]||{};
+ const asks=(Array.isArray(book.asks)?book.asks:[]).slice(0,10).sort((a,b)=>Number(b.price)-Number(a.price));
+ const bids=(Array.isArray(book.bids)?book.bids:[]).slice(0,10).sort((a,b)=>Number(b.price)-Number(a.price));
+ const askTotal=Number(book.askTotal)||asks.reduce((sum,item)=>sum+(Number(item.quantity)||0),0);
+ const bidTotal=Number(book.bidTotal)||bids.reduce((sum,item)=>sum+(Number(item.quantity)||0),0);
+ const summary=`<div class="book-summary"><span>売り注文残高 <b class="sell">${f(askTotal,0)} 株</b>（${Number(book.askOrderCount)||0}件）</span><span>買い注文残高 <b class="buy">${f(bidTotal,0)} 株</b>（${Number(book.bidOrderCount)||0}件）</span></div>`;
+ const sellRows=asks.map(item=>`<tr><td class="q sell">${f(item.quantity,0)}<span class="sec">${f(item.orderCount||0,0)}件</span></td><td class="p sell">${f(item.price)} KCO</td><td class="p"></td><td class="q"></td></tr>`).join("");
+ const buyRows=bids.map(item=>`<tr><td class="q"></td><td class="p"></td><td class="p buy">${f(item.price)} KCO</td><td class="q buy">${f(item.quantity,0)}<span class="sec">${f(item.orderCount||0,0)}件</span></td></tr>`).join("");
+ const empty=!asks.length&&!bids.length?`<tr><td colspan="4" class="note" style="text-align:center;padding:18px">現在、未約定の指値注文はありません。</td></tr>`:"";
+ return `${summary}<div class="scroll"><table class="board"><thead><tr><th>売数量（株）</th><th style="text-align:center">売気配値</th><th style="text-align:center">買気配値</th><th>買数量（株）</th></tr></thead><tbody>${sellRows}${asks.length||bids.length?`<tr class="cur"><td colspan="4">現在値　<span class="num">${f(c.p)} KCO</span></td></tr>`:""}${buyRows}${empty}</tbody></table></div><div class="note">未約定の指値注文を価格ごとに集計しています。板は市場流通株数・新株発行残数とは別の数量です。表示は売り・買い各10価格まで。</div>`
+}
+function mShares(c){
+ const inv=S.shareInventory?.[c.s]||{};
+ const held=S.hold?.[c.s]||{};
+ const total=(value)=>f(Math.max(0,Number(value)||0),0)+" 株";
+ return `<div class="share-overview">
+  <div class="share-kpi featured"><small>市場で購入できる残数</small><strong>${total(inv.secondaryAvailableShares)}</strong><span>既に発行済みで、まだ市場参加者が保有していない株式</span></div>
+  <div class="share-kpi featured"><small>新株発行・募集の残数</small><strong>${total(inv.primaryAvailableShares)}</strong><span>会社から直接購入できる新株。市場売買とは別枠</span></div>
+  <div class="share-kpi"><small>発行済株式数</small><strong>${total(inv.issuedShares??c.sh)}</strong><span>会社が発行した株式の総数</span></div>
+  <div class="share-kpi"><small>自分の保有株数</small><strong>${total(held.q)}</strong><span>自分の口座で保有している数量</span></div>
+ </div>
+ <div class="share-breakdown">
+  <div><small>一般ユーザー保有（全体）</small><b>${total(inv.userHeldShares)}</b></div>
+  <div><small>BOT保有（全体）</small><b>${total(inv.botHeldShares)}</b></div>
+  <div><small>自己株式</small><b>${total(inv.treasuryShares)}</b></div>
+  <div><small>未配分株式</small><b>${total(inv.unallocatedShares)}</b></div>
+ </div>`
 }
 function mStats(c){const w=candles(c.s,'1年',c.p,c.o),quoted=Number(c.p)>0,hi=w.length?Math.max(...w.map(k=>k.h)):null,lo=w.length?Math.min(...w.map(k=>k.l)):null,inventory=S.shareInventory?.[c.s]||null;
  const traded=Number(c.vol)>0;
  const it=[['始値',f(c.op)],['高値',f(c.h)],['安値',f(c.l)],['前日終値',f(c.o)],['出来高',f(c.vol,0)+' 株'],['売買代金',traded&&quoted?f(c.vol*(c.p+c.op)/2,0)+' KCO':'—'],
   ['時価総額',quoted&&Number(c.sh)>0?f(c.p*c.sh/1e6,1)+' 百万KCO':'—'],['発行済株式数',Number(c.sh)>0?f(c.sh,0)+' 株':'—'],
-  ['市場購入可能株数',inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'],['新規発行残数',inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'],
-  ['個人保有株数',inventory?f(inventory.userHeldShares,0)+' 株':'取得中'],['BOT保有株数',inventory?f(inventory.botHeldShares,0)+' 株':'取得中'],
-  ['自己株式数',inventory?f(inventory.treasuryShares,0)+' 株':'取得中'],['未配分株数',inventory?f(inventory.unallocatedShares,0)+' 株':'取得中'],['年初来高値',hi===null?'—':f(hi)],['年初来安値',lo===null?'—':f(lo)],['PER（予想）','—'],['配当利回り','—']];
+['年初来高値',hi===null?'—':f(hi)],['年初来安値',lo===null?'—':f(lo)],['PER（予想）','—'],['配当利回り','—']];
  return it.map(([a,b])=>`<div><small>${a}</small><span class="num">${b}</span></div>`).join('')}
 const holdTxt=c=>{const h=S.hold[c.s];return`<span>保有</span><span class="num">${h?f(h.q,0)+'株 ／ 平均 '+f(h.a):'なし'}</span>`};
 function primaryOffers(c){
@@ -642,7 +679,8 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
   <div class="msg" id="p_msg" role="status"></div>
  </div>
  </div></div>
- <div class="card"><h2>板情報</h2><div id="bd">${mBoard(c)}</div></div></div></div>
+ <div class="card"><h2>株式の残数・流通状況</h2><div id="si">${mShares(c)}</div></div>
+ <div class="card"><h2>板情報（未約定注文）</h2><div id="bd">${mBoard(c)}</div></div></div></div>
  <div class="card" style="margin-top:16px"><h2>銘柄情報</h2><div class="stats" id="st">${mStats(c)}</div></div>
  ${S.corp?.[c.s]?.aiManagement?.initialized
  ? '<div class="card" style="margin-top:16px"><h2>企業業績（AI経営シミュレーション） <span class="tag">'+esc(S.corp[c.s].aiManagement.status||'稼働状況')+'</span></h2>'+
@@ -752,7 +790,7 @@ function render(){notice();chrome();$('view').innerHTML=views[tab]();$('cash').t
  if(tab==='home')drawIx();if(tab==='fxtrade')drawFx();if(tab==='market'){drawMain();otc()}}
 function refresh(){$('cash').textContent=f(S.cash)+' KCO';updTape();
  if(tab==='home'){$('hk').innerHTML=homeKpi();$('hm').innerHTML=homeMov();$('hl').innerHTML=mrows(S.cos);$('hc').textContent=idxData(ixr).length?'実際の約定データ':'約定データ待ち';drawIx()}
- else if(tab==='market'){const c=cur();if(!c)return;$('hp').innerHTML=mHead(c);$('bd').innerHTML=mBoard(c);$('st').innerHTML=mStats(c);$('hd').innerHTML=holdTxt(c);$('ml').innerHTML=mrows(S.cos);drawMain();est()}
+ else if(tab==='market'){const c=cur();if(!c)return;$('hp').innerHTML=mHead(c);$('bd').innerHTML=mBoard(c);$('si').innerHTML=mShares(c);$('st').innerHTML=mStats(c);$('hd').innerHTML=holdTxt(c);$('ml').innerHTML=mrows(S.cos);drawMain();est()}
  else if(tab==='fxtrade')fxUpd();else if(['hold','fx','rank','fxmkt','fxpos'].includes(tab))render()}
 /* ===== FX（為替）：KCOで外貨を売買。レートは1 KCOあたりの外貨量 ===== */
 const FTABS=[['fxmkt','レート'],['fxtrade','取引'],['fxpos','保有通貨'],['fxhist','履歴']];
