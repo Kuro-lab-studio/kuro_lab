@@ -11,7 +11,7 @@ const SUPABASE_PATH_PREFIXES = [
 
 const STICKER_ASSET_ORIGIN = "https://cprvpphlfpmiegjiutjn.supabase.co";
 const STICKER_ASSET_PATH = "/storage/v1/object/public/kuro-store-assets/stickers/";
-const STICKER_STORAGE_RELAY_URL = "https://kurolab.cc.cd/api/kuro-storage-relay";
+const STICKER_STORAGE_RELAY_URL = "https://api.kurogame.cc.cd/api/kuro-storage-relay";
 
 function routeStickerAssetUrl(value) {
   if (typeof value !== "string") return value;
