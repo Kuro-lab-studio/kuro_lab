@@ -28,12 +28,18 @@ test("public market snapshot contains only published news and no user accounts",
     config_version: 3,
     updated_at: "2026-12-13T00:00:00.000Z"
   };
-  const snapshot = buildKuroMarketPublicSnapshotFromRow(row, { KRTC: { issuedShares: 1000 } });
+  const orderBook = { KRTC: { asks: [{ price: 12.5, quantity: 10, orderCount: 2 }], bids: [] } };
+  const snapshot = buildKuroMarketPublicSnapshotFromRow(
+    row,
+    { KRTC: { issuedShares: 1000 } },
+    orderBook
+  );
   assert.equal(snapshot.version, 7);
   assert.equal(snapshot.configVersion, 3);
   assert.deepEqual(snapshot.articles.map(article => article.id), ["published-1"]);
   assert.deepEqual(snapshot.state.newsArticles.map(article => article.id), ["published-1"]);
   assert.deepEqual(snapshot.shareInventory.KRTC, { issuedShares: 1000 });
+  assert.deepEqual(snapshot.orderBook, orderBook);
   assert.equal(Object.hasOwn(snapshot, "account"), false);
   assert.equal(Object.hasOwn(snapshot, "accounts"), false);
   assert.equal(Object.hasOwn(snapshot.state, "newsSettings"), false);
