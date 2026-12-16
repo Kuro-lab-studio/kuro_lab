@@ -65,6 +65,18 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
     )`
   },
   {
+    name: "market_bot_portfolio",
+    createSql: `CREATE TABLE IF NOT EXISTS market_bot_portfolio (
+      id INTEGER PRIMARY KEY CHECK (id=1),
+      cash REAL NOT NULL DEFAULT 125000000,
+      holdings_json TEXT NOT NULL DEFAULT '{}',
+      trade_count INTEGER NOT NULL DEFAULT 0,
+      last_trade_at TEXT,
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    )`
+  },
+  {
     name: "market_bot_accounts",
     createSql: `CREATE TABLE IF NOT EXISTS market_bot_accounts (
       bot_id TEXT PRIMARY KEY,
@@ -345,7 +357,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
 export const MARKET_TURSO_SEEDED_ROW_COUNTS = Object.freeze({
   market_shared_state: 1,
   market_bot_settings: 1,
-  market_bot_accounts: 10000,
+  market_bot_portfolio: 1,
   market_bot_runtime: 1,
   market_bot_trigger_state: 1,
   market_ai_company_settings: 1,
