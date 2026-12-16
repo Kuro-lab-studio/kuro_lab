@@ -563,7 +563,7 @@ test("PC and mobile KURO SNS sticker renderers load Cloudinary assets without th
 
 test("LINE Studio sticker uploads use the Kurogamesmaker Storage Relay", () => {
   const html = fs.readFileSync(new URL("../shop-studio/index.html", import.meta.url), "utf8");
-  assert.ok(html.includes('const STORAGE_RELAY_URL="https://kurolab.cc.cd/api/kuro-storage-relay"'));
+  assert.ok(html.includes('const STORAGE_RELAY_URL="https://api.kurogame.cc.cd/api/kuro-storage-relay"'));
   assert.match(html, /url\.pathname\.startsWith\("\/storage\/v1\/"\)\?STORAGE_RELAY_URL:RELAY_URL/);
   assert.match(html, /db\.storage\.from\("kuro-store-assets"\)\.upload/);
 });
