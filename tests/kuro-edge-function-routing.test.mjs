@@ -158,6 +158,24 @@ test("KURO Admin user details combine points and XP in one authenticated D1 view
   assert.match(page, /勝率/);
 });
 
+test("KUROADMIN account economy actions remain clickable and validate in-page", () => {
+  const page = read("admin/index.html");
+  const css = read("admin/admin-modern.css");
+  assert.match(page, /<form id="opsUserPointForm" class="ops-user-adjust-form" novalidate>/);
+  assert.match(page, /<form id="opsUserXpForm" class="ops-user-adjust-form" novalidate>/);
+  assert.match(page, /id="opsUserPointSubmit">/);
+  assert.match(page, /id="opsUserXpSubmit">/);
+  const previewStart = page.indexOf("function updateOpsUserAdjustmentPreview");
+  const submitStart = page.indexOf("async function submitOpsUserAdjustment", previewStart);
+  assert.ok(previewStart >= 0 && submitStart > previewStart, "account economy preview and submit handlers should exist");
+  assert.ok(page.slice(previewStart, submitStart).includes("submit.disabled=false;"),
+    "preview validation must not disable the account economy submit button");
+  assert.ok(css.includes("position:relative;z-index:2;pointer-events:auto"),
+    "the account detail panel must receive pointer events above the backdrop");
+  assert.ok(css.includes(".ops-user-detail-panel button,"),
+    "account economy controls must explicitly receive pointer events");
+});
+
 test("KURO Admin user list renders profile and equipped store avatars with a safe fallback", () => {
   const edge = read("supabase/functions/admin-console/index.ts");
   const page = read("admin/index.html");
