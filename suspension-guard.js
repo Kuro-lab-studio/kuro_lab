@@ -14,7 +14,7 @@
     : ["sb-cprvpphlfpmiegjiutjn-auth-token", "sb-kurolab-auth-token"];
   const EXPECTED_ISSUER = "https://cprvpphlfpmiegjiutjn.supabase.co/auth/v1";
   const TOKEN_EXPIRY_SKEW_SECONDS = 45;
-  const D1_URL = "https://api.kurogame.cc.cd/api/kuro-d1/admin-activity";
+  const D1_URL = "/api/kurogame-admin/admin-activity";
   let checking = false;
   let initialCheckPending = true;
   let redirected = false;
@@ -129,7 +129,7 @@
   check();
   window.setInterval(() => {
     if (document.visibilityState !== "hidden") check();
-  }, 10000);
+  }, 60000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") check();
   });
