@@ -392,11 +392,6 @@ async function executePendingOrders(db, sharedRow) {
   return await getSharedRow(db);
 }
 async function getHeldStockShares(db, symbol) {
-  if (db?.marketAccounts?.all) {
-    const rows = await marketAccountAll(db);
-    return Math.max(0, rows.reduce((total, row) =>
-      total + Math.max(0, Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0), 0));
-  }
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   const row = await db.prepare(
     "SELECT COALESCE(SUM(CAST(json_extract(holdings_json, ?) AS REAL)),0) AS total " +
@@ -438,18 +433,6 @@ async function getTotalHeldStockShares(db, symbol) {
 }
 
 async function getStockHoldingTotalsBySymbol(db, source) {
-  if (source === "user" && db?.marketAccounts?.all) {
-    const rows = await marketAccountAll(db);
-    const totals = new Map();
-    for (const row of rows) {
-      const holdings = parseJson(row.holdings_json, {});
-      for (const [symbol, holding] of Object.entries(holdings || {})) {
-        const quantity = Number(holding?.q || 0);
-        if (Number.isFinite(quantity) && quantity > 0) totals.set(symbol.toUpperCase(), (totals.get(symbol.toUpperCase()) || 0) + quantity);
-      }
-    }
-    return totals;
-  }
   const table = source === "bot" ? "market_bot_portfolio" : "market_user_accounts";
   const sql =
     "SELECT holding.key AS symbol, " +
