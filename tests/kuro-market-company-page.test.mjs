@@ -38,23 +38,23 @@ test("company industry fields use a shared categorized list of 150+ options and 
   assert.ok(industries.groups.some(group => group.items.includes("医薬品")));
 
   const known = industries.select("industry", "ゲーム");
-  assert.match(known, /<optgroup label="IT・通信・デジタル">/);
-  assert.match(known, /<option value="ゲーム" selected>ゲーム<\\/option>/);
+  assert.ok(known.includes('<optgroup label="IT・通信・デジタル">'));
+  assert.ok(known.includes('<option value="ゲーム" selected>ゲーム</option>'));
   const legacy = industries.select("industry", "旧業種");
-  assert.match(legacy, /現在の業種：旧業種/);
+  assert.ok(legacy.includes("現在の業種：旧業種"));
   const escaped = industries.select("industry", '<img src=x>');
-  assert.match(escaped, /&lt;img src=x&gt;/);
-  assert.doesNotMatch(escaped, /<img src=x>/);
+  assert.ok(escaped.includes("&lt;img src=x&gt;"));
+  assert.ok(!escaped.includes("<img src=x>"));
 
   for (const page of [html, marketAdminHtml]) {
-    assert.match(page, /industry-options\\.js\\?v=20261217-industry-options1/);
+    assert.ok(page.includes("industry-options.js?v=20261217-industry-options1"));
   }
-  assert.match(html, /KuroMarketIndustryOptions\\.select\\('nf_s','その他'\\)/);
-  assert.match(html, /infoField\\('業種','i_sec',c\\.sec,'industry'\\)/);
-  assert.match(html, /type==='industry'\\?window\\.KuroMarketIndustryOptions\\.select/);
-  assert.match(marketAdminHtml, /KuroMarketIndustryOptions\\.select\\('ac','その他'\\)/);
-  assert.match(marketAdminHtml, /KuroMarketIndustryOptions\\.select\\('dr_c'/);
-  assert.match(marketAdminHtml, /現在の業種：'\\+currentSector/);
+  assert.ok(html.includes("KuroMarketIndustryOptions.select('nf_s','その他')"));
+  assert.ok(html.includes("infoField('業種','i_sec',c.sec,'industry')"));
+  assert.ok(html.includes("type==='industry'?window.KuroMarketIndustryOptions.select"));
+  assert.ok(marketAdminHtml.includes("KuroMarketIndustryOptions.select('ac','その他')"));
+  assert.ok(marketAdminHtml.includes("KuroMarketIndustryOptions.select('dr_c'"));
+  assert.ok(marketAdminHtml.includes("現在の業種：'+currentSector"));
 });
 
 test("company page inline JavaScript parses", () => {
