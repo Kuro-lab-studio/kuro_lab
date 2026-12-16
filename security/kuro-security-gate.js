@@ -12,6 +12,9 @@ function ensureStyle(){
  #kuroSecurityGateOverlay .ksg-sub{margin:5px 0 19px;color:#8fa8c5;font-size:10px;letter-spacing:.18em}
  #kuroSecurityGateOverlay .ksg-message{min-height:44px;color:#d3dfef;font-size:12px}
  #kuroSecurityGateOverlay .ksg-human{margin:14px auto 0;display:flex;justify-content:center;min-height:65px}
+ #kuroSecurityGateOverlay .ksg-retry{min-height:40px;margin:12px auto 0;padding:0 18px;border:1px solid #3985b7;border-radius:10px;background:linear-gradient(110deg,#1c547b,#24578a);color:#f3faff;font:800 12px/1 system-ui,sans-serif;cursor:pointer}
+ #kuroSecurityGateOverlay .ksg-retry:disabled{opacity:.6;cursor:wait}
+ #kuroSecurityGateOverlay .ksg-retry[hidden]{display:none!important}
  #kuroSecurityGateOverlay .ksg-line{height:5px;margin:20px 0 12px;overflow:hidden;border-radius:99px;background:#22344b}
  #kuroSecurityGateOverlay .ksg-line:after{content:"";display:block;width:38%;height:100%;border-radius:99px;background:linear-gradient(90deg,#3887b8,#78e0ff);animation:ksg-scan 1.15s ease-in-out infinite}
  #kuroSecurityGateOverlay .ksg-state{color:#79d4ff;font-size:10px;font-weight:900;letter-spacing:.12em}
@@ -28,7 +31,7 @@ function show(message,state){
  let el=document.getElementById("kuroSecurityGateOverlay");
  if(!el){
   el=document.createElement("div");el.id="kuroSecurityGateOverlay";el.setAttribute("role","status");el.setAttribute("aria-live","polite");
-  el.innerHTML='<div class="ksg-card"><div class="ksg-icon" id="ksgIcon">◈</div><h2>KURO SECURITY GATE</h2><div class="ksg-sub">INTELLIGENT ACCESS VERIFICATION</div><div class="ksg-message" id="ksgMessage"></div><div class="ksg-human" id="ksgHuman"></div><div class="ksg-line"></div><div class="ksg-state" id="ksgState">VERIFYING ACCESS</div></div>';
+  el.innerHTML='<div class="ksg-card"><div class="ksg-icon" id="ksgIcon">◈</div><h2>KURO SECURITY GATE</h2><div class="ksg-sub">INTELLIGENT ACCESS VERIFICATION</div><div class="ksg-message" id="ksgMessage"></div><div class="ksg-human" id="ksgHuman"></div><button class="ksg-retry" id="ksgRetry" type="button" hidden>もう一度試す</button><div class="ksg-line"></div><div class="ksg-state" id="ksgState">VERIFYING ACCESS</div></div>';
   document.body.appendChild(el);
  }
  el.dataset.state=state||"checking";
@@ -36,6 +39,8 @@ function show(message,state){
  if(m)m.textContent=message||"アカウント、管理権限、セッション、接続環境を確認しています。";
  if(s)s.textContent=state==="deny"?"ACCESS BLOCKED":state==="ok"?"VERIFIED":"VERIFYING ACCESS";
  if(i)i.textContent=state==="deny"?"!":state==="ok"?"✓":"◈";
+ const retry=document.getElementById("ksgRetry");
+ if(retry&&state!=="retry"){retry.hidden=true;retry.disabled=false;retry.textContent="もう一度試す";}
  return el;
 }
 function removeTurnstileWidget(){
@@ -52,6 +57,52 @@ function hide(){
  removeTurnstileWidget();
  const el=document.getElementById("kuroSecurityGateOverlay");
  if(el)el.remove();
+}
+function showHumanRetry(message){
+ const el=document.getElementById("kuroSecurityGateOverlay");
+ if(el)el.dataset.state="retry";
+ const m=document.getElementById("ksgMessage");
+ const s=document.getElementById("ksgState");
+ const i=document.getElementById("ksgIcon");
+ const retry=document.getElementById("ksgRetry");
+ if(m)m.textContent=message||"人間確認を完了できませんでした。再試行してください。";
+ if(s)s.textContent="RETRY REQUIRED";
+ if(i)i.textContent="↻";
+ if(retry){
+  retry.hidden=false;
+  retry.disabled=false;
+  retry.textContent="もう一度試す";
+  retry.onclick=()=>{
+   if(retry.disabled)return;
+   const api=turnstileState.api||window.turnstile;
+   const widgetId=turnstileState.widgetId;
+   if(!api||widgetId===null||widgetId===undefined){
+    if(m)m.textContent="確認画面を再起動できません。ページを再読み込みしてください。";
+    return;
+   }
+   retry.disabled=true;
+   retry.textContent="再確認中…";
+   if(m)m.textContent="人間確認を再試行しています。";
+   if(s)s.textContent="RETRYING VERIFICATION";
+   if(i)i.textContent="◈";
+   if(el)el.dataset.state="checking";
+   try{
+    api.reset(widgetId);
+    setTimeout(()=>{
+     if(retry.isConnected&&!retry.hidden&&retry.disabled){
+      retry.disabled=false;
+      retry.textContent="もう一度試す";
+     }
+    },8000);
+   }catch(error){
+    console.warn("KURO Turnstile retry failed",error?.message||error);
+    retry.disabled=false;
+    retry.textContent="もう一度試す";
+    if(m)m.textContent="再試行を開始できませんでした。ページを再読み込みしてください。";
+    if(s)s.textContent="RETRY UNAVAILABLE";
+   }
+  };
+ }
 }
 const TURNSTILE_SITEKEY="0x4AAAAAAGWa4Op6C-Ci52dN";
 let turnstileLoadPromise=null;
@@ -90,9 +141,14 @@ function humanCheck(){
    sitekey:TURNSTILE_SITEKEY,
    action:"kuro_admin_gate",
    theme:"dark",
+   retry:"never",
    callback:async token=>{
     if(settled||tokenPending)return;
     tokenPending=true;
+    const retryButton=document.getElementById("ksgRetry");
+    if(retryButton){retryButton.hidden=true;retryButton.disabled=false;}
+    const messageNode=document.getElementById("ksgMessage");
+    if(messageNode)messageNode.textContent="人間確認を検証しています。";
     try{
      const response=await fetch("/api/turnstile/verify",{
       method:"POST",
@@ -106,15 +162,21 @@ function humanCheck(){
       const codes=Array.isArray(result?.errorCodes)?result.errorCodes.filter(Boolean):[];
       const code=[result?.code,...codes].filter(Boolean).join(":");
       const message=result?.message||"人間確認に失敗しました。";
-      throw new Error(code?message+"（"+code+"）":message);
+      tokenPending=false;
+      showHumanRetry(code?message+"（"+code+"）":message);
+      return;
      }
      settle(null,result);
     }catch(error){
-     settle(error instanceof Error?error:new Error("人間確認に失敗しました。"));
+     tokenPending=false;
+     showHumanRetry(error instanceof Error?error.message:"人間確認に失敗しました。接続を確認して再試行してください。");
     }
    },
-   "expired-callback":()=>settle(new Error("確認期限が切れました。もう一度お試しください。")),
-   "error-callback":code=>settle(new Error("人間確認に失敗しました。再試行してください。"+(code?" ("+code+")":"")))
+   "expired-callback":()=>showHumanRetry("確認期限が切れました。再試行してください。"),
+   "error-callback":code=>{
+    showHumanRetry("Cloudflareの人間確認に失敗しました。再試行してください。"+(code?" ("+code+")":""));
+    return true;
+   }
   });
   turnstileState.widgetId=widgetId;
  }).catch(error=>settle(error instanceof Error?error:new Error("人間確認を開始できませんでした。")));
