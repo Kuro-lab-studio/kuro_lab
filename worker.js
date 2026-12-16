@@ -7,7 +7,7 @@ import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1Security
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
 import { handleKuroMarketRequest, handleKuroMarketScheduledNews } from "./kuro-market-d1.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
-import { getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
+import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
@@ -35,6 +35,72 @@ function queueKuroMarketPublicSnapshot(ctx, env) {
   if (ctx?.waitUntil) ctx.waitUntil(task);
   else return task;
 }
+
+async function activateKuroMarketRuntimeOnce(env) {
+  const migration = await getKuroMarketMigrationStatus(env);
+  if (String(migration?.status || "") !== "verified") throw new Error("KURO MARKET Turso cutover is not verified");
+  const db = await getKuroMarketDb(env);
+  if (!db) throw new Error("KURO MARKET Turso database is unavailable");
+  const now = new Date().toISOString();
+  const shared = await db.prepare("SELECT state_json,version,config_version FROM market_shared_state WHERE id=1 LIMIT 1").first();
+  if (!shared) throw new Error("KURO MARKET initial state is missing");
+  let state = {};
+  try { state = JSON.parse(String(shared.state_json || "{}")); } catch (_) {}
+  if (!state || typeof state !== "object" || Array.isArray(state)) state = {};
+  const previousNews = state.newsSettings && typeof state.newsSettings === "object" ? state.newsSettings : {};
+  state.halt = false;
+  state.newsSettings = {
+    ...previousNews,
+    autoGenerate: true,
+    intervalHours: 2,
+    capacityVersion: 2,
+    monitorEnabled: true,
+    eventDriven: true,
+    eventCooldownMinutes: 2,
+    dailyArticleLimit: 120
+  };
+  const stateUpdate = await db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=? AND config_version=?"
+  ).bind(JSON.stringify(state), now, Number(shared.version || 1), Number(shared.config_version || 1)).run();
+  if (Number(stateUpdate?.meta?.changes || 0) !== 1) throw new Error("KURO MARKET state changed during activation; retry required");
+
+  const botUpdate = await db.prepare(
+    "UPDATE market_bot_settings SET enabled=1,max_trades_per_tick=3,cooldown_seconds=180,updated_at=?,updated_by=NULL WHERE id=1"
+  ).bind(now).run();
+  if (Number(botUpdate?.meta?.changes || 0) !== 1) throw new Error("KURO MARKET BOT settings could not be activated");
+  const aiUpdate = await db.prepare(
+    "UPDATE market_ai_company_settings SET enabled=1,interval_minutes=360,max_runs_per_tick=1,updated_at=?,updated_by=NULL WHERE id=1"
+  ).bind(now).run();
+  if (Number(aiUpdate?.meta?.changes || 0) !== 1) throw new Error("KURO MARKET AI company settings could not be activated");
+
+  const [botState, aiState, sharedState, botCounts, aiCounts] = await Promise.all([
+    db.prepare("SELECT enabled FROM market_bot_settings WHERE id=1").first(),
+    db.prepare("SELECT enabled FROM market_ai_company_settings WHERE id=1").first(),
+    db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first(),
+    db.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS enabled FROM market_bot_accounts").first(),
+    db.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS enabled FROM market_ai_companies").first()
+  ]);
+  let verifiedState = {};
+  try { verifiedState = JSON.parse(String(sharedState?.state_json || "{}")); } catch (_) {}
+  const verifiedNews = verifiedState?.newsSettings || {};
+  if (Number(botState?.enabled) !== 1 || Number(aiState?.enabled) !== 1 ||
+      verifiedState?.halt === true || verifiedNews.autoGenerate !== true || Number(botCounts?.enabled) < 1) {
+    throw new Error("KURO MARKET runtime activation verification failed");
+  }
+  return {
+    ok: true, status: "active", botsEnabled: true,
+    enabledBotAccounts: Number(botCounts?.enabled) || 0,
+    totalBotAccounts: Number(botCounts?.total) || 0,
+    aiCompanyManagementEnabled: true,
+    enabledAiCompanies: Number(aiCounts?.enabled) || 0,
+    totalAiCompanies: Number(aiCounts?.total) || 0,
+    newsAutoGenerate: true,
+    newsIntervalHours: Number(verifiedNews.intervalHours) || 2,
+    newsDailyLimit: Number(verifiedNews.dailyArticleLimit) || 120,
+    listedCompanies: Array.isArray(verifiedState.cos) ? verifiedState.cos.length : 0
+  };
+}
+
 import { DaifugoD1Error, runKuroD1DaifugoGameAction } from "./kuro-daifugo-game-d1.js";
 import { WerewolfD1Error, runKuroD1WerewolfAction, initializeKuroD1WerewolfRoom, joinKuroD1WerewolfRoom, syncKuroD1WerewolfRoomMembers, readKuroD1WerewolfState } from "./kuro-werewolf-game-d1.js";
 import { runKuroAiD1TurnLoop, KURO_AI_PLAYER_ID } from "./kuro-ai/d1-runner.mjs";
@@ -6377,6 +6443,12 @@ export default {
             status: current.status,
             migratedRows: Number(current.migrated_rows) || 0
           });
+          return;
+        }
+
+        if (env?.KURO_MARKET_RUNTIME_START_ONCE === "true") {
+          const activation = await activateKuroMarketRuntimeOnce(env);
+          console.log("KURO MARKET runtime activation completed", activation);
           return;
         }
 
