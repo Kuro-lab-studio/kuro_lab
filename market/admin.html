@@ -315,7 +315,7 @@ function emptyMarketAdminState(){
  };
 }
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
-let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,maxEvaluationsPerTick:250},summary:{},strategyStats:[],batches:[],trades:[]},marketBotError='';
+let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,virtualPopulation:10000,activeParticipantsPerTick:100},summary:{},batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
 const MARKET_ACCOUNT_PAGE_SIZE=100;
 const TABS=[['dash','ダッシュボード'],['co','企業管理'],['ops','市場操作'],['asset','資産管理'],['ord','注文・取引'],['fx','為替'],['news','AIニュース編集部'],['sns','公式SNSアカウント'],['bots','市場BOT'],['aico','AI経営企業'],['sys','ログ・バックアップ']];
