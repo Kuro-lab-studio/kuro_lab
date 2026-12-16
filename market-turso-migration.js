@@ -483,7 +483,7 @@ export async function verifyKuroMarketTursoPrepared(env) {
       { sql: "SELECT market_signature,last_event_run_at_ms FROM market_bot_trigger_state WHERE id=1 LIMIT 1" },
       { sql: "SELECT enabled,chat_enabled,delivery_version FROM market_news_sns_state WHERE id=1 LIMIT 1" },
       { sql: "SELECT COUNT(*) AS row_count FROM market_public_snapshot" },
-      { sql: "SELECT COUNT(*) AS row_count FROM market_bot_accounts" }
+      { sql: "SELECT COUNT(*) AS row_count FROM market_bot_portfolio" }
     ]);
     const stateRow = parseRows(initialStateResults[0])[0];
     const state = JSON.parse(String(stateRow?.state_json || "{}"));
@@ -499,8 +499,8 @@ export async function verifyKuroMarketTursoPrepared(env) {
     const botTrigger = parseRows(initialStateResults[4])[0];
     const sns = parseRows(initialStateResults[5])[0];
     const snapshot = parseRows(initialStateResults[6])[0];
-    const botInvestors = parseRows(initialStateResults[7])[0];
-    if (Number(botInvestors?.row_count) !== 10000 ||
+    const botPortfolio = parseRows(initialStateResults[7])[0];
+    if (Number(botPortfolio?.row_count) !== 1 ||
         Number(bot?.enabled) !== 0 || Number(ai?.enabled) !== 0 ||
         String(botRuntime?.cursor_bot_id || "") !== "" || botRuntime?.last_run_at || botRuntime?.last_batch_id ||
         String(botTrigger?.market_signature || "") !== "" || Number(botTrigger?.last_event_run_at_ms) !== 0 ||
