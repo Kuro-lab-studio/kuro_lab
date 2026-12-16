@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   chooseAggregateSide,
+  handleKuroMarketBotsRequest,
   handleKuroMarketScheduledBots,
   getKuroMarketRandomBotSchedule,
   MARKET_BOT_VIRTUAL_POPULATION,
@@ -138,6 +139,18 @@ test("one aggregate BOT represents the 10,000-person pool without individual acc
   const company = { s: "KRTC", p: 110, o: 100 };
   assert.equal(chooseAggregateSide(company, { newsArticles: [] }, {}), "buy");
   assert.equal(chooseAggregateSide(company, { newsArticles: [] }, { q: 10, a: 100 }), "sell");
+});
+
+
+test("unauthorized BOT API requests do not run the legacy-account migration", async () => {
+  const fixture = makeAggregateDb();
+  const response = await handleKuroMarketBotsRequest(
+    new Request("https://kurolab.cc.cd/api/kuro-market/bots", { method: "GET" }),
+    { KURO_BACKEND_DB: fixture.db }
+  );
+  assert.equal(response.status, 401);
+  assert.equal(fixture.calls.batches, 0);
+  assert.equal(fixture.calls.legacyDeletes, 0);
 });
 
 test("scheduled BOT runs one batch and writes its aggregate portfolio once", async () => {
