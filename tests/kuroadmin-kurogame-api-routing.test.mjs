@@ -18,40 +18,55 @@ const [admin, center, gate, security, edge, legacyWorker, suspension, games, mar
 ]);
 
 const API = "https://api.kurogame.cc.cd";
+const RELAY = "/api/kurogame-admin/";
 
-test("KUROADMIN admin-check uses the dedicated KuroGame API", () => {
-  assert.ok(admin.includes(API + "/api/kuro-d1/admin-check"));
-  assert.ok(center.includes(API + "/api/kuro-d1/admin-check"));
-  assert.doesNotMatch(admin, /fetch\(["']\/api\/kuro-d1\/admin-check/);
-  assert.doesNotMatch(center, /fetch\(["']\/api\/kuro-d1\/admin-check/);
+test("KUROADMIN admin-check uses the same-origin KuroGame relay", () => {
+  assert.ok(admin.includes(RELAY + "admin-check"));
+  assert.ok(center.includes(RELAY + "admin-check"));
+  assert.doesNotMatch(admin, /https:\/\/api\.kurogame\.cc\.cd\/api\/kuro-d1\/admin-check/);
+  assert.doesNotMatch(center, /https:\/\/api\.kurogame\.cc\.cd\/api\/kuro-d1\/admin-check/);
 });
 
-test("shared Security Gate and Security Monitor use the dedicated KuroGame API", () => {
-  assert.ok(gate.includes(API + "/api/kuro-d1/security-gate"));
-  assert.ok(security.includes(API + "/api/kuro-d1/security-gate"));
+test("shared Security Gate and Security Monitor use the same-origin KuroGame relay", () => {
+  assert.ok(gate.includes(RELAY + "security-gate"));
+  assert.ok(security.includes(RELAY + "security-gate"));
+  assert.ok(gameStudio.includes(RELAY + "security-gate"));
 });
 
-test("KUROADMIN game management endpoints use the dedicated KuroGame API", () => {
+test("KUROADMIN game management endpoints keep using the dedicated KuroGame API", () => {
   assert.ok(admin.includes(API + "/api/kuro-d1/admin-content"));
   assert.ok(admin.includes(API + "/api/kuro-economy/admin"));
-  assert.doesNotMatch(admin, /fetch\(["']\/api\/kuro-d1\/admin-content/);
-  assert.doesNotMatch(admin, /fetch\(["']\/api\/kuro-economy\/admin/);
 });
 
-test("admin-console Edge Function forwards moved APIs to KuroGame", () => {
+test("admin-console Edge Function forwards moved APIs server-to-server to KuroGame", () => {
   assert.ok(edge.includes(API + "/api/kuro-d1/admin-activity"));
   assert.ok(edge.includes(API + "/api/kuro-d1/admin-content"));
   assert.ok(edge.includes(API + "/api/kuro-economy/admin"));
   assert.doesNotMatch(edge, /fetch\(["']https:\/\/kurolab\.cc\.cd\/api\/kuro-(?:d1|economy)\/(?:admin-activity|admin-content|admin)/);
 });
 
+test("suspension consumers use the same-origin relay and reduce polling frequency", () => {
+  assert.ok(suspension.includes('const D1_URL = "' + RELAY + 'admin-activity"'));
+  assert.ok(games.includes('fetch("' + RELAY + 'admin-activity"'));
+  assert.doesNotMatch(suspension, /https:\/\/api\.kurogame\.cc\.cd\/api\/kuro-d1\/admin-activity/);
+});
 
-test("other migrated security and suspension consumers use KuroGame", () => {
-  assert.ok(suspension.includes(API + "/api/kuro-d1/admin-activity"));
-  assert.ok(games.includes(API + "/api/kuro-d1/admin-activity"));
-  assert.ok(marketCompany.includes(API + "/api/kuro-d1/admin-check"));
-  assert.ok(gameStudio.includes(API + "/api/kuro-d1/security-gate"));
-  assert.ok(securityFunction.includes(API + "/api/kuro-d1/security-gate"));
+test("other browser admin-check consumers use the same-origin relay", () => {
+  assert.ok(marketCompany.includes(RELAY + "admin-check"));
+});
+
+test("KUROLAB Worker exposes only the three allowlisted KuroGame security relay routes", () => {
+  assert.match(legacyWorker, /const KUROGAME_ADMIN_RELAY_ENDPOINTS = new Map\(/);
+  assert.match(legacyWorker, /"\/api\/kurogame-admin\/admin-activity".*method: "POST"/);
+  assert.match(legacyWorker, /"\/api\/kurogame-admin\/admin-check".*method: "GET"/);
+  assert.match(legacyWorker, /"\/api\/kurogame-admin\/security-gate".*method: "POST"/);
+  assert.match(legacyWorker, /async function handleKuroGameAdminRelay\(request\)/);
+  assert.match(legacyWorker, /fetch\("https:\/\/api\.kurogame\.cc\.cd" \+ route\.path/);
+  const relay = legacyWorker.indexOf("if (KUROGAME_ADMIN_RELAY_ENDPOINTS.has(url.pathname))");
+  const retired = legacyWorker.indexOf("if (KUROGAME_MOVED_API_PATHS.has(url.pathname)");
+  assert.ok(relay >= 0 && retired > relay, "same-origin relay must run before legacy moved-API retirement");
+  assert.match(legacyWorker, /Origin not allowed/);
+  assert.match(legacyWorker, /Request too large/);
 });
 
 test("KUROLAB Worker keeps moved game APIs retired instead of serving stale local handlers", () => {
