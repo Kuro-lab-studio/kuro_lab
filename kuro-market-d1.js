@@ -392,11 +392,6 @@ async function executePendingOrders(db, sharedRow) {
   return await getSharedRow(db);
 }
 async function getHeldStockShares(db, symbol) {
-  if (db?.marketAccounts?.all) {
-    const rows = await marketAccountAll(db);
-    return Math.max(0, rows.reduce((total, row) =>
-      total + Math.max(0, Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0), 0));
-  }
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   const row = await db.prepare(
     "SELECT COALESCE(SUM(CAST(json_extract(holdings_json, ?) AS REAL)),0) AS total " +
@@ -409,14 +404,24 @@ async function getBotHeldStockShares(db, symbol) {
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   try {
     const row = await db.prepare(
-      "SELECT COALESCE(SUM(CAST(json_extract(holdings_json, ?) AS REAL)),0) AS total " +
-      "FROM market_bot_accounts WHERE json_valid(holdings_json)=1 " +
-      "AND CAST(COALESCE(json_extract(holdings_json, ?),0) AS REAL)>0"
-    ).bind(path, path).first();
+      "SELECT MAX(CAST(COALESCE(json_extract(holdings_json, ?),0) AS REAL)) AS total " +
+      "FROM market_bot_portfolio WHERE id=1"
+    ).bind(path).first();
     return Math.max(0, Number(row?.total) || 0);
   } catch (error) {
-    if (/no such table.*market_bot_accounts/i.test(String(error?.message || error))) return 0;
-    throw error;
+    if (!/no such table.*market_bot_portfolio/i.test(String(error?.message || error))) throw error;
+    // Until the first aggregate BOT initialization runs, count the legacy pool.
+    try {
+      const legacy = await db.prepare(
+        "SELECT COALESCE(SUM(CAST(json_extract(holdings_json, ?) AS REAL)),0) AS total " +
+        "FROM market_bot_accounts WHERE json_valid(holdings_json)=1 " +
+        "AND CAST(COALESCE(json_extract(holdings_json, ?),0) AS REAL)>0"
+      ).bind(path, path).first();
+      return Math.max(0, Number(legacy?.total) || 0);
+    } catch (legacyError) {
+      if (/no such table.*market_bot_accounts/i.test(String(legacyError?.message || legacyError))) return 0;
+      throw legacyError;
+    }
   }
 }
 async function getTotalHeldStockShares(db, symbol) {
@@ -428,25 +433,14 @@ async function getTotalHeldStockShares(db, symbol) {
 }
 
 async function getStockHoldingTotalsBySymbol(db, source) {
-  if (source === "user" && db?.marketAccounts?.all) {
-    const rows = await marketAccountAll(db);
-    const totals = new Map();
-    for (const row of rows) {
-      const holdings = parseJson(row.holdings_json, {});
-      for (const [symbol, holding] of Object.entries(holdings || {})) {
-        const quantity = Number(holding?.q || 0);
-        if (Number.isFinite(quantity) && quantity > 0) totals.set(symbol.toUpperCase(), (totals.get(symbol.toUpperCase()) || 0) + quantity);
-      }
-    }
-    return totals;
-  }
-  const table = source === "bot" ? "market_bot_accounts" : "market_user_accounts";
+  const table = source === "bot" ? "market_bot_portfolio" : "market_user_accounts";
   const sql =
     "SELECT holding.key AS symbol, " +
     "COALESCE(SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 " +
     "THEN CAST(json_extract(holding.value,'$.q') AS REAL) ELSE 0 END),0) AS total " +
     "FROM " + table + " AS account, " +
     "json_each(CASE WHEN json_valid(account.holdings_json)=1 THEN account.holdings_json ELSE '{}' END) AS holding " +
+    (source === "bot" ? "WHERE account.id=1 " : "") +
     "GROUP BY holding.key";
   try {
     const rows = await getAll(db.prepare(sql));
@@ -455,10 +449,22 @@ async function getStockHoldingTotalsBySymbol(db, source) {
       Math.max(0, Number(row.total) || 0)
     ]));
   } catch (error) {
-    if (source === "bot" && /no such table.*market_bot_accounts/i.test(String(error?.message || error))) {
-      return new Map();
+    if (source !== "bot" || !/no such table.*market_bot_portfolio/i.test(String(error?.message || error))) {
+      throw error;
     }
-    throw error;
+    // Backward-compatible read while the new single-row portfolio is created.
+    const legacyRows = await getAll(db.prepare(
+      "SELECT holding.key AS symbol," +
+      "SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 " +
+      "THEN CAST(json_extract(holding.value,'$.q') AS REAL) ELSE 0 END) AS total " +
+      "FROM market_bot_accounts AS account," +
+      "json_each(CASE WHEN json_valid(account.holdings_json)=1 THEN account.holdings_json ELSE '{}' END) AS holding " +
+      "GROUP BY holding.key"
+    ));
+    return new Map(legacyRows.map(row => [
+      String(row.symbol || "").toUpperCase(),
+      Math.max(0, Number(row.total) || 0)
+    ]));
   }
 }
 

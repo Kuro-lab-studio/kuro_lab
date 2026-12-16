@@ -315,7 +315,7 @@ function emptyMarketAdminState(){
  };
 }
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
-let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,maxEvaluationsPerTick:250},summary:{},strategyStats:[],batches:[],trades:[]},marketBotError='';
+let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,virtualPopulation:10000,activeParticipantsPerTick:100},summary:{},batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
 const MARKET_ACCOUNT_PAGE_SIZE=100;
 const TABS=[['dash','ダッシュボード'],['co','企業管理'],['ops','市場操作'],['asset','資産管理'],['ord','注文・取引'],['fx','為替'],['news','AIニュース編集部'],['sns','公式SNSアカウント'],['bots','市場BOT'],['aico','AI経営企業'],['sys','ログ・バックアップ']];
@@ -497,12 +497,11 @@ function saveMarketBotSettings(){
  if(!need())return;
  const settings=marketBotData.settings||{},maxTrades=Number($('marketBotMaxTrades')?.value||settings.maxTradesPerTick||3);
  const cooldown=Number($('marketBotCooldown')?.value||settings.cooldownSeconds||180),enabled=$('marketBotEnabled')?.checked===true;
- go({title:'市場BOTの一括設定を保存します',ok:'保存する',lines:['全体稼働：'+(enabled?'ON':'OFF'),'1回のBOT実行で評価：最大'+Number(settings.maxEvaluationsPerTick||250)+'人','1回のBOT実行での最大売買：'+maxTrades+'件','BOTの再評価待機：'+Math.round(cooldown/60)+'分']},()=>{(async()=>{
-  try{marketBotData=await window.marketAdminApi('POST',{action:'settings',enabled,maxTradesPerTick:maxTrades,cooldownSeconds:cooldown},null,'/api/kuro-market/bots');marketBotError='';render();toast('市場BOTの一括設定を保存しました');}
+ go({title:'統合市場BOTの設定を保存します',ok:'保存する',lines:['BOT稼働：'+(enabled?'ON':'OFF'),'1回の実行で取引する最大銘柄数：'+maxTrades+'銘柄','BOT実行の最短間隔：'+Math.round(cooldown/60)+'分','仮想参加者規模：10,000人相当（個別口座なし）']},()=>{(async()=>{
+  try{marketBotData=await window.marketAdminApi('POST',{action:'settings',enabled,maxTradesPerTick:maxTrades,cooldownSeconds:cooldown},null,'/api/kuro-market/bots');marketBotError='';render();toast('統合市場BOTの設定を保存しました');}
   catch(error){toast(error?.message||'BOT設定を保存できませんでした',1);}
  })()});
 }
-
 async function loadMarketAiCompanies(){
  try{marketAiCompanyData=await window.marketAdminApi('GET',null,null,'/api/kuro-market/ai-companies');marketAiCompanyError='';}
  catch(error){marketAiCompanyError=error?.message||'AI経営企業を読み込めませんでした';}
@@ -654,27 +653,29 @@ sns(){
  '<button class="btn sm o mt" onclick="loadOfficialAccount()">設定を再読み込み</button></div></div></div>'+
  '<div class="card mt"><h2>運用ルール</h2><div class="body"><ul><li>アカウントIDは固定です（@kuro_market_news）。</li><li>プロフィール変更はKURO SNS上の表示プロフィールに反映されます。</li><li>トーク配信は既存のDM・グループメッセージ基盤を利用し、別のメッセージシステムは作りません。</li><li>同じニュース記事が同じ相手・同じグループへ二重送信されないよう管理します。</li><li>ニュース記事のカードからSNSに配信済みの投稿・トークをまとめて撤回できます。</li></ul></div></div>';
 },
+
 bots(){
  const data=marketBotData||{},settings=data.settings||{},summary=data.summary||{};
- const strategies=Array.isArray(data.strategyStats)?data.strategyStats:[];
  const trades=Array.isArray(data.trades)?data.trades:[];
  const batches=Array.isArray(data.batches)?data.batches:[];
  const k=(label,value,sub)=>'<div class="card kpi body"><small>'+label+'</small><div class="big num">'+value+'</div><small>'+sub+'</small></div>';
- const strategyRows=strategies.map(item=>'<tr><td class="l">'+esc(item.label)+'</td><td class="num">'+f(item.count,0)+'</td><td class="num">'+f(item.enabledCount,0)+'</td></tr>').join('');
- const tradeRows=trades.map(item=>'<tr><td>'+esc(new Date(item.created_at).toLocaleString('ja-JP'))+'</td><td class="l">'+esc(item.bot_name||'投資家BOT')+'</td><td>'+esc(item.symbol)+'</td><td class="'+(item.side==='buy'?'up':'down')+'">'+(item.side==='buy'?'買い':'売り')+'</td><td class="num">'+f(item.quantity,0)+'</td><td class="num">'+f(item.price)+'</td><td class="num">'+f(item.notional)+'</td></tr>').join('');
+ const tradeRows=trades.map(item=>'<tr><td>'+esc(new Date(item.created_at).toLocaleString('ja-JP'))+'</td><td>'+esc(item.symbol)+'</td><td class="'+(item.side==='buy'?'up':'down')+'">'+(item.side==='buy'?'買い':'売り')+'</td><td class="num">'+f(item.quantity,0)+'</td><td class="num">'+f(item.price)+'</td><td class="num">'+f(item.notional)+'</td><td class="l">'+esc(item.bot_name||'統合市場BOT')+'</td></tr>').join('');
  const batchRows=batches.map(item=>'<tr><td>'+esc(new Date(item.created_at).toLocaleString('ja-JP'))+'</td><td class="num">'+f(item.evaluated_count,0)+'</td><td class="num">'+f(item.trade_count,0)+'</td><td class="num">'+f(item.volume,0)+'</td><td class="num">'+f(item.notional)+'</td><td class="l">'+esc(item.batch_id)+'</td></tr>').join('');
  return (marketBotError?'<div class="card body"><p class="note">'+esc(marketBotError)+'</p><button class="btn" onclick="loadMarketBots()">再読み込み</button></div>':'')+
- '<div class="grid g4">'+k('投資家BOT',f(summary.botCount||0,0),'目標 10,000人')+k('稼働中',f(summary.enabledCount||0,0),'統合エンジン配下')+k('仮想資金合計',f(summary.totalCash||0,0)+' KCO','BOT専用資金')+k('累計売買',f(summary.tradeCount||0,0),'BOT約定履歴')+'</div>'+
- '<div class="card mt"><h2>統合BOTエンジン</h2><div class="body"><p class="note">10,000人分の投資家プロフィールを1つの統合エンジンで管理します。投資家ごとのWorker通信や個別AIはありません。通常は5分ごとに最大250人を順番に評価し、ニュース発生・大きな株価変動時には臨時実行、さらに日本時間で1日2〜3回ランダムに追加実行します。1回の実行は最大6件の注文を1つのD1トランザクションで反映し、BOTの残高・保有株は個別に保持します。</p>'+
- '<div class="frm mt" style="grid-template-columns:1fr 1fr 1fr auto">'+field('自動売買','<label class="chk"><input type="checkbox" id="marketBotEnabled" '+(settings.enabled?'checked':'')+'> 市場BOT全体を稼働</label>')+
- field('1回のBOT実行での最大売買','<select id="marketBotMaxTrades">'+[1,2,3,4,5,6].map(v=>'<option value="'+v+'" '+(Number(settings.maxTradesPerTick||3)===v?'selected':'')+'>'+v+'件</option>').join('')+'</select>')+
- field('BOTごとの再評価待機時間','<select id="marketBotCooldown">'+[120,180,300,600,900,1800,3600].map(v=>'<option value="'+v+'" '+(Number(settings.cooldownSeconds||180)===v?'selected':'')+'>'+Math.round(v/60)+'分</option>').join('')+'</select>')+
+ '<div class="grid g4">'+k('市場BOT','1体','全銘柄を担当する統合BOT')+
+ k('仮想参加者規模',f(settings.virtualPopulation||10000,0),'個別アカウントは作成しません')+
+ k('BOT資金',f(summary.totalCash||0,0)+' KCO','統合ポートフォリオ残高')+
+ k('累計約定',f(summary.tradeCount||0,0),'銘柄別の集計約定履歴')+'</div>'+
+ '<div class="card mt"><h2>統合市場BOT</h2><div class="body"><p class="note">1つのBOTが最大10,000人規模の仮想参加者を代表します。個人ごとの口座・AI判断・注文・取引履歴は作らず、売買需要を銘柄単位で集約して約定します。1サイクルの売買量は100人分相当を基準に計算し、株式在庫・BOT資金・価格上限に合わせて調整します。DBには統合ポートフォリオを1回だけ更新し、銘柄ごとの約定結果だけを記録します。</p>'+
+ '<div class="frm mt" style="grid-template-columns:1fr 1fr 1fr auto">'+
+ field('自動売買','<label class="chk"><input type="checkbox" id="marketBotEnabled" '+(settings.enabled?'checked':'')+'> 統合市場BOTを稼働')+
+ field('1回の実行で取引する最大銘柄数','<select id="marketBotMaxTrades">'+[1,2,3,4,5,6].map(v=>'<option value="'+v+'" '+(Number(settings.maxTradesPerTick||3)===v?'selected':'')+'>'+v+'銘柄</option>').join('')+'</select>')+
+ field('BOT実行の最短間隔','<select id="marketBotCooldown">'+[120,180,300,600,900,1800,3600].map(v=>'<option value="'+v+'" '+(Number(settings.cooldownSeconds||180)===v?'selected':'')+'>'+Math.round(v/60)+'分</option>').join('')+'</select>')+
  '<button class="btn" style="align-self:end" onclick="saveMarketBotSettings()">設定を保存</button></div>'+
- '<div class="sw mt"><div><span class="pill '+(settings.enabled?'on':'off')+'">'+(settings.enabled?'BOT稼働中':'BOT停止中')+'</span><p class="note">'+(settings.enabled?'自動売買は有効です。':'全BOTの自動売買を停止しています。')+'</p></div><button class="btn '+(settings.enabled?'r':'g')+'" onclick="setMarketBotRunState('+(settings.enabled?'false':'true')+')">'+(settings.enabled?'BOTを即時停止':'BOTを再開')+'</button></div>'+
- '<p class="note mt">毎回の評価上限：'+f(settings.maxEvaluationsPerTick||250,0)+'人 ／ 最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
- '<div class="card mt"><h2>投資家タイプ別の人数</h2><div class="scroll"><table><thead><tr><th class="l">投資スタイル</th><th>登録数</th><th>稼働数</th></tr></thead><tbody>'+(strategyRows||'<tr><td colspan="3" class="note">投資家データがありません。</td></tr>')+'</tbody></table></div></div>'+
- '<div class="card mt"><h2>一括処理履歴</h2><div class="scroll"><table><thead><tr><th>処理時刻</th><th>評価人数</th><th>売買件数</th><th>株数</th><th>取引金額</th><th class="l">バッチID</th></tr></thead><tbody>'+(batchRows||'<tr><td colspan="6" class="note">一括処理履歴はまだありません。</td></tr>')+'</tbody></table></div></div>'+
- '<div class="card mt"><h2>直近のBOT約定（'+trades.length+'件）</h2><div class="scroll"><table><thead><tr><th>日時</th><th class="l">投資家</th><th>銘柄</th><th>売買</th><th>数量</th><th>約定価格</th><th>取引金額</th></tr></thead><tbody>'+(tradeRows||'<tr><td colspan="7" class="note">まだBOT取引はありません。</td></tr>')+'</tbody></table></div></div>';
+ '<div class="sw mt"><div><span class="pill '+(settings.enabled?'on':'off')+'">'+(settings.enabled?'BOT稼働中':'BOT停止中')+'</span><p class="note">'+(settings.enabled?'統合BOTの自動売買は有効です。':'統合BOTの自動売買を停止しています。')+'</p></div><button class="btn '+(settings.enabled?'r':'g')+'" onclick="setMarketBotRunState('+(settings.enabled?'false':'true')+')">'+(settings.enabled?'BOTを即時停止':'BOTを再開')+'</button></div>'+
+ '<p class="note mt">1サイクルの仮想参加者規模：'+f(settings.virtualPopulation||10000,0)+'人 ／ 売買量の基準：'+f(settings.activeParticipantsPerTick||100,0)+'人分相当 ／ 最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
+ '<div class="card mt"><h2>一括処理履歴</h2><div class="scroll"><table><thead><tr><th>処理時刻</th><th>仮想参加者規模</th><th>約定銘柄数</th><th>株数</th><th>取引金額</th><th class="l">バッチID</th></tr></thead><tbody>'+(batchRows||'<tr><td colspan="6" class="note">一括処理履歴はまだありません。</td></tr>')+'</tbody></table></div></div>'+
+ '<div class="card mt"><h2>直近の統合BOT約定（'+trades.length+'件）</h2><div class="scroll"><table><thead><tr><th>日時</th><th>銘柄</th><th>売買</th><th>数量</th><th>約定価格</th><th>取引金額</th><th class="l">記録元</th></tr></thead><tbody>'+(tradeRows||'<tr><td colspan="7" class="note">まだBOT取引はありません。</td></tr>')+'</tbody></table></div></div>';
 },
 aico(){
  const data=marketAiCompanyData||{},settings=data.settings||{},summary=data.summary||{},companies=Array.isArray(data.companies)?data.companies:[],decisions=Array.isArray(data.decisions)?data.decisions:[],actions=Array.isArray(data.actions)?data.actions:[];
