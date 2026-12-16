@@ -355,7 +355,7 @@ footer{padding:24px 0 34px;border-top:1px solid var(--line);color:#8c829f;font-s
 const SUPABASE_URL="https://cprvpphlfpmiegjiutjn.supabase.co";
 const PUBLISHABLE_KEY="sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 const RELAY_URL="https://kurolab.cc.cd/api/cloudflare-relay";
-const STORAGE_RELAY_URL="https://kurolab.cc.cd/api/kuro-storage-relay";
+const STORAGE_RELAY_URL="https://api.kurogame.cc.cd/api/kuro-storage-relay";
 async function shopStudioFetch(input,init){
  const req=new Request(input,init),url=new URL(req.url);
  if(url.origin!==SUPABASE_URL)return fetch(req);
