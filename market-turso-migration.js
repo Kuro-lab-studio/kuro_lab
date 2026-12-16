@@ -195,74 +195,6 @@ async function verifyInitialRowCounts(env, tables) {
     }
   }
 }
-async function seedKuroMarketDefaultInvestors(env, now) {
-  const starters = [
-    ["kuro-bot-momentum-01","トレンド観測01","momentum"],
-    ["kuro-bot-momentum-02","トレンド観測02","momentum"],
-    ["kuro-bot-momentum-03","トレンド観測03","momentum"],
-    ["kuro-bot-value-01","バリュー調査01","value"],
-    ["kuro-bot-value-02","バリュー調査02","value"],
-    ["kuro-bot-value-03","バリュー調査03","value"],
-    ["kuro-bot-contrarian-01","逆張り分析01","contrarian"],
-    ["kuro-bot-contrarian-02","逆張り分析02","contrarian"],
-    ["kuro-bot-contrarian-03","逆張り分析03","contrarian"],
-    ["kuro-bot-news-01","ニュース読解01","news"],
-    ["kuro-bot-news-02","ニュース読解02","news"],
-    ["kuro-bot-news-03","ニュース読解03","news"],
-    ["kuro-bot-balanced-01","市場バランス01","balanced"],
-    ["kuro-bot-balanced-02","市場バランス02","balanced"],
-    ["kuro-bot-balanced-03","市場バランス03","balanced"]
-  ];
-  const values = starters.flatMap(([botId,name,strategy]) => [
-    botId,name,strategy,1,10000,"{}","[]",0,null,"",1,now,now
-  ]);
-  const tuple = "(?,?,?,?,?,?,?,?,?,?,?,?,?)";
-  await tursoExecBatch(env, [
-    {
-      sql: "INSERT OR IGNORE INTO market_bot_accounts(" +
-        "bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,last_trade_at,last_error,version,created_at,updated_at) VALUES " +
-        starters.map(() => tuple).join(","),
-      args: values
-    },
-    {
-      sql: `
-        WITH digits(d) AS (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)),
-        generated AS (
-          SELECT a.d*1000+b.d*100+c.d*10+d.d+1 AS seq
-          FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d
-        )
-        INSERT OR IGNORE INTO market_bot_accounts(
-          bot_id,name,strategy,enabled,cash,holdings_json,history_json,trade_count,
-          last_trade_at,last_error,version,created_at,updated_at
-        )
-        SELECT
-          'kuro-bot-' ||
-          CASE ((seq-16)%5)
-            WHEN 0 THEN 'momentum'
-            WHEN 1 THEN 'value'
-            WHEN 2 THEN 'contrarian'
-            WHEN 3 THEN 'news'
-            ELSE 'balanced'
-          END || '-' || printf('%05d',seq),
-          '投資家 ' || printf('%05d',seq),
-          CASE ((seq-16)%5)
-            WHEN 0 THEN 'momentum'
-            WHEN 1 THEN 'value'
-            WHEN 2 THEN 'contrarian'
-            WHEN 3 THEN 'news'
-            ELSE 'balanced'
-          END,
-          1,
-          5000 + ((seq*7919)%15001),
-          '{}','[]',0,NULL,'',1,?,?
-        FROM generated
-        WHERE seq BETWEEN 16 AND 10000
-      `,
-      args: [now, now]
-    }
-  ]);
-}
-
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -396,6 +328,12 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
         wantRows: false
       },
       {
+        sql: "INSERT OR IGNORE INTO market_bot_portfolio(id,cash,holdings_json,trade_count,last_trade_at,version,updated_at) " +
+          "VALUES(1,125000000,'{}',0,NULL,1,?)",
+        args: [now],
+        wantRows: false
+      },
+      {
         sql: "INSERT INTO market_ai_company_settings(id,enabled,interval_minutes,max_runs_per_tick,updated_at,updated_by) " +
           "VALUES(1,0,360,1,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,interval_minutes=360,max_runs_per_tick=1,updated_at=excluded.updated_at,updated_by=NULL",
         args: [now],
@@ -426,9 +364,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       }
     ];
     await tursoExecBatch(env, seedStatements);
-    // New system BOT investors are seeded in a separate batched statement. These are
-    // generated defaults, not old user, company, balance or trade records.
-    await seedKuroMarketDefaultInvestors(env, now);
+    // The single aggregate BOT portfolio is initialized above; no per-investor rows are seeded.
 
     // Validate table definitions and indexes in batches to stay within Cloudflare
     // Free's per-invocation subrequest budget.
