@@ -5639,6 +5639,11 @@ export default {
         }
       });
     }
+    // Keep browser security checks same-origin; this allowlisted relay avoids browser CORS preflights.
+    if (KUROGAME_ADMIN_RELAY_ENDPOINTS.has(url.pathname)) {
+      return await handleKuroGameAdminRelay(request);
+    }
+
     // Game runtime APIs now belong to the dedicated KuroGame Cloudflare account.
     // The Studio project/key and push endpoints remain here until their secrets are re-provisioned.
     if (KUROGAME_MOVED_API_PATHS.has(url.pathname) ||
