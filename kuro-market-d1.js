@@ -499,6 +499,54 @@ async function getClientShareInventory(db, state) {
   }
   return inventory;
 }
+async function getClientOrderBook(db, state) {
+  const sql =
+    "SELECT UPPER(TRIM(json_extract(order_item.value,'$.sym'))) AS symbol, " +
+    "LOWER(TRIM(json_extract(order_item.value,'$.side'))) AS side, " +
+    "CAST(json_extract(order_item.value,'$.lp') AS REAL) AS price, " +
+    "SUM(CAST(json_extract(order_item.value,'$.q') AS REAL)) AS quantity, " +
+    "COUNT(*) AS order_count " +
+    "FROM market_user_accounts AS account, " +
+    "json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS order_item " +
+    "WHERE UPPER(TRIM(COALESCE(json_extract(order_item.value,'$.sym'),'')))<>'' " +
+    "AND LOWER(TRIM(COALESCE(json_extract(order_item.value,'$.side'),''))) IN ('buy','sell') " +
+    "AND CAST(COALESCE(json_extract(order_item.value,'$.lp'),0) AS REAL)>0 " +
+    "AND CAST(COALESCE(json_extract(order_item.value,'$.q'),0) AS REAL)>0 " +
+    "GROUP BY UPPER(TRIM(json_extract(order_item.value,'$.sym'))), " +
+    "LOWER(TRIM(json_extract(order_item.value,'$.side'))), " +
+    "CAST(json_extract(order_item.value,'$.lp') AS REAL)";
+  const rows = await getAll(db.prepare(sql));
+  const grouped = {};
+  for (const company of Array.isArray(state?.cos) ? state.cos : []) {
+    const symbol = String(company?.s || "").toUpperCase();
+    if (symbol) grouped[symbol] = { asks: [], bids: [] };
+  }
+  for (const row of rows) {
+    const symbol = String(row?.symbol || "").toUpperCase();
+    const side = String(row?.side || "").toLowerCase();
+    const price = Number(row?.price);
+    const quantity = Math.max(0, Math.floor(Number(row?.quantity) || 0));
+    const orderCount = Math.max(0, Math.floor(Number(row?.order_count) || 0));
+    if (!grouped[symbol] || !["buy", "sell"].includes(side) ||
+        !Number.isFinite(price) || price <= 0 || quantity <= 0) continue;
+    grouped[symbol][side === "sell" ? "asks" : "bids"].push({
+      price: Math.round(price * 100) / 100,
+      quantity,
+      orderCount
+    });
+  }
+  for (const book of Object.values(grouped)) {
+    book.asks.sort((a, b) => a.price - b.price);
+    book.bids.sort((a, b) => b.price - a.price);
+    book.askTotal = book.asks.reduce((sum, level) => sum + level.quantity, 0);
+    book.bidTotal = book.bids.reduce((sum, level) => sum + level.quantity, 0);
+    book.askOrderCount = book.asks.reduce((sum, level) => sum + level.orderCount, 0);
+    book.bidOrderCount = book.bids.reduce((sum, level) => sum + level.orderCount, 0);
+    book.asks = book.asks.slice(0, 10);
+    book.bids = book.bids.slice(0, 10);
+  }
+  return grouped;
+}
 function normalizePrimaryIssueLots(corp, company, symbol) {
   const fallbackPrice = Number(corp.primaryIssuePrice) > 0
     ? Number(corp.primaryIssuePrice)
@@ -741,7 +789,7 @@ function sharedStateForClient(row) {
   return { state: normalizeMarketState(parseJson(row?.state_json, {})), version: Number(row?.version || 1), configVersion: Number(row?.config_version || 1), updatedAt: row?.updated_at || null };
 }
 
-export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}) {
+export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, orderBook = {}) {
   if (!row?.state_json) return null;
   const state = normalizeMarketState(parseJson(row.state_json, {}));
   const articles = state.newsArticles.filter(item => item.status === "published");
@@ -762,6 +810,7 @@ export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}) {
   return {
     state: publicState,
     shareInventory: shareInventory && typeof shareInventory === "object" ? shareInventory : {},
+    orderBook: orderBook && typeof orderBook === "object" ? orderBook : {},
     version: Number(row.version || 1),
     configVersion: Number(row.config_version || 1),
     updatedAt: row.updated_at || null,
@@ -775,8 +824,11 @@ export async function buildKuroMarketPublicSnapshot(db) {
   const row = await getSharedRow(db);
   if (!row) return null;
   const state = normalizeMarketState(parseJson(row.state_json, {}));
-  const shareInventory = await getClientShareInventory(db, state);
-  return buildKuroMarketPublicSnapshotFromRow(row, shareInventory);
+  const [shareInventory, orderBook] = await Promise.all([
+    getClientShareInventory(db, state),
+    getClientOrderBook(db, state)
+  ]);
+  return buildKuroMarketPublicSnapshotFromRow(row, shareInventory, orderBook);
 }
 
 
@@ -2616,9 +2668,10 @@ export async function handleKuroMarketRequest(request, env) {
       const accountOnly = url.searchParams.get("account") === "1";
       const state = accountOnly ? null : sharedStateForClient(shared);
       const shareInventory = accountOnly ? undefined : await getClientShareInventory(db, state.state);
+      const orderBook = accountOnly ? undefined : await getClientOrderBook(db, state.state);
       const response = json(accountOnly
         ? { account, userId: auth.user?.id || null, source: "cloudflare-d1-account" }
-        : { ...state, shareInventory, account, userId: auth.user?.id || null, source: "cloudflare-d1" }, 200, origin);
+        : { ...state, shareInventory, orderBook, account, userId: auth.user?.id || null, source: "cloudflare-d1" }, 200, origin);
       if (Number(shared?.version || 1) !== initialVersion) {
         const headers = new Headers(response.headers);
         headers.set("X-Kuro-Market-Public-Changed", "1");
@@ -2837,10 +2890,12 @@ export async function handleKuroMarketRequest(request, env) {
       const updated = await marketAccountGet(db, auth.user.id);
       const latestState = latestShared ? sharedStateForClient(latestShared) : null;
       const shareInventory = latestState ? await getClientShareInventory(db, latestState.state) : null;
+      const orderBook = await getClientOrderBook(db, latestState?.state || state);
       return json({
         ok: true,
         account: safeAccountForClient(updated),
         ...(latestState ? { state: latestState.state, marketVersion: latestState.version, shareInventory } : {}),
+        orderBook,
         source: "cloudflare-d1"
       }, 200, origin);
     }
