@@ -1,4 +1,4 @@
--- Dedicated KURO MARKET BOT investor pool and batched runtime.
+-- KURO MARKET aggregate BOT portfolio and batched runtime.
 -- This file is intentionally idempotent because the deploy workflow reapplies it.
 
 CREATE TABLE IF NOT EXISTS market_bot_settings (
