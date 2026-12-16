@@ -10,7 +10,7 @@ const state={newsArticles:[]};
 
 test("aggregate BOT represents the full virtual participant pool with one shared strategy",()=>{
  assert.equal(MARKET_BOT_VIRTUAL_POPULATION,10000);
- assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK,100);
+ assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK,250);
 });
 test("aggregate BOT creates buy demand for a reasonably priced listing",()=>{
  assert.equal(chooseAggregateSide({s:"KRTC",p:1100,o:1000},state,{}),"buy");
