@@ -555,7 +555,7 @@ function syncKanaAliases(){const hira=$("aliasHiragana").value.trim();if(hira){i
 $("aliasHiragana").addEventListener("input",()=>{ $("aliasKatakana").dataset.manual="";$("aliasRomaji").dataset.manual="";$("aliasRomajiNN").dataset.manual="";syncKanaAliases();});
 async function verifyKuroAdminAccess(session){
  if(!session?.access_token)throw new Error("ログインしてください。");
- const response=await fetch("https://api.kurogame.cc.cd/api/kuro-d1/security-gate",{
+ const response=await fetch("/api/kurogame-admin/security-gate",{
   method:"POST",
   headers:{"Authorization":"Bearer "+session.access_token,"Content-Type":"application/json","Accept":"application/json"},
   credentials:"same-origin",
