@@ -462,6 +462,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.0";
         let parentAuth;
         try {
             parentAuth = await requestParentAuth();
+            if (parentAuth.useCloudflareProxy !== true) {
+                throw new Error("安全なCloudflare経由の通信を確認できません。ゲームを再起動してください。");
+            }
             Object.assign(roomStorage, parentAuth.storage || {});
         } catch (authBootstrapError) {
             const banner = document.getElementById("auth-loading-banner");
@@ -509,7 +512,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.0";
         }
         const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
             auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: false },
-            global: { fetch: parentAuth.useCloudflareProxy ? kuroParentProxyFetch : window.fetch },
+            global: { fetch: kuroParentProxyFetch },
         });
         const { data: authSessionData, error: authSessionError } = await supabase.auth.setSession({
             access_token: parentAuth.access_token,
