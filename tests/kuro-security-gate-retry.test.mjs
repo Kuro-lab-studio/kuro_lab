@@ -16,5 +16,5 @@ test("Turnstile challenge errors keep the security gate closed and offer manual 
 });
 
 test("security gate asset version is refreshed when Turnstile retry behavior changes", () => {
-  assert.match(worker, /FORCE_SECURITY_GATE_VERSION = "20261216-sameorigin-relay1"/);
+  assert.match(worker, /FORCE_SECURITY_GATE_VERSION = "20261217-kurogame-relay-route1"/);
 });
