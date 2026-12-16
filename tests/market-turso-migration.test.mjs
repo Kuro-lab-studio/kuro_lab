@@ -163,7 +163,7 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
     assert.equal(result.ok,true);
     assert.equal(result.status,"prepared");
     assert.equal(result.migratedRows,0);
-    assert.equal(result.seededRows,10007);
+    assert.equal(result.seededRows,8);
     assert.equal(result.d1Cleanup,"pending");
     assert.equal(d1Touched,false);
     assert.ok(fetchCalls <= 20, `Turso setup should stay within the Worker subrequest budget (used ${fetchCalls} fetches)`);
