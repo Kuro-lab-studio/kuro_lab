@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS market_tx_guard (
 
 
 -- One aggregate market BOT portfolio and per-symbol execution history.
+-- market_bot_accounts is retained only as an empty one-time legacy migration source.
 CREATE TABLE IF NOT EXISTS market_bot_settings (
  id INTEGER PRIMARY KEY CHECK (id=1), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
  max_trades_per_tick INTEGER NOT NULL DEFAULT 3 CHECK (max_trades_per_tick BETWEEN 1 AND 6),
