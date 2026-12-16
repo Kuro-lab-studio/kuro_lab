@@ -267,7 +267,12 @@ window.marketAdminAuthReady=(async()=>{
     ...(body?{body:JSON.stringify(body)}:{})
    }));
    const result=await response.json().catch(()=>null);
-   if(!response.ok)throw new Error(result?.error||"市場データを保存できませんでした。");
+   if(!response.ok){
+    const error=new Error(result?.error||"市場データを保存できませんでした。");
+    error.status=response.status;
+    error.code=result?.code||null;
+    throw error;
+   }
    return result;
   };
   window.marketAdminLogout=async function(){
@@ -384,6 +389,24 @@ async function changeMarketUserPage(delta){
 }
 function toast(m,err){const t=$('toast');t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
 /* 変更内容を判定し、共有市場設定か選択ユーザー資産のどちらか一方だけをD1へ保存。 */
+function marketAdminPriceChanges(before,after){
+ return after.cos.filter(company=>{
+  const previous=before.cos.find(item=>item.s===company.s);
+  return previous&&(Number(previous.p)!==Number(company.p)||Number(previous.o)!==Number(company.o));
+ }).map(company=>{
+  const previous=before.cos.find(item=>item.s===company.s);
+  return {symbol:company.s,p:Number(previous.p)!==Number(company.p)?Number(company.p):null,o:Number(previous.o)!==Number(company.o)?Number(company.o):null};
+ });
+}
+async function saveMarketAdminSharedState(before){
+ const priceChanges=marketAdminPriceChanges(before,S);
+ const saved=await window.marketAdminApi('POST',{
+  action:'save',state:pickFields(S,SHARED_FIELDS),
+  configVersion:marketStateVersion,priceChanges
+ });
+ marketStateVersion=Number(saved.configVersion)||marketStateVersion+1;
+ return saved;
+}
 async function mut(fn){
  if(!edit){toast('閲覧モードです。右上の「介入」を押すと変更できます',1);return false}
  if(!S){toast('サーバーの市場データが読み込まれていません',1);return false}
@@ -395,15 +418,7 @@ async function mut(fn){
  if(sharedChanged&&accountChanged){S=before;toast('市場設定とユーザー資産は別々に保存してください',1);return false}
  try{
   if(sharedChanged){
-   const priceChanges=S.cos.filter(company=>{
-    const previous=before.cos.find(item=>item.s===company.s);
-    return previous&&(Number(previous.p)!==Number(company.p)||Number(previous.o)!==Number(company.o));
-   }).map(company=>{
-    const previous=before.cos.find(item=>item.s===company.s);
-    return {symbol:company.s,p:Number(previous.p)!==Number(company.p)?Number(company.p):null,o:Number(previous.o)!==Number(company.o)?Number(company.o):null};
-   });
-   const saved=await window.marketAdminApi('POST',{action:'save',state:pickFields(S,SHARED_FIELDS),configVersion:marketStateVersion,priceChanges});
-   marketStateVersion=Number(saved.configVersion)||marketStateVersion+1;
+   await saveMarketAdminSharedState(before);
   }else if(accountChanged){
    await window.marketAdminApi('POST',{action:'save',targetUserId:marketTargetUserId,account:pickFields(S,ACCOUNT_FIELDS),accountVersion:marketAccountVersion});
    marketAccountVersion++;
@@ -411,6 +426,28 @@ async function mut(fn){
   await loadAdminData(marketTargetUserId);
   toast(r.m||'サーバーへ保存しました');render();return true;
  }catch(error){
+  // 共有市場データのバージョン競合に限り、最新状態へ読み直して同じ操作を1回だけ再適用する。
+  // 企業コードの重複など、別の409エラーは自動再試行しない。
+  if(sharedChanged&&Number(error?.status)===409&&/市場データが別の管理操作で更新されました/.test(String(error?.message||''))){
+   try{
+    await loadAdminData(marketTargetUserId);
+    const latestBefore=JSON.parse(JSON.stringify(S));
+    const replay=fn(S)||{};
+    if(replay.e){
+     S=latestBefore;render();toast(replay.e,1);return false;
+    }
+    const replaySharedChanged=JSON.stringify(pickFields(latestBefore,SHARED_FIELDS))!==JSON.stringify(pickFields(S,SHARED_FIELDS));
+    const replayAccountChanged=JSON.stringify(pickFields(latestBefore,ACCOUNT_FIELDS))!==JSON.stringify(pickFields(S,ACCOUNT_FIELDS));
+    if(replaySharedChanged&&replayAccountChanged)throw new Error('最新データへの再適用で市場設定とユーザー資産の両方が変更されました。');
+    if(replaySharedChanged)await saveMarketAdminSharedState(latestBefore);
+    else if(replayAccountChanged)throw new Error('再適用の対象がユーザー資産に変わりました。最新データを確認してください。');
+    await loadAdminData(marketTargetUserId);
+    toast(replay.m||r.m||'最新データに反映しました');render();return true;
+   }catch(retryError){
+    try{await loadAdminData(marketTargetUserId)}catch(_){}
+    render();toast(retryError?.message||'最新データへの再保存に失敗しました。再読み込みしてください。',1);return false;
+   }
+  }
   S=before;render();toast(error?.message||'D1への保存に失敗しました',1);return false;
  }
 }
@@ -540,7 +577,7 @@ dash(){const s=S,cap=capOf(s),hv=holdVal(s),fv=fxVal(s),secs={};
  <div class="card"><h2>騰落率ランキング</h2><div class="scroll"><table><thead><tr><th>銘柄</th><th>現在値</th><th>騰落率</th></tr></thead><tbody>${trow(L.map(mv).join(''),3,'企業がありません')}</tbody></table></div></div></div>`},
 co(){const s=S;
  return`<div class="card"><h2>企業一覧<span class="hint">株価は「＋/−の数値」か「％」で動かします（値幅制限：前日終値の±${LIMIT*100}%）</span></h2><div class="scroll"><table><thead><tr><th class="l">企業名</th><th>コード</th><th class="l">業種</th><th>株価</th><th>前日比</th><th>発行済株式数</th><th>株価を動かす（＋/−）</th><th></th></tr></thead><tbody>${trow(s.cos.map((c,i)=>`<tr><td class="l">${esc(c.n)}</td><td class="num">${esc(c.s)}</td><td class="l">${esc(c.sec)}</td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${pct(c)===null?'—':sg(pct(c))+'%'}</td><td class="num">${Number(c.sh)>0?f(c.sh,0):'—'}</td><td style="white-space:nowrap"><input id="dv${i}" type="number" step="any" placeholder="例 +5 / -3" style="width:100px" aria-label="${esc(c.n)}の変動量"> <select id="du${i}" style="width:72px" aria-label="単位"><option value="%">％</option><option value="a">KCO</option></select></td><td style="white-space:nowrap"><button class="btn sm" onclick="movePrice(${i})">変更</button> <button class="btn sm r" onclick="delCo(${i})">上場廃止</button></td></tr>`).join(''),8,'企業がありません。下のフォームから設立してください。')}</tbody></table></div></div>
- <div class="card mt"><h2>新しい企業を設立（新規上場）</h2><div class="body"><div class="frm">${field('企業名','<input id="an" placeholder="例：KURO AIR">')}${field('コード（英数字2〜6）','<input id="as" maxlength="6" placeholder="例：KRAR" style="text-transform:uppercase">')}${field('業種','<input id="ac" placeholder="例：運輸">')}${field('初値 (KCO)','<input id="ap" type="number" min="0.01" step="0.01">')}${field('発行済株式数','<input id="ah" type="number" min="1" step="1" >')}<button class="btn" onclick="addCo()">確認へ進む</button></div></div></div>
+ <div class="card mt"><h2>新しい企業を設立（新規上場）</h2><div class="body"><div class="frm">${field('企業名','<input id="an" placeholder="例：KURO AIR">')}${field('コード（英数字2〜6）','<input id="as" maxlength="6" placeholder="例：KRAR" style="text-transform:uppercase">')}${field('業種','<input id="ac" placeholder="例：運輸">')}${field('初値 (KCO)','<input id="ap" type="number" min="0.01" step="0.01">')}${field('初期発行済株式数（0株可）','<input id="ah" type="number" min="0" step="1" value="0">')}<button class="btn" onclick="addCo()">確認へ進む</button></div></div></div>
  ${s.cos.length?`<details class="card mt"><summary class="dt">詳細編集（数値の直接入力）<span class="hint"> ※ 通常は使いません。上の「＋/−」での変更を使ってください</span></summary><div class="body"><div class="frm">${field('企業','<select id="dr_t" onchange="fillDirect()">'+coOpts()+'</select>')}${field('企業名','<input id="dr_n">')}${field('業種','<input id="dr_c">')}${field('株価 (KCO)','<input id="dr_p" type="number" step="0.01" min="0.01">')}${field('前日終値 (KCO)','<input id="dr_o" type="number" step="0.01" min="0.01">')}${field('発行済株式数','<input id="dr_h" type="number" step="1" min="1">')}<button class="btn r" onclick="saveDirect()">確認へ進む</button></div></div></details>`:''}`},
 ops(){return`<div class="grid g2"><div class="card"><h2>株価ショック（一括変動）</h2><div class="body"><div class="frm">${field('対象','<select id="sk_t">'+coOpts(1)+'</select>')}${field('変動量（＋/−）','<input id="sk_p" type="number" step="any" placeholder="例 +5 / -3">')}${field('単位','<select id="sk_u"><option value="%">％</option><option value="a">KCO</option></select>')}</div>
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="sk_o">前日終値も同じ比率で動かす（値幅制限を回避）</label>
@@ -749,7 +786,7 @@ function saveDirect(){const code=val('dr_t'),c=S.cos.find(x=>x.s===code);if(!c)r
  go({title:'数値を直接書き換えます',danger:1,ok:'書き換える',lines:[`${c.n}（${code}）`,...L,'通常は「＋/−」での変更を使ってください。']},
   ()=>mut(s=>{const k=s.cos.find(x=>x.s===code);if(!k)return{e:'企業が見つかりません'};let m=`直接編集：${code} `+L.join('／');k.n=n;k.sec=sec;k.sh=sh;k.p=p;k.o=o;if(p>o*(1+LIMIT)||p<o*(1-LIMIT)){k.o=p;m+='（値幅制限のため前日終値も株価に合わせました）'}k.h=Math.max(k.h,p);k.l=Math.min(k.l,p);return{m}}))}
 function addCo(){const n=txt('an'),code=txt('as').toUpperCase(),sec=txt('ac')||'その他',p=inp('ap'),sh=Math.floor(inp('ah'));
- if(!n||!(p>0)||!(sh>=1))return toast('企業名・初値・発行済株式数を入力してください',1);
+ if(!n||!(p>0)||!Number.isSafeInteger(sh)||sh<0)return toast('企業名・初値・発行済株式数（0株以上）を入力してください',1);
  if(!/^[A-Z0-9]{2,6}$/.test(code))return toast('コードは英数字2〜6文字で入力してください',1);
  if(S.cos.some(c=>c.s===code))return toast('そのコードは既に使われています',1);
  go({title:'新しい企業を上場します',ok:'上場する',lines:[`${n}（${code}）／ ${sec}`,`初値：${f(p)} KCO ／ 発行済株式数：${f(sh,0)}株`]},
