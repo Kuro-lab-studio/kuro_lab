@@ -1,25 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseSide, buyQuantity } from "../market-bots-d1.js";
+import {
+  chooseAggregateSide,
+  MARKET_BOT_VIRTUAL_POPULATION,
+  MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK
+} from "../market-bots-d1.js";
 
-const company={s:"KRTC",p:1129.72,o:1000,sh:30};
 const state={newsArticles:[]};
 
-test("balanced BOT buys when a listed share has risen 12.97% from opening",()=>{
- assert.equal(chooseSide({strategy:"balanced"},company,state,{cash:10000,hold:{}}),"buy");
+test("aggregate BOT represents the full virtual participant pool with one shared strategy",()=>{
+ assert.equal(MARKET_BOT_VIRTUAL_POPULATION,10000);
+ assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK,100);
 });
-test("momentum BOT does not miss a moderate upward move",()=>{
- assert.equal(chooseSide({strategy:"momentum"},company,state,{cash:10000,hold:{}}),"buy");
+test("aggregate BOT creates buy demand for a reasonably priced listing",()=>{
+ assert.equal(chooseAggregateSide({s:"KRTC",p:1129.72,o:1000},state,{}),"buy");
 });
-test("value BOT can participate while the quote remains within its wider entry band",()=>{
- assert.equal(chooseSide({strategy:"value"},company,state,{cash:10000,hold:{}}),"buy");
+test("aggregate BOT sells a profitable aggregate holding",()=>{
+ assert.equal(chooseAggregateSide({s:"KRTC",p:1129.72,o:1000},state,{q:20,a:1000}),"sell");
 });
-test("balanced BOT takes a modest gain and exits",()=>{
- assert.equal(chooseSide({strategy:"balanced"},company,state,{cash:10000,hold:{KRTC:{q:1,a:1100}}}),"sell");
+test("aggregate BOT does not buy after a sharp price increase without positive news",()=>{
+ assert.equal(chooseAggregateSide({s:"KRTC",p:1400,o:1000},state,{}),null);
 });
-test("BOT will not buy a share it cannot afford",()=>{
- assert.equal(buyQuantity({...company,p:12000},12000,10000,0),0);
-});
-test("BOT purchase quantity remains capped to small lots",()=>{
- assert.equal(buyQuantity(company,company.p,10000,0),1);
+test("aggregate BOT avoids new purchases when relevant market news is negative",()=>{
+ const negative={newsArticles:[{status:"published",factIds:["quote-KRTC"],title:"KRTC 下方修正",summary:"業績下落"}]};
+ assert.equal(chooseAggregateSide({s:"KRTC",p:1000,o:1000},negative,{}),null);
 });
