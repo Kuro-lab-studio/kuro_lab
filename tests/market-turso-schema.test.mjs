@@ -10,7 +10,7 @@ test("KURO MARKET canonical Turso schema contains every current business and sys
   assert.equal(names.length, new Set(names).size);
   for (const required of [
     "market_shared_state", "market_user_accounts", "market_admin_audit",
-    "market_bot_settings", "market_bot_accounts", "market_bot_trades",
+    "market_bot_settings", "market_bot_portfolio", "market_bot_accounts", "market_bot_trades",
     "market_bot_runtime", "market_bot_batches", "market_bot_trigger_state",
     "market_ai_company_settings", "market_ai_companies",
     "market_ai_company_decisions", "market_ai_company_actions",
@@ -29,7 +29,7 @@ test("canonical table and index statements are idempotent and never contain busi
   assert.deepEqual(MARKET_TURSO_SEEDED_ROW_COUNTS, {
     market_shared_state: 1,
     market_bot_settings: 1,
-    market_bot_accounts: 10000,
+    market_bot_portfolio: 1,
     market_bot_runtime: 1,
     market_bot_trigger_state: 1,
     market_ai_company_settings: 1,
@@ -37,7 +37,7 @@ test("canonical table and index statements are idempotent and never contain busi
     market_news_sns_state: 1
   });
   for (const notSeeded of [
-    "market_user_accounts", "market_bot_trades",
+    "market_user_accounts", "market_bot_accounts", "market_bot_trades",
     "market_ai_companies", "market_ai_company_decisions",
     "market_ai_company_actions", "market_company_credentials",
     "market_company_sessions", "market_currency_exchanges",
