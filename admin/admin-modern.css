@@ -341,12 +341,15 @@ a{color:inherit}
 
 /* User detail dialog */
 #opsUserDetailDialog.ops-user-detail-overlay{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:22px}
-#opsUserDetailDialog .ops-user-detail-backdrop{background:rgba(20,31,52,.42)!important;backdrop-filter:blur(5px)}
+#opsUserDetailDialog .ops-user-detail-backdrop{z-index:0;background:rgba(20,31,52,.42)!important;backdrop-filter:blur(5px)}
 #opsUserDetailDialog .ops-user-detail-panel{
+  position:relative;z-index:2;pointer-events:auto;
   width:min(1080px,100%);max-height:calc(100vh - 44px);overflow:auto;padding:24px;
   border:1px solid #e1e7f0!important;border-radius:20px!important;background:#fff!important;
   color:#172033!important;box-shadow:0 28px 90px rgba(26,42,70,.22)!important;
 }
+#opsUserDetailDialog .ops-user-detail-panel button,
+#opsUserDetailDialog .ops-user-detail-panel input{pointer-events:auto!important}
 #opsUserDetailDialog .ops-user-detail-head{border-bottom:1px solid #e8edf4}
 #opsUserDetailDialog .ops-user-detail-kicker{color:#3975d8!important}
 #opsUserDetailDialog .ops-user-detail-head h2{color:#172033}
