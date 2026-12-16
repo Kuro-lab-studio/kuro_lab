@@ -383,4 +383,9 @@ test("market list and company detail display separate live share availability co
   assert.match(marketHtml, /userHeldShares/);
   assert.match(marketHtml, /botHeldShares/);
   assert.match(marketHtml, /S\.shareInventory/);
+  assert.match(marketHtml, /S\\.orderBook/);
+  assert.match(marketHtml, /売り注文残高/);
+  assert.match(marketHtml, /買い注文残高/);
+  assert.match(marketHtml, /市場で購入できる残数/);
+  assert.match(marketHtml, /新株発行・募集の残数/);
 });
