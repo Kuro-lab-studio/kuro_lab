@@ -202,8 +202,37 @@ window.marketAdminAuthReady=(async()=>{
    return false;
   }
   await window.KuroSecurityGate.verify(db,"center");
-  const {data:adminResult,error:adminError}=await db.functions.invoke("admin-console",{body:{action:"check_admin_access"}});
-  if(adminError)throw new Error(adminError.message||"Supabaseの管理者権限を確認できませんでした。");
+  let adminCheck=await db.functions.invoke("admin-console",{body:{action:"check_admin_access"}});
+  if(adminCheck.error&&Number(adminCheck.error.context?.status)===401){
+   const refreshed=await db.auth.refreshSession();
+   const refreshedToken=refreshed.data?.session?.access_token||"";
+   if(!refreshed.error&&refreshedToken){
+    adminCheck=await db.functions.invoke("admin-console",{
+     body:{action:"check_admin_access"},
+     headers:{Authorization:"Bearer "+refreshedToken}
+    });
+   }
+  }
+  if(adminCheck.error){
+   const functionError=adminCheck.error,response=functionError.context;
+   const status=Number(response?.status||functionError.status)||0;
+   let payload=null;
+   if(response&&typeof response.clone==="function"){
+    const responseText=await response.clone().text().catch(()=>"");
+    try{payload=responseText?JSON.parse(responseText):null;}
+    catch(_){payload={message:responseText.slice(0,300)};}
+   }
+   const serverMessage=typeof payload?.error==="string"?payload.error:
+    typeof payload?.message==="string"?payload.message:"";
+   const message=serverMessage||functionError.message||"Supabaseの管理者権限を確認できませんでした。";
+   console.error("KURO MARKET admin-console request rejected",{
+    status,code:payload?.code||null,message,
+    requiredRole:payload?.required_role||null,currentRole:payload?.current_role||null
+   });
+   throw new Error(message+(status?" (HTTP "+status+")":"")+
+    (status===401?"。ログインを更新して再読み込みしてください。":""));
+  }
+  const adminResult=adminCheck.data;
   const adminRole=String(adminResult?.role||"").trim().toLowerCase();
   if(adminResult?.isAdmin!==true||adminResult.userId!==data.session.user.id||!["admin","owner"].includes(adminRole))throw new Error("KURO MARKETの管理画面はSupabaseのadmin/owner権限を持つアカウントのみ利用できます。");
   window.marketAdminAuthorized=true;
