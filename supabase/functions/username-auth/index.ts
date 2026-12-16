@@ -14,7 +14,7 @@ const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,24}$/;
 const KURO_ID_PATTERN = /^KURO-[A-Z0-9]{16}$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const GENERIC_LOGIN_ERROR = "ユーザーネームまたはパスワードが正しくありません。";
-const CLOUDFLARE_URL = "https://kurolab.cc.cd";
+const KUROGAME_API_URL = "https://api.kurogame.cc.cd";
 
 function cors(origin: string | null) {
   const headers: Record<string, string> = {
@@ -56,7 +56,7 @@ async function consumeGate(action: string, identity: string, gateToken: string, 
   if (origin) headers.Origin = origin;
   const gateUrl = clientApp === "kuro-sns"
     ? "https://api.kurosns.cc.cd/api/auth-gate"
-    : CLOUDFLARE_URL + "/api/kuro-auth/gate";
+    : KUROGAME_API_URL + "/api/kuro-auth/gate";
   const response = await fetch(gateUrl, {
     method: "POST",
     headers,
