@@ -62,6 +62,28 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }
             return Array.from(totals, ([symbol, total]) => ({ symbol, total }));
           };
+          if (/json_each\(CASE WHEN json_valid\(account\.orders_json\)/i.test(sql)) {
+            const sourceRows = [...accounts];
+            if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
+            const levels = new Map();
+            for (const row of sourceRows) {
+              let orders = [];
+              try { orders = JSON.parse(row?.orders_json || "[]"); } catch (_) {}
+              for (const order of Array.isArray(orders) ? orders : []) {
+                const symbol = String(order?.sym || "").trim().toUpperCase();
+                const side = String(order?.side || "").trim().toLowerCase();
+                const price = Number(order?.lp);
+                const quantity = Math.floor(Number(order?.q));
+                if (!symbol || !["buy", "sell"].includes(side) || !(price > 0) || !(quantity > 0)) continue;
+                const key = [symbol, side, price].join("|");
+                const current = levels.get(key) || { symbol, side, price, quantity: 0, order_count: 0 };
+                current.quantity += quantity;
+                current.order_count += 1;
+                levels.set(key, current);
+              }
+            }
+            return { results: Array.from(levels.values()) };
+          }
           if (/FROM market_user_accounts AS account,\s*json_each/i.test(sql)) {
             return { results: aggregate(accounts) };
           }
@@ -822,4 +844,40 @@ test("public market state reports current share inventory including human and BO
   assert.equal(inventory.isConsistent, true);
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_user_accounts AS account/.test(call.sql)));
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_bot_accounts AS account/.test(call.sql)));
+});
+
+test("public market state aggregates pending limit orders into price-level buy and sell boards", async () => {
+  const accounts = [
+    { user_id: "user-a", holdings_json: "{}", orders_json: JSON.stringify([
+      { id: "ask-1", side: "sell", sym: "KRTC", q: 100, lp: 125 },
+      { id: "bid-1", side: "buy", sym: "KRTC", q: 200, lp: 119 }
+    ]) },
+    { user_id: "user-b", holdings_json: "{}", orders_json: JSON.stringify([
+      { id: "ask-2", side: "sell", sym: "KRTC", q: 50, lp: 125 },
+      { id: "ask-3", side: "sell", sym: "KRTC", q: 80, lp: 128 },
+      { id: "bid-2", side: "buy", sym: "KRTC", q: 100, lp: 119 },
+      { id: "bid-3", side: "buy", sym: "KRTC", q: 40, lp: 116 }
+    ]) }
+  ];
+  const db = fakeDb({ accounts });
+  const response = await handleKuroMarketRequest(
+    request("/api/kuro-market/state", "GET", null, false),
+    { KURO_BACKEND_DB: db }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  const book = result.orderBook.KRTC;
+  assert.deepEqual(book.asks, [
+    { price: 125, quantity: 150, orderCount: 2 },
+    { price: 128, quantity: 80, orderCount: 1 }
+  ]);
+  assert.deepEqual(book.bids, [
+    { price: 119, quantity: 300, orderCount: 2 },
+    { price: 116, quantity: 40, orderCount: 1 }
+  ]);
+  assert.equal(book.askTotal, 230);
+  assert.equal(book.bidTotal, 340);
+  assert.equal(book.askOrderCount, 3);
+  assert.equal(book.bidOrderCount, 3);
+  assert.ok(db.calls.some(call => call.method === "all" && /json_valid\(account\.orders_json\)/.test(call.sql)));
 });
