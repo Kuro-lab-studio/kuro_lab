@@ -16,7 +16,7 @@ test("canonical admin-console validates Supabase identity without a duplicate D1
 
 test("Market admin refreshes expired sessions and displays the Edge Function response body", () => {
   assert.match(marketAdmin, /db\.auth\.refreshSession\(\)/);
-  assert.match(marketAdmin, /adminCheck\.error\.context/);
+  assert.match(marketAdmin, /response=functionError\.context/);
   assert.match(marketAdmin, /response\.clone\(\)\.text\(\)/);
   assert.match(marketAdmin, /payload\?\.error/);
   assert.match(marketAdmin, /requiredRole:payload\?\.required_role/);
