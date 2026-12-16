@@ -886,7 +886,7 @@ function kuroGameAvatarDisplayUrl(value){
   showError("");
  }
  async function usernameAuth(action,username,pass,email){
-  const gateResponse=await fetch("/api/kuro-auth/gate",{
+  const gateResponse=await fetch("https://api.kurogame.cc.cd/api/kuro-auth/gate",{
    method:"POST",
    headers:{"Content-Type":"application/json"},
    body:JSON.stringify({operation:"issue",authAction:action,identity:username})
