@@ -147,8 +147,6 @@ const KUROGAME_MOVED_API_PATHS = new Set([
   "/api/kuro-d1/public-profiles",
   "/api/kuro-d1/security-gate",
   "/api/kuro-d1/usage-events",
-  "/api/kuro-auth/credentials",
-  "/api/kuro-auth/gate",
   "/api/kuro-economy/admin",
   "/api/kuro-economy/level-activity",
   "/api/kuro-economy/notifications",
@@ -162,7 +160,6 @@ const KUROGAME_MOVED_API_PATHS = new Set([
   "/api/online-room"
 ]);
 const KUROGAME_MOVED_API_PREFIXES = [
-  "/api/kuro-auth",
   "/api/kuro-economy",
   "/api/kuro-storage-relay",
   "/api/migration",

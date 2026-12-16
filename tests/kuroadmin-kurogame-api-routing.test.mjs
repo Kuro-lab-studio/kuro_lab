@@ -59,6 +59,22 @@ test("KUROLAB Worker keeps moved game APIs retired instead of serving stale loca
   assert.match(legacyWorker, /https:\/\/api\.kurogame\.cc\.cd/);
 });
 
+test("KUROLAB Worker keeps its authentication gate outside moved-game retirement", () => {
+  const pathsStart = legacyWorker.indexOf("const KUROGAME_MOVED_API_PATHS = new Set([");
+  const pathsEnd = legacyWorker.indexOf("]);", pathsStart);
+  const prefixesStart = legacyWorker.indexOf("const KUROGAME_MOVED_API_PREFIXES = [");
+  const prefixesEnd = legacyWorker.indexOf("];", prefixesStart);
+  assert.ok(pathsStart >= 0 && pathsEnd > pathsStart);
+  assert.ok(prefixesStart >= 0 && prefixesEnd > prefixesStart);
+  const movedPaths = legacyWorker.slice(pathsStart, pathsEnd);
+  const movedPrefixes = legacyWorker.slice(prefixesStart, prefixesEnd);
+  assert.equal(movedPaths.includes("/api/kuro-auth/gate"), false);
+  assert.equal(movedPrefixes.includes("/api/kuro-auth"), false);
+  assert.ok(legacyWorker.includes('if (url.pathname === "/api/kuro-auth/gate")'));
+  assert.ok(legacyWorker.includes('return await handleKuroAuthGate(request, env);'));
+  assert.ok(legacyWorker.includes('if (url.pathname === "/api/kuro-auth/credentials")'));
+});
+
 test("KUROLAB login preflight calls the local KUROLAB Worker gate", async () => {
   const paths = [
     "admin/index.html",
