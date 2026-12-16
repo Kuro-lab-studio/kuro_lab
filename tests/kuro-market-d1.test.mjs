@@ -637,6 +637,25 @@ test("market admin can publish the first quote for an unpriced company", async (
   });
 });
 
+test("market admin can save a newly listed company with zero initial shares", async () => {
+  await withAuthFetch(async () => {
+    const db = fakeDb();
+    const zeroShareCompany = {
+      s: "KZERO", n: "ZERO SHARE", sec: "その他",
+      p: 10, o: 10, op: 10, h: 10, l: 10, sh: 0, vol: 0
+    };
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "save",
+      state: { ...STATE, cos: [...STATE.cos, zeroShareCompany] },
+      configVersion: 1
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.ok, true);
+    assert.equal(result.state.cos.find(company => company.s === "KZERO")?.sh, 0);
+  });
+});
+
 test("market admin endpoints reject support/moderator roles from Supabase admin_users", async () => {
   for (const role of ["support", "moderator"]) {
     await withAuthFetch(async () => {
