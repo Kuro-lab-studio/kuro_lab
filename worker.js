@@ -112,7 +112,7 @@ import { readKuroAiRuntimeSettings, getKuroAiGameSettings, reserveKuroAiRoom, se
 // Shared validator for hyphenated UUID identifiers used by the D1 game APIs.
 const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const FORCE_MARU_ICON_VERSION = "20261122forcefavicon3";
-const FORCE_SECURITY_GATE_VERSION = "20261128gate5";
+const FORCE_SECURITY_GATE_VERSION = "20261216turnstile-retry1";
 const FORCE_KURO_CONSOLE_SECURITY_VERSION = "20261201-discordtype1";
 const WORLD_REALTIME_PROXY_PREFIX = "/world-realtime";
 const KUROGAME_MOVED_API_PATHS = new Set([
