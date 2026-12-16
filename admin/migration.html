@@ -78,7 +78,24 @@ main{padding:34px 0 70px}.eyebrow{color:var(--accent);font-size:10px;letter-spac
 "use strict";
 const SUPABASE_URL="https://cprvpphlfpmiegjiutjn.supabase.co";
 const PUBLISHABLE_KEY="sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
-const client=window.supabase?.createClient?window.supabase.createClient(SUPABASE_URL,PUBLISHABLE_KEY,{auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:true}}):null;
+async function kuroMigrationCloudflareFetch(input,init={}){
+ const request=new Request(input,init),target=new URL(request.url);
+ if(target.origin!==SUPABASE_URL){
+  if(target.hostname.endsWith('.supabase.co'))throw new Error('許可されていないSupabase接続先です。');
+  return fetch(request);
+ }
+ const bytes=new Uint8Array(['GET','HEAD'].includes(request.method)?new ArrayBuffer(0):await request.clone().arrayBuffer());
+ let binary='';
+ for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+ const headers=Object.fromEntries(request.headers.entries());
+ const proxy=await fetch('/api/cloudflare-relay',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:target.pathname+target.search,method:request.method,headers,bodyBase64:bytes.length?btoa(binary):'',clientId:'kuro-migration-console'})});
+ let result;try{result=await proxy.json();}catch{throw new Error('Cloudflare中継の応答を読み取れませんでした。');}
+ if(!proxy.ok||!result||typeof result.status!=='number')throw new Error(result?.error||'Cloudflare経由の通信に失敗しました。');
+ let body=result.bodyText??'';
+ if(result.isBinary&&result.bodyBase64){const raw=atob(result.bodyBase64),out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);body=out;}
+ return new Response([204,205,304].includes(result.status)?null:body,{status:result.status,headers:result.headers||{}});
+}
+const client=window.supabase?.createClient?window.supabase.createClient(SUPABASE_URL,PUBLISHABLE_KEY,{global:{fetch:kuroMigrationCloudflareFetch},auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:true}}):null;
 const $=id=>document.getElementById(id);
 const number=value=>Number(value||0).toLocaleString("ja-JP");
 function status(message,kind=""){ $("status").textContent=message;$("status").className="status"+(kind?" "+kind:""); }
