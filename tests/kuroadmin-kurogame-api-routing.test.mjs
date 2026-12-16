@@ -70,8 +70,10 @@ test("KURO login preflight calls the dedicated KuroGame API", async () => {
     "supabase/functions/username-auth/index.ts"
   ];
   const sources = await Promise.all(paths.map(read));
-  for (const source of sources) {
+  for (const source of sources.slice(0, 6)) {
     assert.ok(source.includes(API + "/api/kuro-auth/gate"));
     assert.doesNotMatch(source, /fetch\(["']\/api\/kuro-auth\/gate/);
   }
+  assert.ok(sources[6].includes('const KUROGAME_API_URL = "' + API + '"'));
+  assert.ok(sources[6].includes('KUROGAME_API_URL + "/api/kuro-auth/gate"'));
 });
