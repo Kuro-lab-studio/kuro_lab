@@ -611,7 +611,7 @@
 @media(max-width:760px){.ops-user-detail-overlay{padding:0}.ops-user-detail-panel{width:100%;height:100%;max-height:100vh;border-radius:0;padding:16px}.ops-user-detail-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-user-detail-columns,.ops-user-detail-adjust-grid{grid-template-columns:1fr}.ops-user-management-callout{align-items:stretch;flex-direction:column}.ops-user-management-callout .btn{width:100%}.ops-user-detail-head h2{font-size:21px}}
 @media(max-width:430px){.ops-user-detail-info{grid-template-columns:1fr}.ops-user-detail-footer{align-items:flex-start;flex-direction:column}.ops-user-detail-footer .btn{width:100%}}
 </style>
-<link rel="stylesheet" href="/admin/admin-modern.css?v=20261205-admin-expanded-nav-1">
+<link rel="stylesheet" href="/admin/admin-modern.css?v=20261217-account-economy-clickfix-2">
 </head>
 <body>
 <section id="loginView" class="login">
@@ -748,7 +748,7 @@
       <button class="btn" id="opsCoinAdjustClear" type="button">選択解除</button>
      </div>
      <div class="ops-coin-balance-card"><span>現在の残高</span><strong id="opsCoinAdjustCurrentBalance">— P</strong><small id="opsCoinAdjustBalanceUpdated"></small></div>
-     <form id="opsCoinAdjustForm" class="ops-coin-adjust-form">
+     <form id="opsCoinAdjustForm" class="ops-coin-adjust-form" novalidate>
       <input id="opsCoinAdjustUser" type="hidden" required>
       <div class="ops-coin-adjust-form-title">補正内容</div>
       <div class="ops-coin-direction" role="group" aria-label="補正方向">
@@ -766,7 +766,7 @@
        <label>詳細・メモ（任意）<input id="opsCoinAdjustReasonNote" maxlength="150" placeholder="対象イベント名や対応内容など"></label>
       </div>
       <div id="opsCoinAdjustReasonHint" class="sns-muted">選択した理由は取引履歴と監査ログに記録されます。</div>
-      <div class="ops-form-actions"><button class="btn primary" id="opsCoinAdjustSubmit" type="submit" disabled>この内容で補正する</button></div>
+      <div class="ops-form-actions"><button class="btn primary" id="opsCoinAdjustSubmit" type="submit">この内容で補正する</button></div>
       <div id="opsCoinAdjustStatus" class="sns-muted" role="status"></div>
      </form>
      <div class="ops-coin-history">
@@ -950,15 +950,15 @@
     <section class="ops-user-detail-card"><div class="ops-user-detail-section-head"><div><strong>KURO SNS 利用状況</strong><p>DM・グループ送信数は削除済みを除くメッセージ件数です。招待への自動返信とグループのシステムイベントは除外します。メッセージ本文は表示しません。</p></div><span>SOCIAL</span></div><div id="opsUserSocialStats" class="ops-user-social-stats"></div></section>
     <section class="ops-user-detail-card"><div class="ops-user-detail-section-head"><div><strong>経済情報をまとめて管理</strong><p>ポイントとXPはCloudflare D1の現在値を表示します。補正操作は監査ログに記録されます。</p></div><span>ECONOMY</span></div>
      <div class="ops-user-detail-adjust-grid">
-      <form id="opsUserPointForm" class="ops-user-adjust-form"><div><strong>KURO COIN / ポイント</strong><small>現在残高を確認し、増減量を指定します。</small></div>
+      <form id="opsUserPointForm" class="ops-user-adjust-form" novalidate><div><strong>KURO COIN / ポイント</strong><small>現在残高を確認し、増減量を指定します。</small></div>
        <label>増減量（+ / -）<input id="opsUserPointDelta" type="number" min="-100000" max="100000" step="1" required placeholder="例：500 または -100"></label>
        <label>補正理由<input id="opsUserPointReason" type="text" minlength="3" maxlength="200" required placeholder="問い合わせ対応・不具合修正など"></label>
-       <div class="ops-user-adjust-preview" id="opsUserPointPreview">現在残高を読み込んでいます。</div><button class="btn primary" type="submit" id="opsUserPointSubmit" disabled>ポイントを補正</button><div class="ops-user-adjust-status" id="opsUserPointStatus" role="status"></div>
+       <div class="ops-user-adjust-preview" id="opsUserPointPreview">現在残高を読み込んでいます。</div><button class="btn primary" type="submit" id="opsUserPointSubmit">ポイントを補正</button><div class="ops-user-adjust-status" id="opsUserPointStatus" role="status"></div>
       </form>
-      <form id="opsUserXpForm" class="ops-user-adjust-form"><div><strong>レベル / XP</strong><small>XPを増減し、必要XP設定に合わせてレベルを再計算します。</small></div>
+      <form id="opsUserXpForm" class="ops-user-adjust-form" novalidate><div><strong>レベル / XP</strong><small>XPを増減し、必要XP設定に合わせてレベルを再計算します。</small></div>
        <label>XP増減量（+ / -）<input id="opsUserXpDelta" type="number" min="-1000000" max="1000000" step="1" required placeholder="例：500 または -100"></label>
        <label>補正理由<input id="opsUserXpReason" type="text" minlength="1" maxlength="200" required placeholder="補正理由"></label>
-       <div class="ops-user-adjust-preview" id="opsUserXpPreview">現在XPを読み込んでいます。</div><button class="btn primary" type="submit" id="opsUserXpSubmit" disabled>XPを補正</button><div class="ops-user-adjust-status" id="opsUserXpStatus" role="status"></div>
+       <div class="ops-user-adjust-preview" id="opsUserXpPreview">現在XPを読み込んでいます。</div><button class="btn primary" type="submit" id="opsUserXpSubmit">XPを補正</button><div class="ops-user-adjust-status" id="opsUserXpStatus" role="status"></div>
       </form>
      </div>
     </section>
@@ -1976,7 +1976,7 @@ function renderOpsUserDetail(){
 function updateOpsUserAdjustmentPreview(kind){
  const data=opsUserDetailData;if(!data)return;const coin=kind==="point",input=$("#"+(coin?"opsUserPointDelta":"opsUserXpDelta")),reason=$("#"+(coin?"opsUserPointReason":"opsUserXpReason")),submit=$("#"+(coin?"opsUserPointSubmit":"opsUserXpSubmit")),preview=$("#"+(coin?"opsUserPointPreview":"opsUserXpPreview"));
  const current=coin?Number(data.coin?.balance||0):Number(data.level?.total_xp||0),amount=Number(input.value),limit=coin?100000:1000000,reasonValid=coin?reason.value.trim().length>=3:reason.value.trim().length>=1,valid=Number.isSafeInteger(amount)&&amount!==0&&Math.abs(amount)<=limit&&current+amount>=0&&reasonValid;
- submit.disabled=!valid;
+ submit.disabled=false;
  if(!input.value||!Number.isSafeInteger(amount)||amount===0){preview.textContent="現在："+(coin?coinFormat(current)+" P":levelFormat(current)+" XP")+" · 増減量を入力してください。";return;}
  if(Math.abs(amount)>limit||current+amount<0){preview.textContent="この増減量は適用できません。範囲と変更後の値を確認してください。";return;}
  const after=current+amount;if(coin){preview.textContent="現在 "+coinFormat(current)+" P　→　変更後 "+coinFormat(after)+" P（"+(amount>0?"+":"")+coinFormat(amount)+" P）";return;}
@@ -2349,7 +2349,7 @@ function updateOpsCoinAdjustPreview(){
  $("#opsCoinAdjustPreviewAfter").style.color=validNext?"#7be0b7":(validAmount?"#ffabb2":"");
  const reason=getOpsCoinAdjustReason(),validReason=reason.length>=3&&reason.length<=200;
  const button=$("#opsCoinAdjustSubmit");
- button.disabled=!opsCoinAdjustSelectedUser||!validAmount||!validNext||!validReason;
+ button.disabled=false;
  $("#opsCoinAdjustReasonHint").textContent=$("#opsCoinAdjustReasonType").value==="その他"&&!validReason
   ?"その他を選んだ場合は、詳細欄に3文字以上で理由を入力してください。"
   :"選択した理由は取引履歴と監査ログに記録されます。";
