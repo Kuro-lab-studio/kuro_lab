@@ -563,7 +563,7 @@ function mBoard(c){
 function mShares(c){
  const inv=S.shareInventory?.[c.s]||{};
  const held=S.hold?.[c.s]||{};
- const total=(value)=>f(Math.max(0,Number(value)||0),0)+" 株";
+ const total=(value)=>value===null||value===undefined?"取得中":f(Math.max(0,Number(value)||0),0)+" 株";
  return `<div class="share-overview">
   <div class="share-kpi featured"><small>市場で購入できる残数</small><strong>${total(inv.secondaryAvailableShares)}</strong><span>既に発行済みで、まだ市場参加者が保有していない株式</span></div>
   <div class="share-kpi featured"><small>新株発行・募集の残数</small><strong>${total(inv.primaryAvailableShares)}</strong><span>会社から直接購入できる新株。市場売買とは別枠</span></div>
