@@ -255,7 +255,7 @@ async function getEquippedCosmeticsForUsers(userIds: string[]) {
   let upstream: Response;
   try {
     const query = new URLSearchParams({ userIds: ids.join(",") });
-    upstream = await fetch("https://kurolab.cc.cd/api/kuro-economy/public-cosmetics?" + query.toString(), {
+    upstream = await fetch("https://api.kurogame.cc.cd/api/kuro-economy/public-cosmetics?" + query.toString(), {
       headers: { "Accept": "application/json" },
       signal: AbortSignal.timeout(8000)
     });
