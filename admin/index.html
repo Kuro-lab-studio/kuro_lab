@@ -2071,7 +2071,7 @@ async function loadOpsUsersEquippedCosmetics(users,requestId){
  const batches=[];for(let i=0;i<missing.length;i+=100)batches.push(missing.slice(i,i+100));
  const results=await Promise.all(batches.map(async batch=>{
   const ids=batch.map(user=>user.id);
-  const response=await fetch("/api/kuro-economy/public-cosmetics?userIds="+encodeURIComponent(ids.join(",")),{method:"GET",credentials:"same-origin",cache:"default",headers:{accept:"application/json"}});
+  const response=await fetch("https://api.kurogame.cc.cd/api/kuro-economy/public-cosmetics?userIds="+encodeURIComponent(ids.join(",")),{method:"GET",cache:"default",headers:{accept:"application/json"}});
   const payload=await response.json().catch(()=>({}));
   if(!response.ok||!payload||!payload.users)throw new Error(payload?.error||"装備アイコンを取得できませんでした。");
   return payload.users;
@@ -2443,7 +2443,7 @@ function renderOpsCoinAdjustHistory(rows){
   return '<tr><td>'+esc(row.created_at?date(row.created_at):"—")+'</td><td>'+esc(labels[row.transaction_type]||row.transaction_type||"取引")+'</td><td>'+esc(row.description||"—")+'</td><td style="font-weight:850;color:'+(amount>=0?"#46c69a":"#ef7777")+'">'+signed+' P</td><td>'+coinFormat(row.balance_after)+' P</td></tr>';
  }).join("")+'</tbody></table>';
 }
-function opsAvatarImageUrl(value){try{const url=new URL(String(value||""),location.origin);if(url.origin==="https://cprvpphlfpmiegjiutjn.supabase.co"&&url.pathname.indexOf("/storage/v1/object/public/")===0)return location.origin+"/api/kuro-storage-relay?resource="+encodeURIComponent(url.pathname+url.search);return url.href;}catch(_){return "";}}
+function opsAvatarImageUrl(value){try{const url=new URL(String(value||""),location.origin),publicPrefix="/storage/v1/object/public/";let storagePath="";if(url.origin==="https://cprvpphlfpmiegjiutjn.supabase.co"&&url.pathname.startsWith(publicPrefix))storagePath=url.pathname+url.search;else{const proxyPrefix="/api/supabase-proxy/storage/v1/object/public/",proxyIndex=url.pathname.indexOf(proxyPrefix);if(proxyIndex>=0)storagePath=url.pathname.slice(proxyIndex+"/api/supabase-proxy".length)+url.search;else if(url.pathname.startsWith(publicPrefix))storagePath=url.pathname+url.search;}if(storagePath.startsWith(publicPrefix))return "https://api.kurogame.cc.cd/api/kuro-storage-relay?resource="+encodeURIComponent(storagePath);return url.href;}catch(_){return "";}}
 function opsRenderUserAvatar(host,user){
  if(!host)return;
  const profile=user&&typeof user==="object"?user:{};
