@@ -273,7 +273,7 @@
 
   async function loadD1PublicStoreCosmetics(userId) {
     if (window.kuroLoadPublicStoreCosmetics) return await window.kuroLoadPublicStoreCosmetics(userId);
-    const response = await fetch("/api/kuro-economy/public-cosmetics?userId=" + encodeURIComponent(userId), {
+    const response = await fetch("https://api.kurogame.cc.cd/api/kuro-economy/public-cosmetics?userId=" + encodeURIComponent(userId), {
       method: "GET", credentials: "same-origin", cache: "no-store", headers: { "Accept": "application/json" }
     });
     const payload = await response.json().catch(function () { return {}; });
