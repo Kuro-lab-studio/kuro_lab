@@ -112,7 +112,7 @@ import { readKuroAiRuntimeSettings, getKuroAiGameSettings, reserveKuroAiRoom, se
 // Shared validator for hyphenated UUID identifiers used by the D1 game APIs.
 const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const FORCE_MARU_ICON_VERSION = "20261122forcefavicon3";
-const FORCE_SECURITY_GATE_VERSION = "20261216-sameorigin-relay1";
+const FORCE_SECURITY_GATE_VERSION = "20261217-kurogame-relay-route1";
 const FORCE_KURO_CONSOLE_SECURITY_VERSION = "20261201-discordtype1";
 const WORLD_REALTIME_PROXY_PREFIX = "/world-realtime";
 const KUROGAME_MOVED_API_PATHS = new Set([
@@ -198,7 +198,7 @@ function applyMaruFavicon(html, requestPath = "") {
   const isSuspensionSupportPath = /^\/account\/suspension(?:\/|$)/i.test(String(requestPath || ""));
   const suspensionGuardTag = isSuspensionSupportPath
     ? ""
-    : '<script id="kuro-suspension-guard-loader" src="/suspension-guard.js?v=20261216-sameorigin-relay1"></script>';
+    : '<script id="kuro-suspension-guard-loader" src="/suspension-guard.js?v=20261217-kurogame-relay-route1"></script>';
   const consoleSecurityTag = '<script id="kuro-console-security-loader" src="/kuro-console-security.js?v=' + FORCE_KURO_CONSOLE_SECURITY_VERSION + '" defer></script>';
   let cleanHtml = String(html || "").replace(iconTags, "");
   cleanHtml = cleanHtml.replace(/\/security\/kuro-security-gate\.js(?:\?[^"'\s]*)?/gi,
