@@ -568,7 +568,7 @@ function mShares(c){
   <div class="share-kpi featured"><small>市場で購入できる残数</small><strong>${total(inv.secondaryAvailableShares)}</strong><span>既に発行済みで、まだ市場参加者が保有していない株式</span></div>
   <div class="share-kpi featured"><small>新株発行・募集の残数</small><strong>${total(inv.primaryAvailableShares)}</strong><span>会社から直接購入できる新株。市場売買とは別枠</span></div>
   <div class="share-kpi"><small>発行済株式数</small><strong>${total(inv.issuedShares??c.sh)}</strong><span>会社が発行した株式の総数</span></div>
-  <div class="share-kpi"><small>自分の保有株数</small><strong>${total(held.q)}</strong><span>自分の口座で保有している数量</span></div>
+  <div class="share-kpi"><small>自分の保有株数</small><strong>${total(held.q??0)}</strong><span>自分の口座で保有している数量</span></div>
  </div>
  <div class="share-breakdown">
   <div><small>一般ユーザー保有（全体）</small><b>${total(inv.userHeldShares)}</b></div>
