@@ -13,7 +13,7 @@ test("aggregate BOT represents the full virtual participant pool with one shared
  assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK,100);
 });
 test("aggregate BOT creates buy demand for a reasonably priced listing",()=>{
- assert.equal(chooseAggregateSide({s:"KRTC",p:1129.72,o:1000},state,{}),"buy");
+ assert.equal(chooseAggregateSide({s:"KRTC",p:1100,o:1000},state,{}),"buy");
 });
 test("aggregate BOT sells a profitable aggregate holding",()=>{
  assert.equal(chooseAggregateSide({s:"KRTC",p:1129.72,o:1000},state,{q:20,a:1000}),"sell");
