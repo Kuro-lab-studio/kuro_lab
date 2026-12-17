@@ -860,6 +860,88 @@ test("crossed limit orders execute at the older maker price and update both acco
   });
 });
 
+test("pending order matching includes crossing orders after the first 200 open-order accounts", async () => {
+  const now = new Date().toISOString();
+  const earlierNonCrossingBids = Array.from({ length: 200 }, (_, index) => ({
+    user_id: `legacy-${index}`, cash: 5000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: `legacy-bid-${index}`, side: "buy", sym: "KRTC",
+      q: 1, lp: 50, createdAtMs: index + 1
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  }));
+  const buyer = {
+    user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "late-crossing-bid", side: "buy", sym: "KRTC",
+      q: 1, lp: 150, createdAtMs: 500
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const seller = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 0,
+    holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "late-crossing-ask", side: "sell", sym: "KRTC",
+      q: 1, lp: 149, createdAtMs: 600
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const db = fakeDb({ accounts: [...earlierNonCrossingBids, buyer, seller] });
+  const response = await handleKuroMarketRequest(
+    request("/api/kuro-market/state", "GET", null, false),
+    { KURO_BACKEND_DB: db }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.state.cos[0].p, 150);
+  assert.equal(result.state.cos[0].vol, STATE.cos[0].vol + 1);
+  assert.deepEqual(JSON.parse(buyer.orders_json), []);
+  assert.deepEqual(JSON.parse(seller.orders_json), []);
+  assert.equal(JSON.parse(buyer.holdings_json).KRTC.q, 1);
+  assert.equal(JSON.parse(seller.holdings_json).KRTC, undefined);
+  assert.ok(db.calls.some(call => call.method === "batch"));
+});
+
+test("matched sell orders retain the remaining quantity still backed by the seller's holdings", async () => {
+  const state = { ...STATE, orderPolicyVersion: 1 };
+  const now = new Date().toISOString();
+  const buyer = {
+    user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "backed-remainder-bid", side: "buy", sym: "KRTC",
+      q: 1, lp: 150, createdAtMs: 10
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const seller = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 0,
+    holdings_json: JSON.stringify({ KRTC: { q: 3, a: 100 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "oversized-legacy-ask", side: "sell", sym: "KRTC",
+      q: 5, lp: 149, createdAtMs: 20
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const db = fakeDb({ state, accounts: [buyer, seller] });
+  const response = await handleKuroMarketRequest(
+    request("/api/kuro-market/state", "GET", null, false),
+    { KURO_BACKEND_DB: db }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(JSON.parse(seller.holdings_json).KRTC.q, 2);
+  assert.equal(JSON.parse(seller.orders_json)[0].q, 2);
+  assert.deepEqual(result.orderBook.KRTC.asks, [
+    { price: 149, quantity: 2, orderCount: 1 }
+  ]);
+});
+
 test("one-sided limit orders remain open until a counterparty submits a crossing order", async () => {
   await withAuthFetch(async () => {
     const pendingAccount = {
