@@ -71,6 +71,12 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }
             return Array.from(totals, ([symbol, total]) => ({ symbol, total }));
           };
+          if (/FROM market_user_accounts AS account/i.test(sql) &&
+              /EXISTS \(SELECT 1 FROM market_exchange_orders/i.test(sql)) {
+            const sourceRows = [...accounts];
+            if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
+            return { results: sourceRows };
+          }
           if (/FROM market_exchange_orders/i.test(sql)) {
             const sourceRows = [...accounts];
             if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
