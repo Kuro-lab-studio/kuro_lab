@@ -238,6 +238,7 @@ export function calculateCallAuction(inputOrders, options = {}) {
     ? options.accountLimits : {};
   const simultaneousGroups = new Set((Array.isArray(options.simultaneousGroups)
     ? options.simultaneousGroups : []).map(value => Math.max(0, Math.floor(Number(value) || 0))));
+  const securityClass = options.securityClass === "other" ? "other" : "topix500";
   const orders = (Array.isArray(inputOrders) ? inputOrders : []).map((order, index) => ({
     id: String(order?.id || "order-" + index),
     userId: String(order?.userId || ""),
@@ -247,7 +248,7 @@ export function calculateCallAuction(inputOrders, options = {}) {
     createdAtMs: orderTime(order),
     allocationGroup: Math.max(0, Math.floor(Number(order?.allocationGroup) || 0))
   })).filter(order => ["buy", "sell"].includes(order.side) &&
-    Number.isFinite(order.price) && order.price > 0 && isValidTickPrice(order.price) &&
+    Number.isFinite(order.price) && order.price > 0 && isValidTickPrice(order.price, securityClass) &&
     Number.isSafeInteger(order.quantity) && order.quantity > 0 && order.userId);
 
   const candidates = [...new Set(orders.map(order => order.price))].sort((a, b) => a - b);
