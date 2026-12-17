@@ -784,12 +784,13 @@ test("crossed limit orders execute at the older maker price and update both acco
     assert.equal(result.state.cos[0].p, 121, "the older buy order is the maker and sets the execution price");
     assert.equal(result.state.cos[0].vol, STATE.cos[0].vol + 1);
     const accountUpdates = db.calls.filter(call =>
-      typeof call.sql === "string" && call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")
+      typeof call.sql === "string" && /SET cash=\?,holdings_json=\?,wallets_json=\?,history_json=/.test(call.sql)
     );
-    assert.equal(accountUpdates.length, 2, "both counterparties are written");
+    assert.equal(accountUpdates.length, 2, "both counterparties are written without rewriting JSON orders");
     assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 9878.879) < 0.000001));
     assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 10120.879) < 0.000001));
-    assert.ok(accountUpdates.every(call => call.values[3] === "[]"));
+    assert.equal(db.calls.filter(call => typeof call.sql === "string" && /DELETE FROM market_exchange_orders WHERE user_id=\?/.test(call.sql)).length, 2);
+    assert.equal(db.calls.filter(call => typeof call.sql === "string" && /UPDATE market_user_accounts SET orders_json=COALESCE/.test(call.sql)).length, 2);
     assert.ok(db.calls.some(call => call.method === "batch"));
   });
 });
@@ -1047,8 +1048,12 @@ test("company share split adjusts all user shares and outstanding limit orders",
     assert.equal(result.ok, true);
     const accountUpdate = db.calls.find(call => /UPDATE market_user_accounts/.test(call.sql) && /holdings_json/.test(call.sql));
     assert.ok(accountUpdate);
-    assert.equal(accountUpdate.values.includes("$.KRTC.q"), true);
-    assert.equal(accountUpdate.values.includes("$.KRTC.a"), true);
+    assert.ok(accountUpdate.values.some(value => String(value).includes("KRTC") && String(value).endsWith(".q")));
+    assert.ok(accountUpdate.values.some(value => String(value).includes("KRTC") && String(value).endsWith(".a")));
+    assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+      /UPDATE market_exchange_orders SET quantity=CAST\(quantity\*\?/.test(call.sql)));
+    assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+      /UPDATE market_user_accounts SET orders_json=COALESCE/.test(call.sql)));
     assert.ok(db.calls.some(call => call.method === "batch"));
     assert.ok(db.calls.some(call => /INSERT INTO market_admin_audit/.test(call.sql)));
   });
