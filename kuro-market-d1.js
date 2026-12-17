@@ -4,7 +4,6 @@ const MARKET_FEE = 0.001;
 const MARKET_INITIAL_CASH = 10000;
 const FX_SPREAD = 0.0004;
 const MARKET_TICK_MS = 3000;
-const MARKET_LIMIT = 0.2;
 const marketExchangeSchemaReady = new WeakSet();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
@@ -30,7 +29,9 @@ function parseJson(value, fallback) {
 }
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
-import { calculateCallAuction, isValidTickPrice } from "./market-exchange-engine.js";
+import {
+  calculateCallAuction, isValidTickPrice, dailyPriceLimitBand, specialQuoteUpdateWidth
+} from "./market-exchange-engine.js";
 import { getMarketExchangeSession, getScheduledMarketAuctionEvent } from "./market-exchange-session.js";
 import { MARKET_TURSO_SYSTEM_SCHEMA } from "./market-turso-schema.js";
 
@@ -120,6 +121,21 @@ function initCompany(company) {
   c.turnover = Number.isFinite(Number(c.turnover)) && Number(c.turnover) >= 0 ? Number(c.turnover) : 0;
   c.vwap = Number.isFinite(Number(c.vwap)) && Number(c.vwap) > 0 ? Number(c.vwap) : (c.vol > 0 && c.turnover > 0 ? c.turnover / c.vol : null);
   c.prevClose = positive(c.prevClose);
+  c.tickClass = c.tickClass === "other" ? "other" : "topix500";
+  c.tradingHalt = Boolean(c.tradingHalt);
+  c.haltReason = String(c.haltReason || "").slice(0, 160);
+  c.haltedAt = Number.isFinite(Number(c.haltedAt)) && Number(c.haltedAt) > 0 ? Number(c.haltedAt) : null;
+  c.specialQuote = c.specialQuote && typeof c.specialQuote === "object" && !Array.isArray(c.specialQuote)
+    ? {
+        side: c.specialQuote.side === "sell" ? "sell" : "buy",
+        price: positive(c.specialQuote.price),
+        startedAt: Math.max(0, Number(c.specialQuote.startedAt) || 0),
+        updatedAt: Math.max(0, Number(c.specialQuote.updatedAt) || 0),
+        nextUpdateAt: Math.max(0, Number(c.specialQuote.nextUpdateAt) || 0),
+        updateCount: Math.max(0, Math.floor(Number(c.specialQuote.updateCount) || 0))
+      }
+    : null;
+  if (!c.specialQuote?.price) c.specialQuote = null;
   c.lastTradeAt = typeof c.lastTradeAt === "string" ? c.lastTradeAt.slice(0, 40) : null;
   return c;
 }
@@ -441,7 +457,15 @@ async function ensureUserAccount(db, userId) {
   return row;
 }
 function clampPrice(company, price) {
-  return Math.min(company.o * (1 + MARKET_LIMIT), Math.max(company.o * (1 - MARKET_LIMIT), Math.max(0.01, price)));
+  const value = Math.max(0.01, Number(price) || 0.01);
+  const reference = Number(company?.prevClose) > 0
+    ? Number(company.prevClose)
+    : Number(company?.o) > 0 ? Number(company.o) : 0;
+  const band = dailyPriceLimitBand(reference);
+  if (!band) return value;
+  const lower = Math.max(0.01, band.lower);
+  const upper = Math.max(lower, band.upper);
+  return Math.min(upper, Math.max(lower, value));
 }
 async function maybeRefreshFx(db, row) {
   if (!row) return row;
@@ -832,6 +856,15 @@ function scheduledAuctionCompletionOperation(db, scheduledRun, result, completed
   }), scheduledRun.eventKey);
 }
 
+function auctionAllocationGroup(createdAtMs, auctionType) {
+  if (auctionType !== "afternoon_close") return 1;
+  const tokyo = new Date(Math.max(0, Number(createdAtMs) || 0) + 9 * 60 * 60 * 1000);
+  const minute = tokyo.getUTCHours() * 60 + tokyo.getUTCMinutes();
+  if (minute < 12 * 60 + 31) return 1; // Before/at afternoon open: simultaneous
+  if (minute < 15 * 60 + 25) return 2; // Afternoon continuous session: time priority
+  return 3; // Pre-closing: a separate simultaneous group
+}
+
 async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduledRun = null) {
   if (!sharedRow) throw Object.assign(new Error("市場データがありません。"), { status: 503 });
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
@@ -870,6 +903,8 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
   for (const symbol of symbols) {
     const company = state.cos.find(item => String(item.s || "").toUpperCase() === symbol);
     if (!company || !(Number(company.sh) > 0)) continue;
+    const isResumeAuction = String(scheduledRun?.resumeSymbol || "").toUpperCase() === symbol;
+    if (company.tradingHalt && !isResumeAuction) continue;
     const allSymbolOrders = [];
     const orderOwners = new Map();
     for (const orderRow of openOrderRows) {
@@ -890,13 +925,17 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
       if (!id || !["buy", "sell"].includes(side) || !(quantity > 0) ||
           !(price > 0) || !Number.isFinite(price) || !isValidTickPrice(price)) continue;
       if (hasQuote && Math.abs(clampPrice(company, price) - price) > 0.0100001) continue;
+      const createdAtMs = Math.max(0,
+        Number(orderRow.created_at_ms) || Date.parse(participant.row.updated_at || "") || 0
+      );
       allSymbolOrders.push({
         id,
         userId,
         side,
         price,
         quantity,
-        createdAtMs: Math.max(0, Number(orderRow.created_at_ms) || Date.parse(participant.row.updated_at || "") || 0)
+        createdAtMs,
+        allocationGroup: auctionAllocationGroup(createdAtMs, scheduledRun?.auctionType || "manual")
       });
       orderOwners.set(id, { participant, order });
     }
@@ -934,7 +973,8 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
     const auction = calculateCallAuction(allSymbolOrders, {
       referencePrice,
       feeRate: MARKET_FEE,
-      accountLimits
+      accountLimits,
+      simultaneousGroups: scheduledRun?.auctionType === "afternoon_close" ? [1, 3] : [1]
     });
     if (!(auction.quantity > 0) || !(auction.price > 0)) continue;
 
@@ -986,6 +1026,12 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
     if (actualQuantity !== auction.quantity) {
       throw Object.assign(new Error("板寄せの約定数量に不整合があります。安全のため保存を中止しました。"), { status: 409 });
     }
+    if (isResumeAuction) {
+      company.tradingHalt = false;
+      company.haltReason = "";
+      company.haltedAt = null;
+      company.specialQuote = null;
+    }
     auctions.push({
       symbol,
       price: auction.price,
@@ -997,6 +1043,14 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
     });
   }
 
+  if (scheduledRun?.auctionType === "afternoon_close") {
+    for (const company of state.cos) {
+      if (Number(company.p) > 0 && Number(company.prevClose) !== Number(company.p)) {
+        company.prevClose = Number(company.p);
+        hasChanges = true;
+      }
+    }
+  }
   if (!hasChanges) {
     const result = { sharedRow, auctions, executions: [], changed: false };
     if (scheduledRun?.eventKey) {
