@@ -356,6 +356,64 @@ function getAvailableSellQuantity(account, symbol, exceptOrderId = "") {
   const held = Math.max(0, Math.floor(Number(account?.hold?.[symbol]?.q) || 0));
   return Math.max(0, held - getReservedSellQuantity(account, symbol, exceptOrderId));
 }
+
+function getReservedBuyCash(account, exceptOrderId = "") {
+  return (Array.isArray(account?.ord) ? account.ord : []).reduce((sum, order) => {
+    if (String(order?.id || "") === String(exceptOrderId || "")) return sum;
+    if (String(order?.side || "").trim().toLowerCase() !== "buy") return sum;
+    const quantity = Math.floor(Number(order?.q));
+    const price = Number(order?.lp);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isFinite(price) || price <= 0) return sum;
+    return sum + quantity * price * (1 + MARKET_FEE);
+  }, 0);
+}
+
+function getAvailableBuyCash(account, exceptOrderId = "") {
+  return Math.max(0, Number(account?.cash || 0) - getReservedBuyCash(account, exceptOrderId));
+}
+
+// Keep outstanding bids backed by cash, just as sell orders are backed by shares.
+// Higher-priced and older bids retain priority when an account has spent cash
+// after placing multiple orders.
+function trimBuyOrdersToCash(account) {
+  const orders = Array.isArray(account?.ord) ? account.ord : [];
+  const bids = orders.map((order, index) => ({ order, index }))
+    .filter(({ order }) =>
+      String(order?.side || "").trim().toLowerCase() === "buy" &&
+      Number.isSafeInteger(Math.floor(Number(order?.q))) &&
+      Math.floor(Number(order?.q)) > 0 &&
+      Number.isFinite(Number(order?.lp)) && Number(order.lp) > 0
+    )
+    .sort((a, b) =>
+      Number(b.order.lp) - Number(a.order.lp) ||
+      Math.max(0, Number(a.order?.createdAtMs) || a.index) -
+        Math.max(0, Number(b.order?.createdAtMs) || b.index) ||
+      a.index - b.index
+    );
+  let availableCash = Math.max(0, Number(account?.cash) || 0);
+  const kept = new Map();
+  for (const entry of bids) {
+    const quantity = Math.floor(Number(entry.order.q));
+    const perShare = Number(entry.order.lp) * (1 + MARKET_FEE);
+    const affordable = Number.isFinite(perShare) && perShare > 0
+      ? Math.floor((availableCash + 1e-8) / perShare) : 0;
+    const allowed = Math.min(quantity, Math.max(0, affordable));
+    if (allowed > 0) {
+      availableCash = Math.max(0, availableCash - allowed * perShare);
+      kept.set(entry.index, allowed === quantity ? entry.order : { ...entry.order, q: allowed });
+    }
+  }
+  const before = JSON.stringify(orders);
+  account.ord = orders.flatMap((order, index) => {
+    if (String(order?.side || "").trim().toLowerCase() !== "buy" ||
+        !Number.isSafeInteger(Math.floor(Number(order?.q))) ||
+        Math.floor(Number(order?.q)) <= 0 ||
+        !Number.isFinite(Number(order?.lp)) || Number(order.lp) <= 0) return [order];
+    const replacement = kept.get(index);
+    return replacement ? [replacement] : [];
+  });
+  return before !== JSON.stringify(account.ord);
+}
 /**
  * Keep every outstanding sell order for a symbol covered by the seller's
  * remaining shares. Preserve the best-priced, oldest orders first.
@@ -798,11 +856,11 @@ async function executePendingOrders(db, sharedRow) {
     });
   if (!rows.length) return sharedRow;
 
-  const participants = rows.map(row => ({
-    row,
-    account: accountFromRow(row),
-    changed: false
-  }));
+  const participants = rows.map(row => {
+    const account = accountFromRow(row);
+    const changed = trimBuyOrdersToCash(account);
+    return { row, account, changed };
+  });
   const entries = [];
   for (const participant of participants) {
     const orders = Array.isArray(participant.account.ord) ? participant.account.ord : [];
@@ -4075,6 +4133,18 @@ export async function handleKuroMarketRequest(request, env) {
               { status: 400 }
             );
           }
+          if (side === "buy") {
+            const requiredCash = q * price * (1 + MARKET_FEE);
+            const availableCash = getAvailableBuyCash(account);
+            if (!Number.isFinite(requiredCash) || requiredCash > availableCash + 1e-8) {
+              throw Object.assign(new Error(
+                "買い注文に必要な資金が不足しています。必要 " +
+                Math.ceil(requiredCash).toLocaleString("ja-JP") + " KCO／注文予約済み " +
+                getReservedBuyCash(account).toLocaleString("ja-JP") + " KCO／今回利用可能 " +
+                Math.floor(availableCash).toLocaleString("ja-JP") + " KCOです。"
+              ), { status: 400 });
+            }
+          }
           const opposite = account.ord.find(order =>
             String(order?.sym || "").toUpperCase() === symbol &&
             String(order?.side || "").toLowerCase() !== side &&
@@ -4133,6 +4203,16 @@ export async function handleKuroMarketRequest(request, env) {
           if (quantity > availableExcludingThisOrder) {
             throw Object.assign(new Error("売却可能株数を超えています。現在この注文に設定できる上限は " +
               availableExcludingThisOrder.toLocaleString("ja-JP") + " 株です。"), { status: 400 });
+          }
+        }
+        if (side === "buy") {
+          const requiredCash = quantity * price * (1 + MARKET_FEE);
+          const availableCash = getAvailableBuyCash(account, orderId);
+          if (!Number.isFinite(requiredCash) || requiredCash > availableCash + 1e-8) {
+            throw Object.assign(new Error(
+              "買い注文に必要な資金が不足しています。今回利用可能 " +
+              Math.floor(availableCash).toLocaleString("ja-JP") + " KCOです。"
+            ), { status: 400 });
           }
         }
         const oldQuantity = Math.floor(Number(order.q) || 0);
