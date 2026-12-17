@@ -7,7 +7,7 @@ const MARKET_TICK_MS = 3000;
 const MARKET_LIMIT = 0.2;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
-import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
+import { verifyKuroMarketAdmin, verifyKuroMarketCompanyAccess } from "./kuro-market-admin-auth.js";
 const ALLOWED_ORIGINS = new Set([
   "https://kurolab.cc.cd", "https://www.kurolab.cc.cd", "https://admin.kurolab.cc.cd"
 ]);
@@ -210,6 +210,17 @@ async function authenticate(request, env, { optional = false } = {}) {
 async function requireMarketAdmin(request, env) {
   const auth = await authenticate(request, env);
   const access = await verifyKuroMarketAdmin(request);
+  if (!access.ok) throw Object.assign(new Error(access.error), { status: access.status });
+  if (access.userId !== auth.user.id) {
+    throw Object.assign(new Error("Supabaseのログインアカウントが一致しません。"), { status: 403 });
+  }
+  return auth;
+}
+
+/** Company console APIs accept every explicitly assigned KUROADMIN tier. */
+async function requireMarketCompanyManager(request, env) {
+  const auth = await authenticate(request, env);
+  const access = await verifyKuroMarketCompanyAccess(request);
   if (!access.ok) throw Object.assign(new Error(access.error), { status: access.status });
   if (access.userId !== auth.user.id) {
     throw Object.assign(new Error("Supabaseのログインアカウントが一致しません。"), { status: 403 });
@@ -1187,7 +1198,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
   }
   const symbol = String(url.searchParams.get("symbol") || body.symbol || "").trim().toUpperCase();
-  const auth = await requireMarketAdmin(request, env);
+  const auth = await requireMarketCompanyManager(request, env);
   if (request.method === "POST" && body.action === "found") {
     const name = String(body.name || "").trim();
     const sector = String(body.sector || "その他").trim().slice(0, 30);
