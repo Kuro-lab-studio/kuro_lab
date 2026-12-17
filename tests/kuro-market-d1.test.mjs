@@ -202,6 +202,9 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
 }
 async function withAuthFetch(run, { adminRole = "admin" } = {}) {
   const previous = globalThis.fetch;
+  const previousNow = Date.now;
+  // API tests that exercise matching use a deterministic regular-session clock.
+  Date.now = () => new Date("2026-12-17T10:00:00+09:00").getTime();
   globalThis.fetch = async input => {
     const url = String(input?.url || input);
     if (url.includes("/auth/v1/user")) {
@@ -217,7 +220,10 @@ async function withAuthFetch(run, { adminRole = "admin" } = {}) {
     }
     throw new Error("Unexpected fetch: " + url);
   };
-  try { return await run(); } finally { globalThis.fetch = previous; }
+  try { return await run(); } finally {
+    globalThis.fetch = previous;
+    Date.now = previousNow;
+  }
 }
 function request(path, method = "GET", body = null, withAuth = true, origin = ORIGIN) {
   const headers = { Origin: origin };
