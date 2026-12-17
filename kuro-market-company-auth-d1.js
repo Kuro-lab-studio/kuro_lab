@@ -1,4 +1,4 @@
-import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
+import { verifyKuroMarketCompanyAccess } from "./kuro-market-admin-auth.js";
 
 import { getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
 
@@ -97,8 +97,8 @@ async function ensureSchema(db) {
     PRIMARY KEY(company_symbol, user_id)
   )`).run();
 }
-async function authenticateAdmin(request) {
-  const access = await verifyKuroMarketAdmin(request);
+async function authenticateCompanyManager(request) {
+  const access = await verifyKuroMarketCompanyAccess(request);
   if (!access.ok) {
     return { response: json({ error: access.error }, access.status, request.headers.get("Origin")) };
   }
@@ -167,7 +167,7 @@ export async function handleKuroMarketCompanyAuth(request, env) {
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
   if (!origin || !ALLOWED_ORIGINS.has(origin)) return json({ error: "Origin not allowed" }, 403, origin);
 
-  const auth = await authenticateAdmin(request, env);
+  const auth = await authenticateCompanyManager(request, env);
   if (auth.response) return auth.response;
   const db = await getKuroMarketAuthDb(env);
   if (!db) return json({ error: "会社ログイン用のデータベースに接続できません。" }, 503, origin);
