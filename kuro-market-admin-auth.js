@@ -25,7 +25,7 @@ function decodeSubject(token) {
  * That function validates the Supabase JWT and reads the canonical public.admin_users
  * table with its server-side service role. Cloudflare D1 is not an authority here.
  */
-export async function verifyKuroMarketAdmin(request) {
+async function verifyKuroMarketRole(request, minimumRole = "admin") {
   const authorization = String(request?.headers?.get("Authorization") || "");
   const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
   if (!token || token.length > 8192 || token.split(".").length !== 3) {
@@ -77,9 +77,24 @@ export async function verifyKuroMarketAdmin(request) {
   if (payload?.isAdmin !== true || userId !== subject || !UUID_RE.test(userId)) {
     return { ok: false, status: 403, error: "Supabaseの管理者アカウントとして確認できませんでした。" };
   }
-  if ((ROLE_LEVEL[role] || 0) < ROLE_LEVEL.admin) {
-    return { ok: false, status: 403, error: "KURO MARKETの操作にはSupabaseのadminまたはowner権限が必要です。" };
+
+  const requiredLevel = ROLE_LEVEL[minimumRole] || ROLE_LEVEL.admin;
+  if ((ROLE_LEVEL[role] || 0) < requiredLevel) {
+    const error = minimumRole === "support"
+      ? "KURO MARKET企業管理にはKUROADMINのサポート以上の管理階級が必要です。"
+      : "KURO MARKETの管理操作にはSupabaseのadminまたはowner権限が必要です。";
+    return { ok: false, status: 403, error };
   }
 
   return { ok: true, userId, role, token, source: "supabase" };
+}
+
+/** Full KURO MARKET operator authority (admin / owner). */
+export async function verifyKuroMarketAdmin(request) {
+  return verifyKuroMarketRole(request, "admin");
+}
+
+/** Company console access for every KUROADMIN tier (support / moderator / admin / owner). */
+export async function verifyKuroMarketCompanyAccess(request) {
+  return verifyKuroMarketRole(request, "support");
 }
