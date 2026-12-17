@@ -13,7 +13,7 @@ import {
 
 test("price tick size changes by price band and rejects off-tick prices", () => {
   assert.equal(tickSizeForPrice(120.5), 0.1);
-  assert.equal(tickSizeForPrice(1200), 0.1);
+  assert.equal(tickSizeForPrice(1200), 0.5);
   assert.equal(tickSizeForPrice(8000), 1);
   assert.equal(normalizePriceToTick(1200.26), 1200.5);
   assert.equal(isValidTickPrice(1200.5), true);
