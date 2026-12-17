@@ -5,6 +5,7 @@ const MARKET_INITIAL_CASH = 10000;
 const FX_SPREAD = 0.0004;
 const MARKET_TICK_MS = 3000;
 const MARKET_LIMIT = 0.2;
+const marketExchangeSchemaReady = new WeakSet();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { verifyKuroMarketAdmin, verifyKuroMarketCompanyAccess } from "./kuro-market-admin-auth.js";
@@ -203,6 +204,40 @@ function getOrderReservations(account, symbol = null) {
 async function getAll(statement) {
   const result = await statement.all();
   return Array.isArray(result?.results) ? result.results : [];
+}
+async function ensureMarketExchangeSchema(db) {
+  if (!db || (typeof db !== "object" && typeof db !== "function")) return;
+  if (marketExchangeSchemaReady.has(db)) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_trades (" +
+    "trade_id TEXT PRIMARY KEY,symbol TEXT NOT NULL,buyer_user_id TEXT NOT NULL,seller_user_id TEXT NOT NULL," +
+    "buy_order_id TEXT,sell_order_id TEXT,quantity INTEGER NOT NULL CHECK(quantity>0),price REAL NOT NULL CHECK(price>0)," +
+    "notional REAL NOT NULL,buyer_fee REAL NOT NULL DEFAULT 0,seller_fee REAL NOT NULL DEFAULT 0," +
+    "mechanism TEXT NOT NULL CHECK(mechanism IN ('continuous','market','auction')),executed_at TEXT NOT NULL)"
+    ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_trades_symbol_time ON market_exchange_trades(symbol,executed_at DESC)"
+  ).run();
+  marketExchangeSchemaReady.add(db);
+}
+function prepareMarketExchangeTrade(db, trade) {
+  const quantity = Math.floor(Number(trade.quantity));
+  const price = Number(trade.price);
+  const notional = quantity * price;
+  if (!Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isFinite(price) || price <= 0 ||
+      !Number.isFinite(notional) || notional <= 0) {
+    throw Object.assign(new Error("約定履歴の数値が正しくありません。"), { status: 409 });
+  }
+  return db.prepare(
+    "INSERT INTO market_exchange_trades(" +
+    "trade_id,symbol,buyer_user_id,seller_user_id,buy_order_id,sell_order_id,quantity,price,notional," +
+    "buyer_fee,seller_fee,mechanism,executed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+  ).bind(
+    crypto.randomUUID(), String(trade.symbol), String(trade.buyerId), String(trade.sellerId),
+    trade.buyOrderId ? String(trade.buyOrderId) : null, trade.sellOrderId ? String(trade.sellOrderId) : null,
+    quantity, price, notional, notional * MARKET_FEE, notional * MARKET_FEE,
+    String(trade.mechanism), String(trade.executedAt || new Date().toISOString())
+  );
 }
 async function authenticate(request, env, { optional = false } = {}) {
   const token = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
