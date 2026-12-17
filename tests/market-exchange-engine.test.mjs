@@ -5,7 +5,10 @@ import {
   calculateCallAuction,
   isValidTickPrice,
   normalizePriceToTick,
-  tickSizeForPrice
+  tickSizeForPrice,
+  dailyPriceLimitBand,
+  dailyPriceLimitWidth,
+  specialQuoteUpdateWidth
 } from "../market-exchange-engine.js";
 
 test("price tick size changes by price band and rejects off-tick prices", () => {
@@ -100,4 +103,38 @@ test("call auction does not reuse cash reserved by another active limit order", 
   });
   assert.equal(result.price, 90);
   assert.equal(result.quantity, 2);
+});
+
+
+test("JPX-style simultaneous auction groups aggregate participant quantity at each price", () => {
+  const result = calculateCallAuction([
+    { id: "a1", userId: "A", side: "buy", price: 100, quantity: 4, createdAtMs: 100, allocationGroup: 1 },
+    { id: "a2", userId: "A", side: "buy", price: 100, quantity: 4, createdAtMs: 200, allocationGroup: 1 },
+    { id: "b1", userId: "B", side: "buy", price: 100, quantity: 6, createdAtMs: 1, allocationGroup: 1 },
+    { id: "s1", userId: "S", side: "sell", price: 100, quantity: 10, createdAtMs: 1, allocationGroup: 1 }
+  ], { simultaneousGroups: [1] });
+  assert.equal(result.quantity, 10);
+  const byBuyer = new Map();
+  for (const fill of result.fills) byBuyer.set(fill.buyerId, (byBuyer.get(fill.buyerId) || 0) + fill.quantity);
+  assert.equal(byBuyer.get("A"), 8, "participant A's combined 8-share volume has priority");
+  assert.equal(byBuyer.get("B"), 2);
+});
+
+test("continuous-session orders keep time priority inside the closing auction", () => {
+  const result = calculateCallAuction([
+    { id: "old", userId: "A", side: "buy", price: 100, quantity: 6, createdAtMs: 100, allocationGroup: 2 },
+    { id: "new", userId: "B", side: "buy", price: 100, quantity: 8, createdAtMs: 200, allocationGroup: 2 },
+    { id: "seller", userId: "S", side: "sell", price: 100, quantity: 10, createdAtMs: 1, allocationGroup: 2 }
+  ], { simultaneousGroups: [1, 3] });
+  assert.deepEqual(result.fills.map(fill => [fill.buyOrderId, fill.quantity]), [
+    ["old", 6], ["new", 4]
+  ]);
+});
+
+test("daily price limits and special quote update widths follow price bands", () => {
+  assert.equal(dailyPriceLimitWidth(99), 30);
+  assert.equal(dailyPriceLimitWidth(100), 50);
+  assert.deepEqual(dailyPriceLimitBand(99), { lower: 69, upper: 129, width: 30 });
+  assert.equal(specialQuoteUpdateWidth(199), 5);
+  assert.equal(specialQuoteUpdateWidth(200), 8);
 });
