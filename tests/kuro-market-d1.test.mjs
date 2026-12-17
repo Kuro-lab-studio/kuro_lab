@@ -678,6 +678,100 @@ test("one-sided limit orders remain open until a counterparty submits a crossing
   });
 });
 
+test("unquoted IPO orders are held for the opening call auction, not continuously matched", async () => {
+  const unquotedState = {
+    ...STATE,
+    cos: [{ ...STATE.cos[0], p: null, o: null, op: null, h: null, l: null, vol: 0, sh: 100 }],
+    corp: { KRTC: { primaryIssuePrice: 100, primaryAvailableShares: 0, secondaryAvailableShares: 0, treasury: 0 } }
+  };
+  const accounts = [
+    {
+      user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-bid", side: "buy", sym: "KRTC", q: 1, lp: 100, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    },
+    {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-ask", side: "sell", sym: "KRTC", q: 1, lp: 100, createdAtMs: 2 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    }
+  ];
+  const db = fakeDb({ accounts, state: unquotedState });
+  const response = await handleKuroMarketRequest(
+    request("/api/kuro-market/state", "GET", null, false),
+    { KURO_BACKEND_DB: db }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.state.cos[0].p, null);
+  assert.equal(result.state.cos[0].o, null);
+  assert.equal(db.calls.some(call => typeof call.sql === "string" &&
+    call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")), false);
+});
+
+test("admin call auction executes an unquoted IPO at one clearing price and writes the trade ledger", async () => {
+  await withAuthFetch(async () => {
+    const unquotedState = {
+      ...STATE,
+      cos: [{ ...STATE.cos[0], p: null, o: null, op: null, h: null, l: null, vol: 0, sh: 100 }],
+      corp: { KRTC: { primaryIssuePrice: 100, primaryAvailableShares: 0, secondaryAvailableShares: 0, treasury: 0 } }
+    };
+    const buyer = {
+      user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-bid", side: "buy", sym: "KRTC", q: 1, lp: 100, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    };
+    const seller = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-ask", side: "sell", sym: "KRTC", q: 1, lp: 100, createdAtMs: 2 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    };
+    const db = fakeDb({ accounts: [buyer, seller], state: unquotedState });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "run_call_auction", symbol: "KRTC"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.changed, true);
+    assert.equal(result.auctions[0].symbol, "KRTC");
+    assert.equal(result.auctions[0].price, 100);
+    assert.equal(result.auctions[0].quantity, 1);
+    assert.equal(result.state.cos[0].p, 100);
+    assert.equal(result.state.cos[0].op, 100);
+    assert.equal(db.calls.filter(call => typeof call.sql === "string" &&
+      call.sql.includes("INSERT INTO market_exchange_trades")).length, 1);
+    assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+      call.sql.includes("mechanism,executed_at")));
+    assert.ok(db.calls.some(call => call.method === "batch"));
+  });
+});
+
+test("limit orders cannot reserve more cash than the account has available", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 5000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "existing-buy", side: "buy", sym: "KRTC", q: 10, lp: 100, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    };
+    const db = fakeDb({ account });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "place_limit_order", side: "buy", symbol: "KRTC", quantity: 40, limitPrice: 100
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 400);
+    assert.match(result.error, /確保済み/);
+    assert.equal(db.calls.some(call => typeof call.sql === "string" &&
+      call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")), false);
+  });
+});
+
 test("market trading rejects unauthenticated callers", async () => {
   const db = fakeDb();
   const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
