@@ -257,8 +257,8 @@ test("KURO COIN manual adjustment binds the exact number of ledger SQL parameter
 
 test("KURO Admin visible user-detail coin adjustment button handles direct clicks", () => {
   const page = read("admin/index.html");
-  assert.ok(page.includes('id="opsUserPointSubmit" type="button"'));
-  assert.ok(page.includes('id="opsUserXpSubmit" type="button"'));
+  assert.ok(page.includes('type="button" id="opsUserPointSubmit"'));
+  assert.ok(page.includes('type="button" id="opsUserXpSubmit"'));
   assert.ok(page.includes('closest?.("#opsUserPointSubmit, #opsUserXpSubmit")'));
   assert.ok(page.includes('submitOpsUserAdjustment(button.id==="opsUserPointSubmit"?"point":"xp",event);'));
   assert.ok(page.includes('$("#opsUserPointForm").addEventListener("submit",e=>submitOpsUserAdjustment("point",e))'),
