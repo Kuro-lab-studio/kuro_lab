@@ -61,7 +61,7 @@ function safeText(value, max = 240) {
   return String(value || "").replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-function parseModelObject(value) {
+export function parseModelObject(value) {
   const candidates = [
     value?.response,
     value?.result?.response,
