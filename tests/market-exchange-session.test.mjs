@@ -41,6 +41,8 @@ test("Tokyo exchange session exposes the correct pre-open, auction, continuous a
 });
 
 test("Japanese exchange calendar closes weekends, national holidays and exchange-only year-end dates", () => {
+  assert.equal(isTokyoExchangeBusinessDay(2020, 10, 12), true, "Sports Day moved to July 24 in 2020");
+  assert.equal(isTokyoExchangeBusinessDay(2021, 10, 11), true, "Sports Day moved to July 23 in 2021");
   assert.equal(isTokyoExchangeBusinessDay(2026, 12, 17), true);
   assert.equal(isTokyoExchangeBusinessDay(2026, 12, 19), false);
   assert.equal(isTokyoExchangeBusinessDay(2026, 9, 21), false);
@@ -53,6 +55,12 @@ test("Japanese exchange calendar closes weekends, national holidays and exchange
 });
 
 test("scheduled auction event key is stable across the one-minute retry window", () => {
+  const reset = getScheduledMarketAuctionEvent(tokyoTime("2026-12-17T08:00:00"));
+  const resetRetry = getScheduledMarketAuctionEvent(tokyoTime("2026-12-17T08:01:00"));
+  assert.equal(reset.auctionType, "daily_reset");
+  assert.equal(reset.eventKey, "TSE:2026-12-17:daily_reset");
+  assert.equal(resetRetry.eventKey, reset.eventKey);
+
   const opening = getScheduledMarketAuctionEvent(tokyoTime("2026-12-17T09:00:00"));
   const openingRetry = getScheduledMarketAuctionEvent(tokyoTime("2026-12-17T09:01:00"));
   assert.equal(opening.eventKey, "TSE:2026-12-17:morning_open");
