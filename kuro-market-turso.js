@@ -67,9 +67,12 @@ export async function readKuroMarketPublicSnapshot(env, options = {}) {
     if (!serialized) return null;
     const snapshot = JSON.parse(serialized);
     if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) return null;
-    cachedPublicSnapshot = snapshot;
-    cachedPublicSnapshotAt = Date.now();
-    return snapshot;
+    // Concurrent forced reads may complete out of order; retain the newest revision.
+    if (!cachedPublicSnapshot || Number(snapshot.version || 0) >= Number(cachedPublicSnapshot.version || 0)) {
+      cachedPublicSnapshot = snapshot;
+      cachedPublicSnapshotAt = Date.now();
+    }
+    return cachedPublicSnapshot;
   })();
 
   try {
