@@ -362,7 +362,10 @@ test("market index OHLC uses the average component prices and retains inactive c
   ], {
     AB: { "3600000": [[last, 10, 12, 9, 11, 5]] },
     CD: { "3600000": [] }
-  }, "1日", now);
+  }, "1日", now, {
+    AB: [[now - 60000, 10, 0]],
+    CD: [[now - 60000, 20, 0]]
+  });
   const final = bars.at(-1);
   assert.equal(final.o, 15);
   assert.equal(final.h, 16);
