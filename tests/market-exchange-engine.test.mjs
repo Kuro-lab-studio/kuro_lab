@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildOrderBookLevels,
+  calculateCallAuction,
+  isValidTickPrice,
+  normalizePriceToTick,
+  tickSizeForPrice
+} from "../market-exchange-engine.js";
+
+test("price tick size changes by price band and rejects off-tick prices", () => {
+  assert.equal(tickSizeForPrice(120.5), 0.01);
+  assert.equal(tickSizeForPrice(1200), 0.1);
+  assert.equal(tickSizeForPrice(8000), 1);
+  assert.equal(normalizePriceToTick(1200.26), 1200.3);
+  assert.equal(isValidTickPrice(1200.3), true);
+  assert.equal(isValidTickPrice(1200.26), false);
+});
+
+test("call auction selects the price with maximum executable volume", () => {
+  const result = calculateCallAuction([
+    { id: "b1", userId: "buyer-1", side: "buy", price: 110, quantity: 10, createdAtMs: 1 },
+    { id: "b2", userId: "buyer-2", side: "buy", price: 105, quantity: 10, createdAtMs: 2 },
+    { id: "s1", userId: "seller-1", side: "sell", price: 100, quantity: 8, createdAtMs: 1 },
+    { id: "s2", userId: "seller-2", side: "sell", price: 105, quantity: 8, createdAtMs: 2 }
+  ]);
+  assert.equal(result.price, 105);
+  assert.equal(result.quantity, 16);
+  assert.equal(result.fills.reduce((sum, fill) => sum + fill.quantity, 0), 16);
+  assert.ok(result.fills.every(fill => fill.price === 105));
+});
+
+test("call auction tie-breaks by distance to the reference price", () => {
+  const orders = [
+    { id: "b1", userId: "b1", side: "buy", price: 110, quantity: 10, createdAtMs: 1 },
+    { id: "s1", userId: "s1", side: "sell", price: 100, quantity: 10, createdAtMs: 1 }
+  ];
+  const result = calculateCallAuction(orders, { referencePrice: 108 });
+  assert.equal(result.price, 110);
+});
+
+test("call auction follows price-time priority and supports partial fills", () => {
+  const result = calculateCallAuction([
+    { id: "b-old", userId: "buyer-1", side: "buy", price: 120, quantity: 7, createdAtMs: 1 },
+    { id: "b-new", userId: "buyer-2", side: "buy", price: 120, quantity: 7, createdAtMs: 2 },
+    { id: "s", userId: "seller", side: "sell", price: 120, quantity: 9, createdAtMs: 3 }
+  ]);
+  assert.equal(result.quantity, 9);
+  assert.deepEqual(result.fills.map(fill => [fill.buyOrderId, fill.quantity]), [
+    ["b-old", 7], ["b-new", 2]
+  ]);
+});
+
+test("call auction prevents self-trading while allowing other users to trade", () => {
+  const result = calculateCallAuction([
+    { id: "self-buy", userId: "same", side: "buy", price: 100, quantity: 5, createdAtMs: 1 },
+    { id: "self-sell", userId: "same", side: "sell", price: 100, quantity: 5, createdAtMs: 2 },
+    { id: "other-sell", userId: "other", side: "sell", price: 100, quantity: 3, createdAtMs: 3 }
+  ]);
+  assert.equal(result.quantity, 3);
+  assert.ok(result.fills.every(fill => fill.buyerId !== fill.sellerId));
+});
+
+test("auction respects available account cash and shares", () => {
+  const result = calculateCallAuction([
+    { id: "b1", userId: "buyer", side: "buy", price: 100, quantity: 10, createdAtMs: 1 },
+    { id: "s1", userId: "seller", side: "sell", price: 100, quantity: 10, createdAtMs: 2 }
+  ], {
+    feeRate: 0.001,
+    accountLimits: {
+      buyer: { cash: 300.3 },
+      seller: { shares: 4 }
+    }
+  });
+  assert.equal(result.quantity, 3);
+});
+
+test("order book aggregation groups levels and sorts best quotes first", () => {
+  const book = buildOrderBookLevels([
+    { sym: "ABC", side: "buy", lp: 100, q: 5 },
+    { sym: "ABC", side: "buy", lp: 105, q: 3 },
+    { sym: "ABC", side: "sell", lp: 110, q: 2 },
+    { sym: "ABC", side: "sell", lp: 110, q: 4 },
+    { sym: "XYZ", side: "sell", lp: 1, q: 99 }
+  ], "ABC");
+  assert.deepEqual(book.bids.map(item => item.price), [105, 100]);
+  assert.deepEqual(book.asks, [{ side: "sell", price: 110, quantity: 6, orderCount: 2 }]);
+  assert.equal(book.bidTotal, 8);
+  assert.equal(book.askTotal, 6);
+});
