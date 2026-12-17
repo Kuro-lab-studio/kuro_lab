@@ -1806,7 +1806,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const accountUpdates = await prepareShareSplitAccountUpdate(db, symbol, multiplier, now);
     const splitCorp = current.corp?.[symbol];
     if (splitCorp) normalizePrimaryIssueLots(splitCorp, company, symbol);
-    for (const key of ["p", "o", "op", "h", "l"]) company[key] = Number(company[key]) / multiplier;
+    for (const key of ["p", "o", "op", "h", "l", "prevClose", "vwap"]) {
+      if (Number(company[key]) > 0) company[key] = Number(company[key]) / multiplier;
+    }
     company.sh *= multiplier;
     company.vol = Number(company.vol || 0) * multiplier;
     if (Array.isArray(current.priceHistory?.[symbol])) {
@@ -3606,6 +3608,10 @@ export async function handleKuroMarketRequest(request, env) {
           company.l = null;
           company.sh = 0;
           company.vol = 0;
+          company.turnover = 0;
+          company.vwap = null;
+          company.prevClose = null;
+          company.lastTradeAt = null;
           const corp = state.corp?.[company.s];
           if (corp && typeof corp === "object") {
             corp.primaryAvailableShares = 0;
