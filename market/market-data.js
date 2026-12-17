@@ -8,7 +8,8 @@
     if (!force && cachedSnapshot && Date.now() - cachedAt < CACHE_MS) return cachedSnapshot;
     if (!force && inflight) return inflight;
     inflight = (async function () {
-      const response = await fetch(SNAPSHOT_PATH, {
+      const snapshotUrl = SNAPSHOT_PATH + (force ? "?force=1" : "");
+      const response = await fetch(snapshotUrl, {
         method: "GET",
         headers: { Accept: "application/json" },
         credentials: "same-origin",
