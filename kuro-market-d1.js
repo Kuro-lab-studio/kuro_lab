@@ -949,7 +949,11 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
   if (!sharedRow) throw Object.assign(new Error("市場データがありません。"), { status: 503 });
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) throw Object.assign(new Error("市場停止中は板寄せを実行できません。"), { status: 423 });
-  const rows = await marketAccountAll(db);
+  const rows = await getAll(db.prepare(
+    "SELECT account.* FROM market_user_accounts AS account " +
+    "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+    "WHERE active_order.user_id=account.user_id)"
+  ));
   const participants = new Map();
   for (const row of rows) {
     const userId = String(row.user_id || "");
@@ -2082,7 +2086,11 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       throw Object.assign(new Error("初回約定が成立していない銘柄は自社株買いできません。"), { status: 409 });
     }
     const companyCash = Math.max(0, Number(corp.cash) || 0);
-    const accounts = await marketAccountAll(db);
+    const accounts = await getAll(db.prepare(
+      "SELECT account.* FROM market_user_accounts AS account " +
+      "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+      "WHERE active_order.user_id=account.user_id AND active_order.symbol=? AND active_order.side='sell')"
+    ).bind(symbol));
     const sellers = [];
     for (const row of accounts) {
       if (String(row.user_id) === String(auth.user.id)) continue;
