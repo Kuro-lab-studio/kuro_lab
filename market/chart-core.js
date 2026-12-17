@@ -90,28 +90,32 @@
   }
 
   function mergeTradeHistory(history, executions, maxPoints = 500) {
-    const rows = Array.isArray(history) ? history : [];
-    const seen = new Set();
-    const merged = [];
-    for (const point of rows) {
+    const rows = [];
+    const existingCounts = new Map();
+    const keyOf = (timestamp, price, volume) => timestamp + "|" + price + "|" + volume;
+    for (const point of Array.isArray(history) ? history : []) {
       if (!Array.isArray(point)) continue;
       const timestamp = Number(point[0]), price = Number(point[1]), volume = Math.max(0, Number(point[2]) || 0);
       if (!(timestamp > 0 && Number.isFinite(timestamp) && price > 0 && Number.isFinite(price))) continue;
-      const key = timestamp + "|" + price + "|" + volume;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push([timestamp, price, volume]);
+      rows.push([timestamp, price, volume]);
+      const key = keyOf(timestamp, price, volume);
+      existingCounts.set(key, (existingCounts.get(key) || 0) + 1);
     }
+    // Match only the corresponding number of existing points. If two genuinely
+    // distinct trades share the same millisecond, price and size, both remain.
     for (const item of Array.isArray(executions) ? executions : []) {
       const timestamp = Number(item?.t), price = Number(item?.p), volume = Math.max(0, Number(item?.v) || 0);
       if (!(timestamp > 0 && Number.isFinite(timestamp) && price > 0 && Number.isFinite(price))) continue;
-      const key = timestamp + "|" + price + "|" + volume;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push([timestamp, price, volume]);
+      const key = keyOf(timestamp, price, volume);
+      const count = existingCounts.get(key) || 0;
+      if (count > 0) {
+        existingCounts.set(key, count - 1);
+        continue;
+      }
+      rows.push([timestamp, price, volume]);
     }
     const limit = Math.max(1, Math.min(5000, Math.floor(Number(maxPoints) || 500)));
-    return merged.sort((a, b) => a[0] - b[0]).slice(-limit);
+    return rows.sort((a, b) => a[0] - b[0]).slice(-limit);
   }
 
   function aggregateBars(bars, range) {
