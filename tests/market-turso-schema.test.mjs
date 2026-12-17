@@ -10,7 +10,7 @@ test("KURO MARKET canonical Turso schema contains every current business and sys
   assert.equal(names.length, new Set(names).size);
   for (const required of [
     "market_shared_state", "market_user_accounts", "market_exchange_orders",
-    "market_exchange_orders_migrations", "market_admin_audit",
+    "market_exchange_orders_migrations", "market_exchange_auction_runs", "market_admin_audit",
     "market_bot_settings", "market_bot_portfolio", "market_bot_accounts", "market_bot_trades",
     "market_bot_runtime", "market_bot_batches", "market_bot_trigger_state",
     "market_ai_company_settings", "market_ai_companies",
@@ -27,6 +27,10 @@ test("canonical table and index statements are idempotent and never contain busi
     assert.match(table.createSql, /^CREATE TABLE IF NOT EXISTS /i, table.name);
     for (const sql of table.indexes || []) assert.match(sql, /^CREATE INDEX IF NOT EXISTS /i, table.name);
   }
+  const auctionRuns = MARKET_TURSO_SYSTEM_SCHEMA.find(table => table.name === "market_exchange_auction_runs");
+  assert.ok(auctionRuns);
+  assert.match(auctionRuns.createSql, /event_key TEXT PRIMARY KEY/);
+  assert.ok((auctionRuns.indexes || []).some(sql => sql.includes("business_date,auction_type")));
   const orderBook = MARKET_TURSO_SYSTEM_SCHEMA.find(table => table.name === "market_exchange_orders");
   assert.ok(orderBook);
   assert.equal((orderBook.indexes || []).length >= 2, true);
