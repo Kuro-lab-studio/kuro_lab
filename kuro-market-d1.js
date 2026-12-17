@@ -258,7 +258,8 @@ function normalizeMarketState(value) {
       eventIds: Array.isArray(item.eventIds) ? item.eventIds.slice(0, 8).map(id => String(id).slice(0, 80)) : [],
       createdAt: String(item.createdAt || "").slice(0, 40),
       updatedAt: String(item.updatedAt || item.createdAt || "").slice(0, 40),
-      publishedAt: item.publishedAt ? String(item.publishedAt).slice(0, 40) : null
+      publishedAt: item.publishedAt ? String(item.publishedAt).slice(0, 40) : null,
+      marketSnapshot: normalizeMarketNewsArticleSnapshot(item.marketSnapshot)
     };
   }).filter(item => item && item.id && item.title && item.body);
   const rawSettings = source.newsSettings && typeof source.newsSettings === "object" && !Array.isArray(source.newsSettings) ? source.newsSettings : {};
@@ -1354,7 +1355,10 @@ export async function buildKuroMarketPublicSnapshot(db) {
   if (!row) return null;
   const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, row);
   row = staleOrderRepair.sharedRow || row;
-  const state = normalizeMarketState(parseJson(row.state_json, {}));
+  let state = normalizeMarketState(parseJson(row.state_json, {}));
+  const synchronizedNews = await ensurePublishedMarketNewsSnapshots(db, row, state);
+  row = synchronizedNews.row || row;
+  state = synchronizedNews.state || state;
   const [shareInventory, orderBook] = await Promise.all([
     getClientShareInventory(db, state),
     getClientOrderBook(db, state)
@@ -2626,6 +2630,9 @@ async function generateKuroMarketNews(db, env, { force = false, scheduled = fals
       updatedAt: createdAt,
       publishedAt: scheduled ? createdAt : null
     };
+    if (article.status === "published") {
+      article.marketSnapshot = buildMarketNewsArticleSnapshot(currentState, article, Date.now());
+    }
     currentState.newsArticles = [article, ...currentState.newsArticles].slice(0, 500);
     currentSettings.lastGeneratedAt = Date.now();
     if (event) currentSettings.lastEventGeneratedAt = Date.now();
@@ -2644,6 +2651,164 @@ async function generateKuroMarketNews(db, env, { force = false, scheduled = fals
     await recordMarketNewsGenerationError(db, actorUserId, error?.message || "AI記事の生成に失敗しました");
     throw Object.assign(new Error(error?.message || "AI記事の生成に失敗しました"), { status: Number(error?.status) || 502 });
   }
+}
+
+function normalizeMarketNewsArticleSnapshot(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const quotes = (Array.isArray(value.quotes) ? value.quotes : []).slice(0, 2).map(item => {
+    if (!item || typeof item !== "object") return null;
+    const symbol = String(item.symbol || "").toUpperCase();
+    const price = Number(item.price);
+    if (!/^[A-Z0-9_-]{1,12}$/.test(symbol) || !(price > 0) || !Number.isFinite(price)) return null;
+    const points = (Array.isArray(item.points) ? item.points : []).slice(-120).map(point => {
+      const time = Number(point && point.time), pointPrice = Number(point && point.price);
+      return time > 0 && pointPrice > 0 && Number.isFinite(time) && Number.isFinite(pointPrice)
+        ? { time, price: pointPrice } : null;
+    }).filter(Boolean);
+    const publishedPrice = Number(item.publishedPrice);
+    const referencePrice = Number(item.referencePrice);
+    const changePercent = Number(item.changePercent);
+    return {
+      symbol, name: String(item.name || symbol).slice(0, 80),
+      sector: String(item.sector || "未分類").slice(0, 40), price,
+      publishedPrice: publishedPrice > 0 && Number.isFinite(publishedPrice) ? publishedPrice : price,
+      referencePrice: referencePrice > 0 && Number.isFinite(referencePrice) ? referencePrice : null,
+      changePercent: Number.isFinite(changePercent) ? changePercent : 0, points
+    };
+  }).filter(Boolean);
+  const fxRates = (Array.isArray(value.fxRates) ? value.fxRates : []).slice(0, 8).map(item => {
+    if (!item || typeof item !== "object") return null;
+    const pair = String(item.pair || "").toUpperCase(), rate = Number(item.value);
+    const referenceValue = Number(item.referenceValue), changePercent = Number(item.changePercent);
+    if (!/^KCO\/[A-Z]{3}$/.test(pair) || !(rate > 0) || !Number.isFinite(rate)) return null;
+    return { pair, value: rate, referenceValue: referenceValue > 0 ? referenceValue : null,
+      changePercent: Number.isFinite(changePercent) ? changePercent : 0 };
+  }).filter(Boolean);
+  return {
+    version: 1, capturedAt: String(value.capturedAt || "").slice(0, 40),
+    effectiveAt: String(value.effectiveAt || "").slice(0, 40),
+    windowStartAt: String(value.windowStartAt || "").slice(0, 40),
+    windowEndAt: String(value.windowEndAt || "").slice(0, 40),
+    finalized: value.finalized === true, quotes, fxRates
+  };
+}
+
+function marketNewsSnapshotPoints(state, symbol, startAt, endAt) {
+  const bars = state && state.priceBars && state.priceBars[symbol] || {};
+  let rows = Array.isArray(bars["300000"]) ? bars["300000"] : [];
+  if (!rows.length) rows = Array.isArray(bars["60000"]) ? bars["60000"] : [];
+  let points = rows.map(row => Array.isArray(row) && row.length >= 5
+    ? { time: Number(row[0]), price: Number(row[4]) } : null
+  ).filter(point => point && point.time >= startAt && point.time <= endAt &&
+    point.price > 0 && Number.isFinite(point.time) && Number.isFinite(point.price));
+  if (!points.length) {
+    const history = state && state.priceHistory && Array.isArray(state.priceHistory[symbol])
+      ? state.priceHistory[symbol] : [];
+    points = history.map(row => Array.isArray(row)
+      ? { time: Number(row[0]), price: Number(row[1]) } : null
+    ).filter(point => point && point.time >= startAt && point.time <= endAt &&
+      point.price > 0 && Number.isFinite(point.time) && Number.isFinite(point.price));
+  }
+  points.sort((a, b) => a.time - b.time);
+  if (points.length > 120) {
+    const sampled = [], stride = (points.length - 1) / 119;
+    for (let index = 0; index < 120; index++) {
+      const point = points[Math.round(index * stride)];
+      if (!sampled.length || sampled[sampled.length - 1].time !== point.time) sampled.push(point);
+    }
+    points = sampled;
+  }
+  return points;
+}
+
+function buildMarketNewsArticleSnapshot(state, article, now) {
+  const timeNow = Number(now) > 0 ? Number(now) : Date.now();
+  const parsedPublished = Date.parse(article && (article.publishedAt || article.createdAt) || "");
+  const publishedAt = Number.isFinite(parsedPublished) ? parsedPublished : timeNow;
+  const windowStart = publishedAt - 24 * 60 * 60 * 1000;
+  const windowEnd = publishedAt + 24 * 60 * 60 * 1000;
+  const through = Math.min(timeNow, windowEnd);
+  const facts = Array.isArray(article && article.sourceFacts) ? article.sourceFacts : [];
+  const symbols = new Set();
+  facts.forEach(fact => {
+    const symbol = String(fact && fact.symbol || "").toUpperCase();
+    if (/^[A-Z0-9_-]{1,12}$/.test(symbol)) symbols.add(symbol);
+  });
+  (Array.isArray(article && article.factIds) ? article.factIds : []).forEach(id => {
+    const match = String(id).match(/^(?:quote|company)-([A-Z0-9_-]{1,12})$/i);
+    if (match) symbols.add(match[1].toUpperCase());
+  });
+  const companies = Array.isArray(state && state.cos) ? state.cos : [];
+  const quotes = Array.from(symbols).slice(0, 2).map(symbol => {
+    const fact = facts.find(item => String(item && item.symbol || "").toUpperCase() === symbol &&
+      (item.type === "市場価格データ" || item.id === "quote-" + symbol));
+    const company = companies.find(item => String(item && item.s || "").toUpperCase() === symbol);
+    const points = marketNewsSnapshotPoints(state, symbol, windowStart, through);
+    const atPublish = points.filter(point => point.time <= publishedAt);
+    const publishedPriceRaw = Number(fact && fact.currentPriceKCO);
+    const publishedPrice = publishedPriceRaw > 0 && Number.isFinite(publishedPriceRaw)
+      ? publishedPriceRaw : (atPublish.length ? atPublish[atPublish.length - 1].price : 0);
+    const afterPublish = points.filter(point => point.time >= publishedAt);
+    const price = afterPublish.length ? afterPublish[afterPublish.length - 1].price : publishedPrice;
+    if (!(price > 0) || !Number.isFinite(price)) return null;
+    const referenceRaw = Number(fact && fact.referencePriceKCO);
+    const referencePrice = referenceRaw > 0 ? referenceRaw :
+      (atPublish.length ? atPublish[0].price : null);
+    return {
+      symbol, name: String(fact && fact.company || company && company.n || symbol).slice(0, 80),
+      sector: String(fact && fact.sector || company && company.sec || "未分類").slice(0, 40),
+      price, publishedPrice: publishedPrice > 0 ? publishedPrice : price, referencePrice,
+      changePercent: publishedPrice > 0 ? Number(((price / publishedPrice - 1) * 100).toFixed(3)) : 0,
+      points
+    };
+  }).filter(Boolean);
+  const fxRates = facts.filter(item => /^KCO\/[A-Z]{3}$/.test(String(item && item.pair || "")))
+    .slice(0, 8).map(item => ({
+      pair: String(item.pair), value: Number(item.currentRate),
+      referenceValue: Number(item.referenceRate), changePercent: Number(item.changePercent)
+    })).filter(item => item.value > 0 && Number.isFinite(item.value));
+  return normalizeMarketNewsArticleSnapshot({
+    version: 1, capturedAt: new Date(timeNow).toISOString(),
+    effectiveAt: new Date(publishedAt).toISOString(),
+    windowStartAt: new Date(windowStart).toISOString(),
+    windowEndAt: new Date(windowEnd).toISOString(),
+    finalized: timeNow >= windowEnd, quotes, fxRates
+  });
+}
+
+async function ensurePublishedMarketNewsSnapshots(db, row, state) {
+  const now = Date.now();
+  let changed = false;
+  (Array.isArray(state && state.newsArticles) ? state.newsArticles : []).forEach(article => {
+    if (!article || article.status !== "published") return;
+    const current = normalizeMarketNewsArticleSnapshot(article.marketSnapshot);
+    if (current && current.finalized) {
+      article.marketSnapshot = current;
+      return;
+    }
+    const lastCaptured = Date.parse(current && current.capturedAt || "");
+    const windowEnd = Date.parse(current && current.windowEndAt || "");
+    const due = !current || now >= windowEnd || !Number.isFinite(lastCaptured) ||
+      now - lastCaptured >= 5 * 60 * 1000;
+    if (!due) {
+      article.marketSnapshot = current;
+      return;
+    }
+    article.marketSnapshot = buildMarketNewsArticleSnapshot(state, article, now);
+    changed = true;
+  });
+  if (changed && row) {
+    try {
+      await persistMarketNewsState(db, state, row);
+      const refreshed = await getSharedRow(db);
+      if (refreshed) return { row: refreshed, state: normalizeMarketState(parseJson(refreshed.state_json, {})) };
+    } catch (error) {
+      if (Number(error && error.status) !== 409) throw error;
+      const latest = await getSharedRow(db);
+      if (latest) return { row: latest, state: normalizeMarketState(parseJson(latest.state_json, {})) };
+    }
+  }
+  return { row, state };
 }
 
 function buildMarketNewsDisplayData(state, articles) {
@@ -2679,26 +2844,14 @@ function buildMarketNewsDisplayData(state, articles) {
     };
   }).filter(Boolean).slice(0, 8);
   const articleQuotes = (Array.isArray(articles) ? articles : []).slice(0, 80).map(article => {
-    const symbols = new Set();
-    for (const fact of Array.isArray(article?.sourceFacts) ? article.sourceFacts : []) {
-      const symbol = String(fact?.symbol || "").toUpperCase();
-      if (/^[A-Z0-9_-]{1,12}$/.test(symbol)) symbols.add(symbol);
-    }
-    for (const factId of Array.isArray(article?.factIds) ? article.factIds : []) {
-      const match = String(factId).match(/^(?:quote|company)-([A-Z0-9_-]{1,12})$/i);
-      if (match) symbols.add(match[1].toUpperCase());
-    }
-    const related = [...symbols].slice(0, 2).map(symbol => {
-      const quote = quoteRows.find(item => item.symbol.toUpperCase() === symbol);
-      if (!quote) return null;
-      const points = (Array.isArray(state.priceHistory?.[symbol]) ? state.priceHistory[symbol] : [])
-        .filter(point => Array.isArray(point) && Number.isFinite(Number(point[0])) &&
-          Number.isFinite(Number(point[1])) && Number(point[1]) > 0)
-        .slice(-36)
-        .map(point => ({ time: Number(point[0]), price: Number(point[1]) }));
-      return { ...quote, points };
-    }).filter(Boolean);
-    return { articleId: String(article?.id || "").slice(0, 80), quotes: related };
+    const snapshot = normalizeMarketNewsArticleSnapshot(article && article.marketSnapshot) ||
+      buildMarketNewsArticleSnapshot(state, article, Date.now());
+    const quotes = snapshot.quotes.map(quote => ({
+      ...quote, snapshotFinalized: snapshot.finalized,
+      snapshotWindowStartAt: snapshot.windowStartAt,
+      snapshotWindowEndAt: snapshot.windowEndAt
+    }));
+    return { articleId: String(article && article.id || "").slice(0, 80), quotes };
   }).filter(item => item.articleId);
   return {
     topMovers,
@@ -2713,8 +2866,11 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
   if (request.method === "GET") {
     const adminView = url.searchParams.get("admin") === "1";
     if (adminView) await requireMarketAdmin(request, env);
-    const row = await ensureSharedState(db);
-    const state = normalizeMarketState(parseJson(row?.state_json, {}));
+    let row = await ensureSharedState(db);
+    let state = normalizeMarketState(parseJson(row?.state_json, {}));
+    const synchronizedNews = await ensurePublishedMarketNewsSnapshots(db, row, state);
+    row = synchronizedNews.row || row;
+    state = synchronizedNews.state || state;
     const articles = adminView ? state.newsArticles : state.newsArticles.filter(item => item.status === "published");
     const runtime = adminView ? await readMarketNewsRuntime(db) : null;
     const cos = Array.isArray(state.cos) ? state.cos : [];
@@ -2795,6 +2951,9 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
   if (action === "publish" || action === "unpublish") {
     article.status = action === "publish" ? "published" : "draft";
     article.publishedAt = action === "publish" ? new Date().toISOString() : null;
+    if (action === "publish" && !article.marketSnapshot) {
+      article.marketSnapshot = buildMarketNewsArticleSnapshot(state, article, Date.now());
+    }
   } else if (action === "update") {
     const title = String(body.title || "").trim();
     const summary = String(body.summary || "").trim();
