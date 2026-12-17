@@ -106,7 +106,12 @@ function normalizeMarketPriceBars(value, priceHistory) {
         if (!(t > 0 && o > 0 && h > 0 && l > 0 && c > 0) ||
             ![t, o, h, l, c].every(Number.isFinite)) return null;
         return [t, o, h, l, c, Math.max(0, Number.isFinite(v) ? v : 0)];
-      }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+      }).filter(Boolean);
+      let outOfOrder = false;
+      for (let index = 1; index < rows.length; index++) {
+        if (rows[index][0] < rows[index - 1][0]) { outOfOrder = true; break; }
+      }
+      if (outOfOrder) rows.sort((a, b) => a[0] - b[0]);
       const cutoff = Date.now() - retention - Number(interval);
       const retained = rows.filter(row => row[0] >= cutoff).slice(-Math.ceil(retention / Number(interval)) - 2);
       if (retained.length) {
