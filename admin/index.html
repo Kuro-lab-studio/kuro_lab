@@ -766,7 +766,7 @@
        <label>詳細・メモ（任意）<input id="opsCoinAdjustReasonNote" maxlength="150" placeholder="対象イベント名や対応内容など"></label>
       </div>
       <div id="opsCoinAdjustReasonHint" class="sns-muted">選択した理由は取引履歴と監査ログに記録されます。</div>
-      <div class="ops-form-actions"><button class="btn primary" id="opsCoinAdjustSubmit" type="submit">この内容で補正する</button></div>
+      <div class="ops-form-actions"><button class="btn primary" id="opsCoinAdjustSubmit" type="button">この内容で補正する</button></div>
       <div id="opsCoinAdjustStatus" class="sns-muted" role="status"></div>
      </form>
      <div class="ops-coin-history">
@@ -2524,6 +2524,14 @@ async function adjustOpsCoinBalance(event){
  finally{button.textContent="この内容で補正する";updateOpsCoinAdjustPreview();}
 }
 
+// コイン補正は管理画面の後続初期化に依存させず、capture段階でクリックを処理する。
+// Enterキーによるフォーム送信は既存のsubmitハンドラーで引き続き処理する。
+document.addEventListener("click",event=>{
+ const button=event.target?.closest?.("#opsCoinAdjustSubmit");
+ if(!button)return;
+ event.preventDefault();
+ adjustOpsCoinBalance(event);
+},true);
 
 let opsLevelData=null;
 function levelFormat(value){return Math.max(0,Number(value)||0).toLocaleString("ja-JP");}
