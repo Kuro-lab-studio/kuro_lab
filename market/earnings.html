@@ -31,6 +31,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
 .value { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; word-break: normal; font-size: clamp(14px, 1.8vw, 21px); }
 .kpi strong { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; word-break: normal; font-size: clamp(12px, 1.35vw, 16px); }
 .subnote, .company-name, .sector, .company-values strong, .offer-stats span, .offer-stats b { overflow-wrap: anywhere; }
+.company-site-link{display:inline-block;margin-top:10px;padding:7px 11px;border:1px solid var(--line);border-radius:3px;color:var(--brand);font-size:11px;font-weight:700;text-decoration:none}.company-site-link:hover{background:var(--hover)}
 .company-top { min-width: 0; flex-wrap: wrap; }
 .company-top > :first-child { min-width: 0; flex: 1 1 110px; }
 .sector { max-width: 100%; white-space: normal; text-align: right; }
@@ -55,7 +56,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
 </style>
 </head>
 <body>
-<header><div class="top"><a class="brand" href="/market/">KURO <b>MARKET</b></a><nav class="topnav"><a href="/market/">市場トップ</a><a href="/market/news.html">ニュース</a><a href="/market/earnings.html" aria-current="page">企業業績</a></nav></div></header>
+<header><div class="top"><a class="brand" href="/market/">KURO <b>MARKET</b></a><nav class="topnav"><a href="/market/">市場トップ</a><a href="/market/news.html">ニュース</a><a href="/market/earnings.html" aria-current="page">企業業績</a><a href="/market/company-site.html">企業公式サイト</a></nav></div></header>
 <main>
 <section class="hero"><div><div class="kicker">KURO ECONOMY / COMPANY REPORTS</div><h1>企業業績・営業レポート</h1><p>上場企業の売上、販売・契約数、費用、利益、商品・サービス別の営業実績を確認できます。表示する数値はKURO MARKETに保存された企業データです。</p></div><div class="hero-meta" id="updated">市場データを取得しています…</div></section>
 <section class="stats panel" aria-label="企業業績の概要">
@@ -177,9 +178,10 @@ function renderDetail(){
  if(!company){$("detail").innerHTML='<div class="empty">企業を選択すると営業・売上の詳細を表示します。</div>';return;}
  const snap=getSnapshot(company),history=snap.records,recordCount=history.length;
  const cash=num(snap.corp.cash),debt=num(snap.business.debt);
+ const siteLink=snap.corp.site?.published===true?'<a class="company-site-link" href="/market/company-site.html?symbol='+encodeURIComponent(company.s)+'">企業公式サイト ↗</a>':"";
  const margin=snap.revenue!==null&&snap.revenue>0&&snap.profit!==null?(snap.profit/snap.revenue*100):null;
  $("detail").innerHTML=
-  '<div class="detail-head"><div class="detail-title"><div><h2>'+esc(company.n||"名称未設定")+'</h2><p>'+esc(company.s)+' ／ '+esc(company.sec||"業種未設定")+' ／ 最終更新 '+esc(dateText(snap.updatedAt))+'</p></div></div></div>'+
+  '<div class="detail-head"><div class="detail-title"><div><h2>'+esc(company.n||"名称未設定")+'</h2><p>'+esc(company.s)+' ／ '+esc(company.sec||"業種未設定")+' ／ 最終更新 '+esc(dateText(snap.updatedAt))+'</p>'+siteLink+'</div></div></div>'+
   '<div class="kpis">'+
    '<div class="kpi"><small>直近売上高</small><strong>'+money(snap.revenue)+'</strong><em>'+esc(snap.source)+'</em></div>'+
    '<div class="kpi"><small>直近費用</small><strong>'+money(snap.expenses)+'</strong><em>記録がない場合は —</em></div>'+
