@@ -10,6 +10,9 @@ const marketAdminHtml = readFileSync(new URL("../market/admin.html", import.meta
 const publicStoreSource = readFileSync(new URL("../kuro-store-public.js", import.meta.url), "utf8");
 const industryOptionsSource = readFileSync(new URL("../market/industry-options.js", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../kuro-market-d1.js", import.meta.url), "utf8");
+const marketDataSource = readFileSync(new URL("../market/market-data.js", import.meta.url), "utf8");
+const workerEntrySource = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
+const marketTursoSource = readFileSync(new URL("../kuro-market-turso.js", import.meta.url), "utf8");
 
 function functionSource(source, name, nextName) {
   const start = source.indexOf(`function ${name}(`);
@@ -509,6 +512,27 @@ test("stock order book is placed immediately below the selected stock chart", ()
   const orderForm = marketHtml.indexOf('class="card order"');
   assert.ok(chart >= 0 && book > chart && orderForm > book);
   assert.equal((marketHtml.match(/id="bd"/g) || []).length, 1);
+});
+
+test("selected stock order book refreshes from a new public snapshot while the detail screen is open", () => {
+  const start = marketHtml.indexOf("let marketOrderBookRefreshBusy=false;");
+  const end = marketHtml.indexOf("function pickFirst()", start);
+  assert.ok(start >= 0 && end > start, "live order book refresh helper exists");
+  const source = marketHtml.slice(start, end);
+  assert.match(source, /tab!=='market'\|\|marketScreen!=='detail'/);
+  assert.match(source, /load\(\{force:true\}\)/);
+  assert.match(source, /S\.orderBook=snapshot\.orderBook/);
+  assert.match(source, /target\.innerHTML=mBoard\(company\)/);
+  assert.match(source, /marketOrderBookRefreshBusy/);
+  assert.match(marketHtml, /setInterval\(refreshMarketOrderBook,5000\)/);
+  assert.match(marketHtml, /void refreshMarketOrderBook\(\)/);
+});
+
+test("forced market snapshots bypass browser cache and use a short public cache lifetime", () => {
+  assert.match(marketDataSource, /CACHE_MS = 2000/);
+  assert.match(marketDataSource, /cache: force \? "no-store" : "default"/);
+  assert.match(marketTursoSource, /cachedPublicSnapshotAt < 2000/);
+  assert.match(workerEntrySource, /Cache-Control": "public, max-age=1, s-maxage=2, stale-while-revalidate=0"/);
 });
 
 
