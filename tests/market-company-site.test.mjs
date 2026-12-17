@@ -53,7 +53,7 @@ test("company top image upload is persistent and protected by company session", 
   assert.match(api, /folder", "kuro-market\/company-sites\/"/);
   assert.match(api, /kuro-market-company-site-image/);
   assert.match(api, /site\.heroImageUrl/);
-  assert.match(worker, /url\.pathname === "\\/api\\/kuro-market\\/company-site-image"/);
+  assert.ok(worker.includes('url.pathname === "/api/kuro-market/company-site-image"'));
 });
 
 test("market and earnings pages always link to company websites", () => {
