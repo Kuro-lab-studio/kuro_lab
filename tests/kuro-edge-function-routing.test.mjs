@@ -255,10 +255,14 @@ test("KURO COIN manual adjustment binds the exact number of ledger SQL parameter
     "coin ledger INSERT must bind exactly seven values in SQL order");
 });
 
-test("KURO COIN adjustment submit button is handled at the capture stage", () => {
+test("KURO Admin visible user-detail coin adjustment button handles direct clicks", () => {
   const page = read("admin/index.html");
-  assert.match(page, /id="opsCoinAdjustSubmit" type="button"/);
-  assert.match(page, /document\.addEventListener\("click",event=>\{[\s\S]*?closest\?\.\("#opsCoinAdjustSubmit"\)[\s\S]*?adjustOpsCoinBalance\(event\);[\s\S]*?\},true\)/);
-  assert.match(page, /\$\("#opsCoinAdjustForm"\)\.addEventListener\("submit",adjustOpsCoinBalance\)/,
+  assert.ok(page.includes('id="opsUserPointSubmit" type="button"'));
+  assert.ok(page.includes('id="opsUserXpSubmit" type="button"'));
+  assert.ok(page.includes('closest?.("#opsUserPointSubmit, #opsUserXpSubmit")'));
+  assert.ok(page.includes('submitOpsUserAdjustment(button.id==="opsUserPointSubmit"?"point":"xp",event);'));
+  assert.ok(page.includes('$("#opsUserPointForm").addEventListener("submit",e=>submitOpsUserAdjustment("point",e))'),
     "keyboard form submission should remain available");
+  assert.ok(page.includes('id="opsCoinAdjustSubmit" type="submit"'),
+    "the unused legacy form should not receive the visible detail-button handler");
 });
