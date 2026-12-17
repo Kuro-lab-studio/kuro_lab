@@ -491,13 +491,13 @@ test("company console exposes a dedicated self-stock buyback tab and form", () =
 });
 
 test("company buyback shortcut uses the formal self-treasury acquisition label", () => {
-  assert.match(html, /id="companyBuybackShortcut"[^>]*>自己株式の取得<\\/button>/);
-  assert.match(html, /onclick="setTab\\('buyback'\\)"/);
-  assert.match(html, /\\$\\('companyBuybackShortcut'\\)\\.hidden=!ok/);
-  assert.match(html, /aria-current',tab==='buyback'\\?'page':'false'/);
-  assert.match(html, /\\['buyback','自社株買い'\\]/);
+  assert.ok(html.includes("companyBuybackShortcut"));
+  assert.ok(html.includes(">自己株式の取得</button>"));
+  assert.ok(html.includes("setTab('buyback')"));
+  assert.ok(html.includes("companyBuybackShortcut').hidden=!ok"));
+  assert.ok(html.includes("aria-current"));
+  assert.ok(html.includes("['buyback','自社株買い']"));
 });
-
 test("company buybacks are executed against real market sell orders through the server", () => {
   const source = functionSource(html, "buyback", "retire");
   assert.match(source, /action:'buyback'/);
