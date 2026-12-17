@@ -45,6 +45,25 @@ test("public market snapshot contains only published news and no user accounts",
   assert.equal(Object.hasOwn(snapshot.state, "newsSettings"), false);
 });
 
+test("public snapshot publishes retained OHLCV history and upgrades legacy trades", () => {
+  const now = Date.now();
+  const row = {
+    state_json: JSON.stringify({
+      cos: [{ s: "KRTC", n: "KURO TECH", p: 12, o: 10, sh: 1000 }],
+      priceHistory: { KRTC: [[now - 60000, 10, 4], [now, 12, 7]] },
+      priceBars: {}
+    }),
+    version: 9,
+    config_version: 4,
+    updated_at: new Date(now).toISOString()
+  };
+  const snapshot = buildKuroMarketPublicSnapshotFromRow(row);
+  const oneSecond = snapshot.state.priceBars.KRTC["1000"];
+  assert.ok(Array.isArray(oneSecond) && oneSecond.length >= 2);
+  assert.equal(oneSecond.at(-1)[4], 12, "latest archived close matches the last execution");
+  assert.equal(oneSecond.at(-1)[5], 7, "archived volume preserves executed shares");
+});
+
 test("browser reader calls only the same-origin cached Worker endpoint", () => {
   assert.match(reader, /\/api\/kuro-market\/public-snapshot/);
   assert.match(reader, /credentials:\s*"same-origin"/);
