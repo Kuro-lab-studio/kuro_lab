@@ -128,6 +128,7 @@ footer{border-top:1px solid var(--line);background:#fafbfc}
  const status=(message,error)=>{app.innerHTML='<div class="status'+(error?' error':'')+'">'+esc(message)+'</div>'};
  function navState(sections){document.querySelectorAll("[data-nav]").forEach(link=>{link.hidden=!sections[link.dataset.nav]})}
  function directory(companies){
+  const nav=document.querySelector(".site-nav");if(nav)nav.hidden=true;
   const visible=companies.filter(item=>item.site?.published===true);
   document.title="企業公式サイト一覧 | KURO MARKET";
   if(!visible.length){status("現在、公開されている企業公式サイトはありません。");return}
