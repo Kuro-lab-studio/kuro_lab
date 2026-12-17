@@ -2991,6 +2991,8 @@ export default {async fetch(request,env,ctx){
   }
   const cleaned=await cleanupRetentionData(env,currentTime);
   if(Object.values(cleaned).some(value=>value>0))console.info("[kuro-sns-retention] cleanup completed",cleaned);
+   const media=await deleteExpiredCloudinaryMedia(env,currentTime);
+   if(media.deleted||media.pending)console.info("[kuro-sns-retention] Cloudinary media cleanup",media);
  }
  };
 export class RealtimeHub {
