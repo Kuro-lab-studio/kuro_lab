@@ -259,6 +259,17 @@ function normalizeMarketState(value) {
       createdAt: String(item.createdAt || "").slice(0, 40),
       updatedAt: String(item.updatedAt || item.createdAt || "").slice(0, 40),
       publishedAt: item.publishedAt ? String(item.publishedAt).slice(0, 40) : null,
+      imageStatus: ["pending", "processing", "ready", "failed", "disabled"].includes(item.imageStatus)
+        ? item.imageStatus : "disabled",
+      imageUrl: /^https:\/\/res\.cloudinary\.com\/[a-zA-Z0-9_-]+\/image\/upload\//.test(String(item.imageUrl || ""))
+        ? String(item.imageUrl).slice(0, 1200) : "",
+      imageProvider: ["cloudflare", "openai"].includes(item.imageProvider) ? item.imageProvider : "cloudflare",
+      imageModel: String(item.imageModel || "").slice(0, 100),
+      imageAttempts: Math.max(0, Math.min(3, Math.floor(Number(item.imageAttempts) || 0))),
+      imageGeneratedAt: item.imageGeneratedAt ? String(item.imageGeneratedAt).slice(0, 40) : null,
+      imageUpdatedAt: item.imageUpdatedAt ? String(item.imageUpdatedAt).slice(0, 40) : null,
+      imageNextAttemptAt: Math.max(0, Number(item.imageNextAttemptAt) || 0),
+      imageError: String(item.imageError || "").slice(0, 200),
       marketSnapshot: normalizeMarketNewsArticleSnapshot(item.marketSnapshot)
     };
   }).filter(item => item && item.id && item.title && item.body);
@@ -282,7 +293,9 @@ function normalizeMarketState(value) {
     dailyArticleLimit: Number.isInteger(configuredDailyLimit) && configuredDailyLimit >= 1 && configuredDailyLimit <= 300
       ? (capacityVersion < 2 && configuredDailyLimit === 12 ? 120 : configuredDailyLimit) : 120,
     lastStatus: String(rawSettings.lastStatus || "未生成").slice(0, 40),
-    lastError: String(rawSettings.lastError || "").slice(0, 200)
+    lastError: String(rawSettings.lastError || "").slice(0, 200),
+    imageEnabled: rawSettings.imageEnabled === true,
+    imageProvider: ["cloudflare", "openai"].includes(rawSettings.imageProvider) ? rawSettings.imageProvider : "cloudflare"
   };
   const priceHistory = source.priceHistory && typeof source.priceHistory === "object"
     ? Object.fromEntries(Object.entries(source.priceHistory)
@@ -2084,7 +2097,9 @@ function marketNewsSettings(value) {
     dailyArticleLimit: Number.isInteger(dailyLimit) && dailyLimit >= 1 && dailyLimit <= 300
       ? (capacityVersion < 2 && dailyLimit === 12 ? 120 : dailyLimit) : 120,
     lastStatus: String(source.lastStatus || "未生成").slice(0, 40),
-    lastError: String(source.lastError || "").slice(0, 200)
+    lastError: String(source.lastError || "").slice(0, 200),
+    imageEnabled: source.imageEnabled === true,
+    imageProvider: ["cloudflare", "openai"].includes(source.imageProvider) ? source.imageProvider : "cloudflare"
   };
 }
 
@@ -2519,6 +2534,188 @@ async function recordMarketNewsGenerationError(db, actorUserId, message) {
   }
 }
 
+const MARKET_NEWS_IMAGE_MODEL_CLOUDFLARE = "@cf/black-forest-labs/flux-1-schnell";
+const MARKET_NEWS_IMAGE_MODEL_OPENAI = "gpt-image-2.5-flare";
+const MARKET_NEWS_IMAGE_BACKLOG_LIMIT = 50;
+
+function buildMarketNewsImagePrompt(article) {
+  const title = String(article?.title || "").trim().slice(0, 100);
+  const summary = String(article?.summary || "").trim().slice(0, 320);
+  const category = String(article?.category || "経済分析").slice(0, 40);
+  const sources = (Array.isArray(article?.sourceFacts) ? article.sourceFacts : [])
+    .slice(0, 4)
+    .map(item => [item?.company, item?.pair, item?.symbol, item?.type].filter(Boolean).join(" "))
+    .filter(Boolean).join(" / ");
+  return [
+    "Create a premium editorial illustration for a fictional Japanese market and business news publication.",
+    "Wide landscape composition, 16:9 crop-safe framing, sophisticated financial newspaper art direction.",
+    "Use a distinct visual metaphor and scene that matches this specific article; avoid generic stock-market imagery.",
+    "Category: " + category,
+    "Headline: " + title,
+    "Article summary: " + summary,
+    sources ? "Related entities from the article data: " + sources : "",
+    "The setting is the fictional KURO MARKET economy. This must be clearly editorial illustration, not documentary photography.",
+    "No readable text, letters, numbers, logos, watermarks, fabricated charts, fabricated company branding, or identifiable real people.",
+    "Do not invent factual events or depict a specific real-world incident. Make the visual informative, calm, polished, and suitable for a financial publication."
+  ].filter(Boolean).join("\n");
+}
+
+async function generateMarketNewsImage(env, provider, prompt) {
+  if (provider === "openai") {
+    const apiKey = String(env?.OPENAI_API_KEY || "");
+    if (!apiKey) throw new Error("OpenAI画像生成を使うにはWorker secret OPENAI_API_KEYの設定が必要です。");
+    const response = await fetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: MARKET_NEWS_IMAGE_MODEL_OPENAI,
+        prompt,
+        size: "1536x1024",
+        quality: "medium",
+        output_format: "jpeg"
+      }),
+      signal: AbortSignal.timeout(90000)
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(String(result?.error?.message || "OpenAI画像生成に失敗しました（HTTP " + response.status + "）。").slice(0, 180));
+    }
+    const image = String(result?.data?.[0]?.b64_json || "");
+    if (!image) throw new Error("OpenAI画像生成結果に画像データがありません。");
+    return { image, mimeType: "image/jpeg", provider: "openai", model: MARKET_NEWS_IMAGE_MODEL_OPENAI };
+  }
+  if (provider !== "cloudflare") throw new Error("未対応の画像生成AIです。");
+  if (!env?.AI || typeof env.AI.run !== "function") {
+    throw new Error("Cloudflare Workers AIのAIバインディングが利用できません。");
+  }
+  const result = await env.AI.run(MARKET_NEWS_IMAGE_MODEL_CLOUDFLARE, {
+    prompt: String(prompt || "").slice(0, 2048),
+    steps: 4
+  });
+  const image = String(result?.image || "");
+  if (!image) throw new Error("Cloudflare画像生成結果に画像データがありません。");
+  return { image, mimeType: "image/jpeg", provider: "cloudflare", model: MARKET_NEWS_IMAGE_MODEL_CLOUDFLARE };
+}
+
+async function uploadMarketNewsImageToCloudinary(env, imageResult, articleId) {
+  const cloudName = String(env?.CLOUDINARY_CLOUD_NAME || "").trim();
+  const uploadPreset = String(env?.CLOUDINARY_UPLOAD_PRESET || "").trim();
+  if (!cloudName || !uploadPreset) {
+    throw new Error("Cloudinary保存設定が未完了です。WorkerにCLOUDINARY_CLOUD_NAMEとCLOUDINARY_UPLOAD_PRESETを設定してください。");
+  }
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(cloudName)) throw new Error("CloudinaryのCloud Name設定が正しくありません。");
+  const base64 = String(imageResult?.image || "");
+  if (!base64 || base64.length > 18 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+    throw new Error("生成画像のデータ形式またはサイズが正しくありません。");
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: imageResult.mimeType || "image/jpeg" }), "market-news-" + articleId + ".jpg");
+  form.append("upload_preset", uploadPreset);
+  form.append("public_id", "market-news-" + String(articleId).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64));
+  form.append("tags", "kuro-market-news");
+  const response = await fetch("https://api.cloudinary.com/v1_1/" + cloudName + "/image/upload", {
+    method: "POST", body: form, signal: AbortSignal.timeout(45000)
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(String(result?.error?.message || "Cloudinaryへの画像保存に失敗しました（HTTP " + response.status + "）。").slice(0, 180));
+  }
+  const url = String(result?.secure_url || "");
+  if (!/^https:\\/\\/res\\.cloudinary\\.com\\/[a-zA-Z0-9_-]+\\/image\\/upload\\//.test(url)) {
+    throw new Error("Cloudinaryから安全な画像URLを取得できませんでした。");
+  }
+  return url;
+}
+
+function marketNewsImageProviderStatus(env) {
+  return {
+    cloudflare: Boolean(env?.AI && typeof env.AI.run === "function"),
+    openai: Boolean(String(env?.OPENAI_API_KEY || "")),
+    cloudinary: Boolean(String(env?.CLOUDINARY_CLOUD_NAME || "") && String(env?.CLOUDINARY_UPLOAD_PRESET || ""))
+  };
+}
+
+async function processMarketNewsImageQueue(db, env) {
+  const initialRow = await ensureSharedState(db);
+  const initialState = normalizeMarketState(parseJson(initialRow?.state_json, {}));
+  const settings = marketNewsSettings(initialState.newsSettings);
+  if (!settings.imageEnabled) return { skipped: true, reason: "image_generation_disabled", processed: 0 };
+
+  const now = Date.now();
+  let recovered = false;
+  for (const article of initialState.newsArticles) {
+    if (article.imageStatus === "processing" && now - Date.parse(article.imageUpdatedAt || 0) > 15 * 60 * 1000) {
+      article.imageStatus = "pending";
+      article.imageNextAttemptAt = 0;
+      article.imageError = "前回の画像生成処理が中断されたため再試行します。";
+      recovered = true;
+    }
+  }
+  let row = initialRow;
+  let state = initialState;
+  if (recovered) {
+    await persistMarketNewsState(db, state, row, null);
+    row = await getSharedRow(db);
+    state = normalizeMarketState(parseJson(row?.state_json, {}));
+  }
+
+  const article = state.newsArticles.find(item =>
+    item.imageStatus === "pending" &&
+    Number(item.imageNextAttemptAt || 0) <= now &&
+    Number(item.imageAttempts || 0) < 3
+  );
+  if (!article) return { skipped: true, reason: "queue_empty", processed: 0 };
+
+  const provider = settings.imageProvider;
+  article.imageStatus = "processing";
+  article.imageProvider = provider;
+  article.imageAttempts = Math.min(3, Number(article.imageAttempts || 0) + 1);
+  article.imageUpdatedAt = new Date(now).toISOString();
+  article.imageError = "";
+  article.imageNextAttemptAt = 0;
+  await persistMarketNewsState(db, state, row, null);
+
+  try {
+    const prompt = buildMarketNewsImagePrompt(article);
+    const generated = await generateMarketNewsImage(env, provider, prompt);
+    const imageUrl = await uploadMarketNewsImageToCloudinary(env, generated, article.id);
+    const latestRow = await getSharedRow(db);
+    const latestState = normalizeMarketState(parseJson(latestRow?.state_json, {}));
+    const target = latestState.newsArticles.find(item => item.id === article.id);
+    if (!target) return { skipped: true, reason: "article_removed", processed: 1 };
+    target.imageStatus = "ready";
+    target.imageUrl = imageUrl;
+    target.imageProvider = generated.provider;
+    target.imageModel = generated.model;
+    target.imageGeneratedAt = new Date().toISOString();
+    target.imageUpdatedAt = target.imageGeneratedAt;
+    target.imageAttempts = article.imageAttempts;
+    target.imageNextAttemptAt = 0;
+    target.imageError = "";
+    await persistMarketNewsState(db, latestState, latestRow, null);
+    return { skipped: false, processed: 1, articleId: article.id, status: "ready", provider: generated.provider };
+  } catch (error) {
+    const latestRow = await getSharedRow(db);
+    const latestState = normalizeMarketState(parseJson(latestRow?.state_json, {}));
+    const target = latestState.newsArticles.find(item => item.id === article.id);
+    if (!target) return { skipped: true, reason: "article_removed", processed: 1 };
+    const attempts = Math.max(Number(article.imageAttempts || 1), Number(target.imageAttempts || 0));
+    target.imageAttempts = attempts;
+    target.imageStatus = attempts >= 3 ? "failed" : "pending";
+    target.imageUpdatedAt = new Date().toISOString();
+    target.imageNextAttemptAt = attempts >= 3 ? 0 : Date.now() + 5 * 60 * 1000;
+    target.imageError = String(error?.message || "画像生成または保存に失敗しました。").slice(0, 200);
+    await persistMarketNewsState(db, latestState, latestRow, null);
+    console.warn("[KURO MARKET NEWS] image job failed", {
+      articleId: article.id, provider, attempts, error: target.imageError
+    });
+    return { skipped: false, processed: 1, articleId: article.id, status: target.imageStatus, error: target.imageError };
+  }
+}
+
 async function generateKuroMarketNews(db, env, { force = false, scheduled = false, actorUserId = null, agentId = "editor", event = null } = {}) {
   const row = await ensureSharedState(db);
   const state = normalizeMarketState(parseJson(row?.state_json, {}));
@@ -2701,7 +2898,11 @@ async function generateKuroMarketNews(db, env, { force = false, scheduled = fals
       eventIds: event ? [String(event.id).slice(0, 80)] : [],
       createdAt,
       updatedAt: createdAt,
-      publishedAt: scheduled ? createdAt : null
+      publishedAt: scheduled ? createdAt : null,
+      imageStatus: settings.imageEnabled ? "pending" : "disabled",
+      imageProvider: settings.imageProvider,
+      imageAttempts: 0,
+      imageNextAttemptAt: 0
     };
     if (article.status === "published") {
       article.marketSnapshot = buildMarketNewsArticleSnapshot(currentState, article, Date.now());
@@ -2966,7 +3167,8 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
       settings: adminView ? marketNewsSettings(state.newsSettings) : undefined,
       monitor: adminView ? marketNewsRuntimeForAdmin(runtime) : undefined,
       agents: adminView ? marketNewsAgentCatalog(runtime) : undefined,
-      source: "cloudflare-d1"
+      source: "cloudflare-d1",
+      imageProviders: adminView ? marketNewsImageProviderStatus(env) : undefined
     }, 200, origin);
   }
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
@@ -2990,6 +3192,25 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
   const row = await ensureSharedState(db);
   const state = normalizeMarketState(parseJson(row?.state_json, {}));
   const articleId = String(body.articleId || "").slice(0, 80);
+  if (action === "retry_image") {
+    const target = state.newsArticles.find(item => item.id === articleId);
+    if (!target) throw Object.assign(new Error("ニュース記事が見つかりません。"), { status: 404 });
+    if (!marketNewsSettings(state.newsSettings).imageEnabled) {
+      throw Object.assign(new Error("記事画像の自動生成を先に有効にしてください。"), { status: 409 });
+    }
+    target.imageStatus = "pending";
+    target.imageUrl = "";
+    target.imageAttempts = 0;
+    target.imageNextAttemptAt = 0;
+    target.imageError = "";
+    target.imageProvider = marketNewsSettings(state.newsSettings).imageProvider;
+    target.imageUpdatedAt = new Date().toISOString();
+    await persistMarketNewsState(db, state, row, auth.user.id);
+    return json({
+      ok: true, articles: state.newsArticles, settings: marketNewsSettings(state.newsSettings),
+      imageProviders: marketNewsImageProviderStatus(env)
+    }, 200, origin);
+  }
   if (action === "retract") {
     if (!articleId) throw Object.assign(new Error("ニュース記事が指定されていません。"), { status: 400 });
     const secret = String(env?.KURO_MARKET_NEWS_SECRET || env?.KURO_SNS_NOTIFICATION_SECRET || "");
@@ -3015,12 +3236,35 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
       intervalHours: Number(body.intervalHours),
       eventCooldownMinutes: body.eventCooldownMinutes === undefined ? state.newsSettings.eventCooldownMinutes : Number(body.eventCooldownMinutes),
       dailyArticleLimit: body.dailyArticleLimit === undefined ? state.newsSettings.dailyArticleLimit : Number(body.dailyArticleLimit),
-      eventDriven: body.eventDriven === undefined ? state.newsSettings.eventDriven : body.eventDriven !== false
+      eventDriven: body.eventDriven === undefined ? state.newsSettings.eventDriven : body.eventDriven !== false,
+      imageEnabled: body.imageEnabled === true,
+      imageProvider: body.imageProvider
     });
     state.newsSettings = next;
+    if (next.imageEnabled) {
+      let queued = 0;
+      for (const item of state.newsArticles.slice(0, MARKET_NEWS_IMAGE_BACKLOG_LIMIT)) {
+        if (item.imageStatus === "ready" && item.imageUrl) continue;
+        if (item.imageStatus === "pending" || item.imageStatus === "processing") continue;
+        item.imageStatus = "pending";
+        item.imageUrl = "";
+        item.imageProvider = next.imageProvider;
+        item.imageAttempts = 0;
+        item.imageNextAttemptAt = 0;
+        item.imageError = "";
+        item.imageUpdatedAt = new Date().toISOString();
+        queued++;
+      }
+      next.imageQueuedArticles = queued;
+    } else {
+      next.imageQueuedArticles = 0;
+    }
     await persistMarketNewsState(db, state, row, auth.user.id);
     await adminAudit(db, auth.user.id, "market_news_settings", null, next);
-    return json({ ok: true, articles: state.newsArticles, settings: next }, 200, origin);
+    return json({
+      ok: true, articles: state.newsArticles, settings: next,
+      imageProviders: marketNewsImageProviderStatus(env)
+    }, 200, origin);
   }
   const index = state.newsArticles.findIndex(item => item.id === articleId);
   if (index < 0) throw Object.assign(new Error("ニュース記事が見つかりません。"), { status: 404 });
@@ -3031,6 +3275,14 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
     if (action === "publish" && !article.marketSnapshot) {
       article.marketSnapshot = buildMarketNewsArticleSnapshot(state, article, Date.now());
     }
+    if (action === "publish" && marketNewsSettings(state.newsSettings).imageEnabled &&
+        article.imageStatus !== "ready") {
+      article.imageStatus = "pending";
+      article.imageProvider = marketNewsSettings(state.newsSettings).imageProvider;
+      article.imageAttempts = 0;
+      article.imageNextAttemptAt = 0;
+      article.imageError = "";
+    }
   } else if (action === "update") {
     const title = String(body.title || "").trim();
     const summary = String(body.summary || "").trim();
@@ -3038,10 +3290,19 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
     if (!title || title.length > 100 || !summary || summary.length > 320 || content.length < 40 || content.length > 5000) {
       throw Object.assign(new Error("見出し・要約・本文の文字数を確認してください。"), { status: 400 });
     }
+    const contentChanged = article.title !== title || article.summary !== summary || article.body !== content;
     article.title = title;
     article.summary = summary;
     article.body = content;
     article.updatedAt = new Date().toISOString();
+    if (contentChanged && marketNewsSettings(state.newsSettings).imageEnabled) {
+      article.imageStatus = "pending";
+      article.imageUrl = "";
+      article.imageAttempts = 0;
+      article.imageNextAttemptAt = 0;
+      article.imageError = "";
+      article.imageProvider = marketNewsSettings(state.newsSettings).imageProvider;
+    }
   } else if (action === "delete") {
     state.newsArticles.splice(index, 1);
   } else {
@@ -3280,12 +3541,20 @@ export async function handleKuroMarketScheduledNews(env, { periodic = false } = 
         periodicResult = { skipped: true, reason: "auto_generation_disabled" };
       }
     }
+    let imageQueue = { skipped: true, reason: "image_generation_disabled", processed: 0 };
+    try {
+      imageQueue = await processMarketNewsImageQueue(db, env);
+    } catch (imageError) {
+      imageQueue = { skipped: false, processed: 0, error: String(imageError?.message || imageError).slice(0, 180) };
+      console.error("[KURO MARKET NEWS] image queue failed", imageQueue.error);
+    }
     const snsPublish = await publishMarketNewsToSns(db, env);
     return {
-      skipped: Boolean(eventResult.skipped && periodicResult.skipped && snsPublish.skipped),
+      skipped: Boolean(eventResult.skipped && periodicResult.skipped && snsPublish.skipped && imageQueue.skipped),
       monitor: { checkedAt: runtime.lastCheckedAt, detected: monitor.detected, queued: runtime.events.filter(item => item.status === "queued").length },
       event: eventResult,
       periodic: periodicResult,
+      imageQueue,
       snsPublish
     };
   } catch (error) {
