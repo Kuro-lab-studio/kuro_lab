@@ -609,7 +609,8 @@ function marketSessionBannerHtml(company=null){
  const className=halted?'is-halted':phase.includes('auction')?'is-auction':session.continuousTrading?'is-open':'is-closed';
  const detail=halted?String(company.haltReason||'管理者による停止'):(session.acceptsOrders?'注文受付中':session.continuousTrading?'通常売買中':'注文受付時間外');
  const special=company?.specialQuote?.price>0?'特別気配 '+f(company.specialQuote.price)+' KCO':null;
- return '<div class="market-session-banner '+className+'" id="marketSessionBanner"><div><strong>'+esc(label)+'</strong><small style="display:block;margin-top:3px">'+esc(detail)+(special?' ・ '+esc(special):'')+'</small></div><div class="market-session-pills"><span>日本時間</span><span>平日 '+(session.acceptsOrders?'受付中':'受付時間外')+'</span></div></div>';
+ const priceInfo=company?(('呼値 '+f(company.tickSize)+' KCO')+(company.priceLimit?' ／ 値幅 '+f(company.priceLimit.lower)+'–'+f(company.priceLimit.upper)+' KCO':'')):null;
+ return '<div class="market-session-banner '+className+'" id="marketSessionBanner"><div><strong>'+esc(label)+'</strong><small style="display:block;margin-top:3px">'+esc(detail)+(special?' ・ '+esc(special):'')+(priceInfo?'<br>'+esc(priceInfo):'')+'</small></div><div class="market-session-pills"><span>日本時間</span><span>平日 '+(session.acceptsOrders?'受付中':'受付時間外')+'</span></div></div>';
 }
 function homeKpi(){const v=pv(),d=v-pvOpen(),tot=v+S.cash+fxv(),ap=avgP(),ao=avgO(),ac=ap!==null&&ao!==null?(ap/ao-1)*100:null;
  return`<div class="card kpi body"><small>総資産</small><div class="big num">${f(tot)}<span class="unit">KCO</span></div><small>現金 ${f(S.cash,0)} ／ 株式 ${f(v,0)} ／ 通貨 ${f(fxv(),0)}</small></div>
