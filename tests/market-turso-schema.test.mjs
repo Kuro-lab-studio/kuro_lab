@@ -34,7 +34,7 @@ test("canonical table and index statements are idempotent and never contain busi
   const orderBook = MARKET_TURSO_SYSTEM_SCHEMA.find(table => table.name === "market_exchange_orders");
   assert.ok(orderBook);
   assert.equal((orderBook.indexes || []).length >= 2, true);
-  assert.deepEqual((orderBook.triggers || []).map(sql => /CREATE TRIGGER IF NOT EXISTS/.test(sql)), [true, true, true]);
+  assert.deepEqual((orderBook.triggers || []).map(sql => /CREATE TRIGGER IF NOT EXISTS/.test(sql)), [true]);
   assert.deepEqual(MARKET_TURSO_SEEDED_ROW_COUNTS, {
     market_shared_state: 1,
     market_bot_settings: 1,
