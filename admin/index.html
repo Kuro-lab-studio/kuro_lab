@@ -1984,7 +1984,8 @@ function updateOpsUserAdjustmentPreview(kind){
  preview.textContent="現在 Lv."+levelFormat(data.level?.current_level||1)+" / "+levelFormat(current)+" XP　→　変更後 Lv."+levelFormat(nextLevel)+" / "+levelFormat(after)+" XP";
 }
 async function submitOpsUserAdjustment(kind,event){
- event.preventDefault();const coin=kind==="point",userId=opsUserDetailId;if(!userId||!opsUserDetailData)return;
+ event.preventDefault();const coin=kind==="point",userId=opsUserDetailId,status=$("#"+(coin?"opsUserPointStatus":"opsUserXpStatus"));
+ if(!userId||!opsUserDetailData){status.textContent="対象ユーザーの詳細を読み込み中です。読み込み完了後にもう一度お試しください。";return;}
  const amount=Number($("#"+(coin?"opsUserPointDelta":"opsUserXpDelta")).value),reason=$("#"+(coin?"opsUserPointReason":"opsUserXpReason")).value.trim(),current=coin?Number(opsUserDetailData.coin?.balance||0):Number(opsUserDetailData.level?.total_xp||0),limit=coin?100000:1000000;
  if(!Number.isSafeInteger(amount)||amount===0||Math.abs(amount)>limit||current+amount<0||!reason||(coin&&reason.length<3)||reason.length>200){$("#"+(coin?"opsUserPointStatus":"opsUserXpStatus")).textContent="増減量・補正理由・変更後の値を確認してください。";return;}
  if(!window.confirm((coin?"ポイント":"XP")+"を "+(amount>0?"+":"")+amount+" "+(coin?"P":"XP")+" 補正します。理由："+reason+"。続行しますか？"))return;
@@ -1993,15 +1994,6 @@ async function submitOpsUserAdjustment(kind,event){
  catch(error){status.textContent="補正に失敗しました："+(error?.message||"通信エラー");console.error("KURO Admin user economy adjustment failed:",{kind,error});}
  finally{button.disabled=false;updateOpsUserAdjustmentPreview(kind);}
 }
-
- // ユーザー詳細のコイン・XP補正ボタンはcapture段階で先に処理する。
- // 通常のフォーム送信イベントに依存せず、クリック直後に処理を開始する。
- document.addEventListener("click",event=>{
-  const button=event.target?.closest?.("#opsUserPointSubmit, #opsUserXpSubmit");
-  if(!button)return;
-  event.preventDefault();
-  submitOpsUserAdjustment(button.id==="opsUserPointSubmit"?"point":"xp",event);
- },true);
 
 
 function renderOpsUsers(){
@@ -4266,8 +4258,12 @@ $("#productSelect").addEventListener("change",switchProduct);
 $("#opsUserDetailClose").addEventListener("click",closeOpsUserDetail);
 $("#opsUserDetailDialog").addEventListener("click",e=>{if(e.target.closest("[data-user-detail-close]"))closeOpsUserDetail();});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#opsUserDetailDialog").hidden)closeOpsUserDetail();});
-$("#opsUserPointForm").addEventListener("submit",e=>submitOpsUserAdjustment("point",e));
-$("#opsUserXpForm").addEventListener("submit",e=>submitOpsUserAdjustment("xp",e));
+// 補正ボタン自身にクリック処理を直接登録する。document全体のイベント委譲には依存しない。
+$("#opsUserPointSubmit").addEventListener("click",e=>submitOpsUserAdjustment("point",e));
+$("#opsUserXpSubmit").addEventListener("click",e=>submitOpsUserAdjustment("xp",e));
+// 入力欄からのEnter送信も維持する。
+$("#opsUserPointForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input"))submitOpsUserAdjustment("point",e);});
+$("#opsUserXpForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input"))submitOpsUserAdjustment("xp",e);});
 ["opsUserPointDelta","opsUserPointReason"].forEach(id=>$("#"+id).addEventListener("input",()=>updateOpsUserAdjustmentPreview("point")));
 ["opsUserXpDelta","opsUserXpReason"].forEach(id=>$("#"+id).addEventListener("input",()=>updateOpsUserAdjustmentPreview("xp")));
 $("#opsCoinsView").addEventListener("click",e=>{if(e.target.closest("[data-open-user-admin]"))setOpsView("users");});
