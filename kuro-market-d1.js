@@ -85,8 +85,7 @@ function marketAccountOrderOperations(db, userId, orders, now = new Date().toISO
   })).filter(order =>
     order.id && /^[A-Z0-9]{2,6}$/.test(order.symbol) &&
     ["buy","sell"].includes(order.side) && Number.isSafeInteger(order.quantity) &&
-    order.quantity > 0 && Number.isFinite(order.price) && order.price > 0 &&
-    isValidTickPrice(order.price)
+    order.quantity > 0 && Number.isFinite(order.price) && order.price > 0
   );
   const operations = [
     db.prepare("DELETE FROM market_exchange_orders WHERE user_id=?").bind(owner)
@@ -555,6 +554,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
       if (order?.sym !== symbol || order?.side !== (side === "buy" ? "sell" : "buy") ||
           !(Number(order?.lp) > 0) || !(Number(order?.q) > 0)) continue;
       const limitPrice = Number(order.lp);
+      if (!isValidTickPrice(limitPrice, company.tickClass)) continue;
       const permittedPrice = clampPrice(company, limitPrice);
       if (Math.abs(permittedPrice - limitPrice) > 0.0100001) continue;
       participants.set(id, participant);
@@ -704,9 +704,10 @@ async function executePendingOrders(db, sharedRow) {
       Math.floor(Number(order?.q))
     );
     const price = Number(orderRow?.limit_price);
-    if (!symbol || !["buy", "sell"].includes(side) || !(quantity > 0) ||
+    const company = state.cos.find(item => item.s === symbol);
+    if (!company || !["buy", "sell"].includes(side) || !(quantity > 0) ||
         !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price) ||
-        !isValidTickPrice(price)) continue;
+        !isValidTickPrice(price, company.tickClass)) continue;
     const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
     entries.push({
       participant, order, index: 0, symbol, side, quantity, remaining: quantity,
@@ -1006,7 +1007,7 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
       );
       const hasQuote = Number(company.p) > 0 && Number(company.o) > 0;
       if (!id || !["buy", "sell"].includes(side) || !(quantity > 0) ||
-          !(price > 0) || !Number.isFinite(price) || !isValidTickPrice(price)) continue;
+          !(price > 0) || !Number.isFinite(price) || !isValidTickPrice(price, company.tickClass)) continue;
       if (hasQuote && Math.abs(clampPrice(company, price) - price) > 0.0100001) continue;
       const createdAtMs = Math.max(0,
         Number(orderRow.created_at_ms) || Date.parse(participant.row.updated_at || "") || 0
@@ -1057,7 +1058,8 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
       referencePrice,
       feeRate: MARKET_FEE,
       accountLimits,
-      simultaneousGroups: scheduledRun?.auctionType === "afternoon_close" ? [1, 3] : [1]
+      simultaneousGroups: scheduledRun?.auctionType === "afternoon_close" ? [1, 3] : [1],
+      securityClass: company.tickClass
     });
     if (!(auction.quantity > 0) || !(auction.price > 0)) continue;
 
@@ -1305,9 +1307,13 @@ async function getClientOrderBook(db, state) {
     "GROUP BY UPPER(TRIM(symbol)),LOWER(TRIM(side)),CAST(limit_price AS REAL)";
   const rows = await getAll(db.prepare(sql));
   const grouped = {};
+  const companyBySymbol = new Map();
   for (const company of Array.isArray(state?.cos) ? state.cos : []) {
     const symbol = String(company?.s || "").toUpperCase();
-    if (symbol) grouped[symbol] = { asks: [], bids: [] };
+    if (symbol) {
+      grouped[symbol] = { asks: [], bids: [] };
+      companyBySymbol.set(symbol, company);
+    }
   }
   for (const row of rows) {
     const symbol = String(row?.symbol || "").toUpperCase();
@@ -1315,8 +1321,10 @@ async function getClientOrderBook(db, state) {
     const price = Number(row?.price);
     const quantity = Math.max(0, Math.floor(Number(row?.quantity) || 0));
     const orderCount = Math.max(0, Math.floor(Number(row?.order_count) || 0));
-    if (!grouped[symbol] || !["buy", "sell"].includes(side) ||
-        !Number.isFinite(price) || price <= 0 || quantity <= 0) continue;
+    const company = companyBySymbol.get(symbol);
+    if (!grouped[symbol] || !company || !["buy", "sell"].includes(side) ||
+        !Number.isFinite(price) || price <= 0 || quantity <= 0 ||
+        !isValidTickPrice(price, company.tickClass)) continue;
     grouped[symbol][side === "sell" ? "asks" : "bids"].push({
       price: Math.round(price * 100) / 100,
       quantity,
