@@ -576,8 +576,17 @@ async function executePendingOrders(db, sharedRow) {
         // price from their limit. They remain visible until cancelled or amended.
         if (!(fillPrice > 0) || fillPrice > bid.price + 1e-8 || fillPrice < ask.price - 1e-8) break;
 
+        const bidAccount = bid.participant.account;
+        const reservedOtherCash = (Array.isArray(bidAccount.ord) ? bidAccount.ord : []).reduce((sum, order) => {
+          if (String(order?.side || "").toLowerCase() !== "buy" || String(order?.id || "") === String(bid.order.id || "")) return sum;
+          const otherQuantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+          const otherPrice = Number(order?.lp);
+          return otherQuantity > 0 && otherPrice > 0
+            ? sum + otherQuantity * otherPrice * (1 + MARKET_FEE)
+            : sum;
+        }, 0);
         const affordable = Math.floor(
-          Math.max(0, Number(bid.participant.account.cash) || 0) /
+          Math.max(0, (Number(bidAccount.cash) || 0) - reservedOtherCash) /
           (fillPrice * (1 + MARKET_FEE))
         );
         if (!(affordable > 0)) break;
@@ -1097,7 +1106,10 @@ function applyStockTrade(account, state, side, symbol, quantity, price, availabl
     if (tradeType !== "matched" && q > availableShares) {
       return { error: "発行済株式数の上限に達しています。売却されるまで追加購入できません。" };
     }
-    if (amount + fee > account.cash) return { error: "KCO残高が不足しています。" };
+    const reservedBuyCash = tradeType === "matched" ? 0 : getOrderReservations(account).cash;
+    if (amount + fee > Math.max(0, Number(account.cash) - reservedBuyCash) + 1e-8) {
+      return { error: "未約定の買い注文で確保済みのKCOを除くと残高が不足しています。" };
+    }
     if (corp && tradeType !== "matched") {
       const companyCash = Number(corp.cash ?? 0);
       if (!Number.isFinite(companyCash) || companyCash < 0 || companyCash > 1e15) {
@@ -3584,7 +3596,10 @@ export async function handleKuroMarketRequest(request, env) {
         if (side === "buy") {
           rate = buyRate;
           kcoAmount = quantity / rate;
-          if (kcoAmount > account.cash) throw Object.assign(new Error("KCO残高が不足しています。"), { status: 400 });
+          const reservedBuyCash = getOrderReservations(account).cash;
+          if (kcoAmount > Math.max(0, Number(account.cash) - reservedBuyCash) + 1e-8) {
+            throw Object.assign(new Error("未約定の買い注文で確保済みのKCOを除くと残高が不足しています。"), { status: 400 });
+          }
           account.cash -= kcoAmount;
           wallet.q += quantity;
           wallet.c += kcoAmount;
