@@ -129,6 +129,13 @@ function initCompany(company) {
   c.tradingHalt = Boolean(c.tradingHalt);
   c.haltReason = String(c.haltReason || "").slice(0, 160);
   c.haltedAt = Number.isFinite(Number(c.haltedAt)) && Number(c.haltedAt) > 0 ? Number(c.haltedAt) : null;
+  c.dailySessionDate = /^\d{4}-\d{2}-\d{2}$/.test(String(c.dailySessionDate || ""))
+    ? String(c.dailySessionDate)
+    : (c.lastTradeAt && Number.isFinite(Date.parse(c.lastTradeAt))
+      ? getMarketExchangeSession(Date.parse(c.lastTradeAt)).businessDate : null);
+  c.dailyOpenEstablished = typeof c.dailyOpenEstablished === "boolean"
+    ? c.dailyOpenEstablished
+    : Boolean(c.dailySessionDate);
   c.specialQuote = c.specialQuote && typeof c.specialQuote === "object" && !Array.isArray(c.specialQuote)
     ? {
         side: c.specialQuote.side === "sell" ? "sell" : "buy",
@@ -282,7 +289,7 @@ async function ensureMarketTradeLedgerSchema(db) {
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS market_exchange_auction_runs (" +
     "event_key TEXT PRIMARY KEY,business_date TEXT NOT NULL," +
-    "auction_type TEXT NOT NULL CHECK(auction_type IN ('morning_open','afternoon_open','afternoon_close'))," +
+    "auction_type TEXT NOT NULL CHECK(auction_type IN ('daily_reset','morning_open','afternoon_open','afternoon_close'))," +
     "status TEXT NOT NULL CHECK(status IN ('running','completed','failed'))," +
     "lease_until_ms INTEGER NOT NULL DEFAULT 0,executed_at TEXT,result_json TEXT,last_error TEXT)"
   ).run();
