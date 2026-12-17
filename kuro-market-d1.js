@@ -2163,7 +2163,7 @@ function marketNewsSettings(value) {
     lastStatus: String(source.lastStatus || "未生成").slice(0, 40),
     lastError: String(source.lastError || "").slice(0, 200),
     imageEnabled: source.imageEnabled === true,
-    imageProvider: ["cloudflare", "openai"].includes(source.imageProvider) ? source.imageProvider : "cloudflare"
+    imageProvider: "openai"
   };
 }
 
@@ -2599,7 +2599,7 @@ async function recordMarketNewsGenerationError(db, actorUserId, message) {
 }
 
 const MARKET_NEWS_IMAGE_MODEL_CLOUDFLARE = "@cf/black-forest-labs/flux-1-schnell";
-const MARKET_NEWS_IMAGE_MODEL_OPENAI = "gpt-image-2.5-flare";
+const MARKET_NEWS_IMAGE_MODEL_OPENAI = "gpt-image-2.6-flare";
 const MARKET_NEWS_IMAGE_BACKLOG_LIMIT = 50;
 
 function buildMarketNewsImagePrompt(article) {
@@ -2707,6 +2707,9 @@ export async function processMarketNewsImageQueue(db, env) {
   const initialState = normalizeMarketState(parseJson(initialRow?.state_json, {}));
   const settings = marketNewsSettings(initialState.newsSettings);
   if (!settings.imageEnabled) return { skipped: true, reason: "image_generation_disabled", processed: 0 };
+  if (settings.imageProvider === "openai" && !String(env?.OPENAI_API_KEY || "").trim()) {
+    return { skipped: true, reason: "openai_api_key_missing", processed: 0 };
+  }
 
   const now = Date.now();
   let recovered = false;
@@ -2822,7 +2825,7 @@ export async function processMarketNewsImageQueueMessage(db, env) {
   const result = await processMarketNewsImageQueue(db, env);
   const delaySeconds = await getMarketNewsImageQueueDelaySeconds(db);
   const queue = env?.MARKET_NEWS_IMAGE_QUEUE;
-  if (delaySeconds !== null && queue && typeof queue.send === "function") {
+  if (result?.reason !== "openai_api_key_missing" && delaySeconds !== null && queue && typeof queue.send === "function") {
     const options = delaySeconds > 0 ? { delaySeconds } : undefined;
     await queue.send({ type: "process_next" }, options);
   }
@@ -2840,9 +2843,8 @@ export async function enableKuroMarketNewsImageGeneration(db, env = {}) {
   const state = normalizeMarketState(parseJson(row?.state_json, {}));
   const settings = marketNewsSettings(state.newsSettings);
   settings.imageEnabled = true;
-  // Prefer FLUX unless OpenAI is explicitly configured and its key is present.
-  settings.imageProvider = settings.imageProvider === "openai" && String(env?.OPENAI_API_KEY || "").trim()
-    ? "openai" : "cloudflare";
+  // Cloudflare FLUX exhausted its free allocation; new news images use OpenAI.
+  settings.imageProvider = "openai";
   state.newsSettings = settings;
 
   const now = new Date().toISOString();
@@ -2850,7 +2852,10 @@ export async function enableKuroMarketNewsImageGeneration(db, env = {}) {
   const articles = Array.isArray(state.newsArticles) ? state.newsArticles : [];
   for (const article of articles.slice(0, MARKET_NEWS_IMAGE_BACKLOG_LIMIT)) {
     if (article.imageStatus === "ready" && article.imageUrl) continue;
-    if (article.imageStatus === "pending" || article.imageStatus === "processing") continue;
+    if (article.imageStatus === "processing") continue;
+    const providerChanged = article.imageProvider !== settings.imageProvider;
+    const attemptsExhausted = Number(article.imageAttempts || 0) >= 3;
+    if (article.imageStatus === "pending" && !providerChanged && !attemptsExhausted) continue;
     article.imageStatus = "pending";
     article.imageUrl = "";
     article.imageProvider = settings.imageProvider;
@@ -3412,7 +3417,10 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
       let queued = 0;
       for (const item of state.newsArticles.slice(0, MARKET_NEWS_IMAGE_BACKLOG_LIMIT)) {
         if (item.imageStatus === "ready" && item.imageUrl) continue;
-        if (item.imageStatus === "pending" || item.imageStatus === "processing") continue;
+        if (item.imageStatus === "processing") continue;
+        const providerChanged = item.imageProvider !== next.imageProvider;
+        const attemptsExhausted = Number(item.imageAttempts || 0) >= 3;
+        if (item.imageStatus === "pending" && !providerChanged && !attemptsExhausted) continue;
         item.imageStatus = "pending";
         item.imageUrl = "";
         item.imageProvider = next.imageProvider;
