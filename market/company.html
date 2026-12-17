@@ -176,7 +176,7 @@ function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.c
 let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1;
 const authed=()=>window.companyAdminVerified===true&&window.companySessionVerified===true&&window.companySessionSymbol===SYM&&sessionStorage.getItem(SKO)==='1'&&!!S&&S.cos.some(c=>c.s===SYM);
 const cur=()=>S.cos.find(c=>c.s===SYM),K=()=>ens(S,SYM);
-const TABS=[['dash','概要'],['business','事業経営'],['info','会社情報'],['policy','経営方針'],['shares','株式管理'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
+const TABS=[['dash','概要'],['business','事業経営'],['info','会社情報'],['policy','経営方針'],['shares','株式管理'],['buyback','自社株買い'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
 function toast(m,err){const t=$('toast');t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
 /* ===== 経営操作モード・確認ダイアログ ===== */
 let edit=false,editEnd=0,editTimer=null;const EDIT_MS=10*60*1000;
@@ -439,6 +439,22 @@ shares(){const c=cur(),k=K(),st=stats(c,k);
  <div class="card"><h2>株式分割</h2><div class="body"><div class="frm">${field('分割倍率（2＝1株を2株に）','<input id="s_n" type="number" min="2" step="1" placeholder="例 2">')}</div><button class="btn mt" onclick="splitCo()">確認へ進む</button><p class="note">株価は1/倍率、株式数・自己株式・発行可能株式総数・保有数量は倍率倍になります。時価総額は変わりません。</p></div></div>
  <div class="card"><h2>配当の実施</h2><div class="body"><div class="frm">${field('1株あたり配当 (KCO)','<input id="d_d" type="number" min="0.01" step="0.01" placeholder="例 1">')}</div><button class="btn mt" onclick="payDiv()">確認へ進む</button><p class="note">支払総額＝配当 ×（発行済株式数 − 自己株式）を会社資金から支払い、株主の残高に加算します。</p></div></div>
  <div class="card"><h2>発行可能株式総数の変更（定款変更）</h2><div class="body"><div class="frm">${field('増減（＋/−）','<input id="a_v" type="number" step="any" placeholder="例 +100000 / -10">')}${field('単位','<select id="a_u"><option value="%">％</option><option value="s">株</option></select>')}</div><button class="btn mt" onclick="chgAuth()">確認へ進む</button><p class="note">現在 ${f(k.auth,0)} 株。発行済株式数を下回る変更はできません。</p></div></div></div>`},
+buyback(){const c=cur(),k=K(),st=stats(c,k),available=Math.max(0,Number(c.sh||0)-Number(k.treasury||0));
+ return`<div class="grid g4">
+<div class="card kpi body"><small>会社資金</small><div class="big num">${f(k.cash,0)}<span class="unit">KCO</span></div><small>自社株買いに使える会社資金</small></div>
+<div class="card kpi body"><small>現在株価</small><div class="big num">${f(c.p)}<span class="unit">KCO</span></div><small>取得価格を空欄にすると現在株価が上限になります</small></div>
+<div class="card kpi body"><small>発行済株式数</small><div class="big num">${f(c.sh,0)}<span class="unit">株</span></div><small>会社が発行している株式</small></div>
+<div class="card kpi body"><small>自己株式</small><div class="big num">${f(k.treasury,0)}<span class="unit">株</span></div><small>流通株式数 ${f(st.free,0)}株</small></div>
+</div>
+<div class="card mt"><h2>自社株買い（自分の会社の株式を市場から買い戻す）</h2><div class="body">
+<p>会社資金を使って、自社株の売り注文を市場から取得します。買い戻した株式は自己株式として会社が保有し、配当の対象から外れます。</p>
+<div class="grid g2 mt"><div class="card kpi body"><small>追加で取得できる上限</small><div class="big num">${f(available,0)}<span class="unit">株</span></div><small>発行済株式数 − 現在の自己株式</small></div>
+<div class="card kpi body"><small>買い戻し時の注意</small><div class="big">売り注文がある分だけ約定</div><small>市場に売り注文がない場合は取得されません</small></div></div>
+<div class="frm mt">${field("取得株数","<input id=\"b_q\" type=\"number\" min=\"1\" step=\"1\" placeholder=\"例 5000\">")}${field("取得価格の上限 (KCO)","<input id=\"b_p\" type=\"number\" min=\"0.01\" step=\"0.01\" placeholder=\"空欄＝現在株価\">")}</div>
+<button class="btn mt" onclick="buyback()">自社株買いの内容を確認する</button>
+<p class="note">取得価格は1株あたりの上限です。指定価格以下の売り注文と約定します。指定株数すべてが約定するとは限りません。実際の取得株数・平均価格・支払額は約定結果で確定します。</p>
+</div></div>
+<div class="mt"><button class="btn o" data-tab="shares" onclick="setTab(this.dataset.tab)">株式管理に戻る</button></div>`},
 fin(){const c=cur(),k=K(),st=stats(c,k);
  return`<div class="grid g4"><div class="card kpi body"><small>直近${st.f4.length}期の純利益</small><div class="big num ${st.ttm!=null?cls(st.ttm):''}">${st.ttm!=null?f(st.ttm,0):'-'}<span class="unit">KCO</span></div><small>${k.fin.length?'最大4期の合計':'決算が未登録です'}</small></div>
  <div class="card kpi body"><small>1株利益 (EPS)</small><div class="big num">${st.eps!=null?f(st.eps,3):'-'}<span class="unit">KCO</span></div><small>流通株式数 ${f(st.free,0)}株で計算</small></div>
