@@ -22,6 +22,7 @@ header{background:var(--brand);color:#fff}
 .sp{margin-left:auto;display:flex;gap:8px;align-items:center}
 .hb{border:1px solid #ffffff55;background:none;color:#fff;border-radius:3px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer;text-decoration:none;white-space:nowrap}
 .hb:hover{background:#ffffff1f}
+.hb.buyback-shortcut{background:var(--gold);border-color:var(--gold);color:#fff;font-weight:700}.hb.buyback-shortcut:hover{filter:brightness(1.08)}
 .hb.int{background:var(--gold);border-color:var(--gold);font-weight:700;padding:6px 18px}.hb.int.on{background:var(--up);border-color:var(--up)}
 .bn{text-align:center;font-size:12.5px;padding:6px 12px;background:var(--hover);color:var(--sub);border-bottom:1px solid var(--line)}.bn.on{background:var(--up);color:#fff;font-weight:700}
 nav{background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
@@ -145,7 +146,7 @@ details.card summary.dt{padding:12px 16px;cursor:pointer;font-weight:700;font-si
 </div>
 <div id="companyApp" hidden>
 <header><div class="bar"><div class="logo">KURO <b>MARKET</b></div><span class="badge" id="companyAdminRoleBadge">企業管理</span><span class="who" id="who"></span>
-<div class="sp"><a class="common-account" id="commonAccountLink" href="https://kurogame.cc.cd/games/mypage/" title="KUROLAB共通アカウント"><span class="common-account-name" id="commonAccountName">KUROアカウント</span><span class="common-avatar" id="commonAccountAvatarWrap"><img id="commonAccountAvatar" alt="" hidden><span class="fallback" id="commonAccountFallback">👤</span></span></a><button class="hb" onclick="reload()">最新に更新</button><a class="hb" href="index.html">市場画面へ</a><button class="hb" id="lo" onclick="logout()" hidden>企業一覧へ戻る</button><button class="hb int" id="iv" onclick="toggleEdit()" hidden>経営操作</button><button class="hb" id="companySignout" type="button" onclick="companyAdminLogout()">企業管理を終了</button></div></div></header>
+<div class="sp"><a class="common-account" id="commonAccountLink" href="https://kurogame.cc.cd/games/mypage/" title="KUROLAB共通アカウント"><span class="common-account-name" id="commonAccountName">KUROアカウント</span><span class="common-avatar" id="commonAccountAvatarWrap"><img id="commonAccountAvatar" alt="" hidden><span class="fallback" id="commonAccountFallback">👤</span></span></a><button class="hb buyback-shortcut" id="companyBuybackShortcut" type="button" onclick="setTab('buyback')" hidden>自社株買い</button><button class="hb" onclick="reload()">最新に更新</button><a class="hb" href="index.html">市場画面へ</a><button class="hb" id="lo" onclick="logout()" hidden>企業一覧へ戻る</button><button class="hb int" id="iv" onclick="toggleEdit()" hidden>経営操作</button><button class="hb" id="companySignout" type="button" onclick="companyAdminLogout()">企業管理を終了</button></div></div></header>
 <div id="bn" class="bn" hidden></div>
 <div id="hl"></div>
 <nav id="nav" hidden><div class="in" id="navin" role="tablist"></div></nav>
@@ -715,7 +716,7 @@ function postIr(){const t=txt('n_t'),b=txt('n_b'),pub=$('n_p').checked;if(!t)ret
 function delIr(i){const x=K().ir[i];if(!x)return;go({title:'IRを削除します',ok:'削除する',lines:[x.title,'市場のニュースに掲載済みの分は、市場管理者が削除します。']},()=>mut((s,k)=>{const y=k.ir.splice(i,1)[0];return{m:'IRを削除：'+(y?y.title:'')}}))}
 /* ===== 描画 ===== */
 function setTab(t){tab=t;render();scrollTo(0,0)}
-function render(){const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav').hidden=!ok;const bn=$('bn');
+function render(){const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav').hidden=!ok;$('companyBuybackShortcut').hidden=!ok;$('companyBuybackShortcut').setAttribute('aria-current',tab==='buyback'?'page':'false');const bn=$('bn');
  if(!ok){$('hl').innerHTML='';bn.hidden=true;$('who').textContent='';$('view').innerHTML=lockView();if(S)initLanding();return}
  const c=cur();$('who').textContent=c.n+'（'+c.s+'）';
  $('navin').innerHTML=TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`).join('');
