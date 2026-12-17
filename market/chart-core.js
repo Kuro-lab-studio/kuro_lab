@@ -209,9 +209,25 @@
         (Array.isArray(priceHistory?.[symbol]) && priceHistory[symbol].length > 0);
       if (!symbol || !hasAnyHistory) continue;
       if (!Array.isArray(rows) || !rows.length) {
-        const current = Number(company?.p) || Number(company?.o);
-        if (current > 0 && Number.isFinite(current)) {
-          active.push({ symbol, map: new Map(), baseline: current });
+        let latestTimestamp = 0, latestPrice = null;
+        for (const items of Object.values(symbolArchive)) {
+          const last = Array.isArray(items) ? items[items.length - 1] : null;
+          const timestamp = Number(last?.[0]), close = Number(last?.[4]);
+          if (timestamp > latestTimestamp && close > 0) {
+            latestTimestamp = timestamp;
+            latestPrice = close;
+          }
+        }
+        for (const point of Array.isArray(priceHistory?.[symbol]) ? priceHistory[symbol] : []) {
+          const timestamp = Number(point?.[0]), price = Number(point?.[1]);
+          if (timestamp > latestTimestamp && price > 0) {
+            latestTimestamp = timestamp;
+            latestPrice = price;
+          }
+        }
+        const baseline = latestPrice || Number(company?.p) || Number(company?.o);
+        if (baseline > 0 && Number.isFinite(baseline)) {
+          active.push({ symbol, map: new Map(), baseline });
         }
         continue;
       }
