@@ -356,6 +356,21 @@ test("daily and weekly chart buckets align to Japan Standard Time", () => {
   assert.equal(ChartCore.bucketStart(weeklyTrade, "1年"), Date.UTC(2026, 11, 13, 15));
 });
 
+test("index keeps the latest archived price when a component has no selected-period trades", () => {
+  const now = 200000000;
+  const latestTrade = now - 2 * 24 * 60 * 60 * 1000;
+  const bars = ChartCore.buildIndexBars(
+    [{ s: "AB", p: 999, o: 10 }],
+    { AB: { "86400000": [[latestTrade, 20, 23, 19, 22, 4]], "3600000": [] } },
+    "1日",
+    now,
+    { AB: [[latestTrade, 22, 4]] }
+  );
+  assert.ok(bars.length > 0);
+  assert.equal(bars[0].c, 22, "use the last executed quote instead of an unrelated current reference");
+  assert.equal(bars.at(-1).c, 22, "the unchanged component remains in every index interval");
+});
+
 test("market index OHLC uses the average component prices and retains inactive companies", () => {
   const now = 200000000;
   const last = ChartCore.bucketStart(now, "1日");
