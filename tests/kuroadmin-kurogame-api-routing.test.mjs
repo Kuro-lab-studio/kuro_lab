@@ -112,12 +112,11 @@ test("KUROLAB login preflight calls the local KUROLAB Worker gate", async () => 
 
 
 test("KUROLAB exposes allowlisted same-origin relays for KuroGame public cosmetics and avatar media", () => {
-  assert.match(legacyWorker, /KUROGAME_PUBLIC_RELAY_PATHS/);
-  assert.match(legacyWorker, /"\\/api\\/kurogame-public\\/public-cosmetics".*"\\/api\\/kuro-economy\\/public-cosmetics"/);
-  assert.match(legacyWorker, /"\\/api\\/kurogame-public\\/storage-relay".*"\\/api\\/kuro-storage-relay"/);
-  assert.match(legacyWorker, /async function handleKuroGamePublicRelay\\(request\\)/);
-  assert.match(legacyWorker, /Only public Storage objects are allowed/);
-  assert.match(legacyWorker, /userId or userIds is required/);
+  assert.ok(legacyWorker.includes('["/api/kurogame-public/public-cosmetics", "/api/kuro-economy/public-cosmetics"]'));
+  assert.ok(legacyWorker.includes('["/api/kurogame-public/storage-relay", "/api/kuro-storage-relay"]'));
+  assert.ok(legacyWorker.includes("async function handleKuroGamePublicRelay(request)"));
+  assert.ok(legacyWorker.includes("Only public Storage objects are allowed"));
+  assert.ok(legacyWorker.includes("userId or userIds is required"));
   const relay = legacyWorker.indexOf("if (KUROGAME_PUBLIC_RELAY_PATHS.has(url.pathname))");
   const retired = legacyWorker.indexOf("if (KUROGAME_MOVED_API_PATHS.has(url.pathname)");
   assert.ok(relay >= 0 && retired > relay, "public relays must run before moved-API retirement");
