@@ -89,12 +89,26 @@ test("persisted and realtime execution points are merged without duplicate volum
   ];
   const live = [
     { t: 2000, p: 11, v: 2 },
-    { t: 3000, p: 12, v: 4 },
     { t: 3000, p: 12, v: 4 }
   ];
-  assert.deepEqual(ChartCore.mergeTradeHistory(history, live), [
+  const merged = ChartCore.mergeTradeHistory(history, live);
+  assert.deepEqual(merged, [
     [1000, 10, 3],
     [2000, 11, 2],
     [3000, 12, 4]
+  ]);
+  assert.deepEqual(ChartCore.mergeTradeHistory(merged, live), merged,
+    "replaying a previously received realtime packet must not increase volume");
+});
+
+test("chart history preserves separate executions with identical timestamp, price and size", () => {
+  const existing = [[1000, 10, 3]];
+  const repeatedExecutions = [
+    { t: 1000, p: 10, v: 3 },
+    { t: 1000, p: 10, v: 3 }
+  ];
+  assert.deepEqual(ChartCore.mergeTradeHistory(existing, repeatedExecutions), [
+    [1000, 10, 3],
+    [1000, 10, 3]
   ]);
 });
