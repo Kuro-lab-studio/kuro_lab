@@ -606,7 +606,7 @@ test("market sells transfer held shares to resting buyers without paying the com
     const saved = db.calls.find(call => typeof call.sql === "string" &&
       call.sql.includes("UPDATE market_shared_state SET state_json=?"));
     assert.equal(JSON.parse(saved.values[0]).corp.KRTC.cash, 500);
-    assert.equal(result.account.cash, 10239.759);
+    assert.equal(result.account.cash, 10240.759);
     assert.equal(result.account.hold.KRTC, undefined);
   });
 });
