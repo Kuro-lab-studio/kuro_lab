@@ -268,11 +268,10 @@ const all=async s=>(await s.all()).results||[];
 const first=async s=>await s.first();
 const run=async s=>await s.run();
 
-// Retention policy: posts/threads 365 days, chat 180 days, manually deleted
-// chat rows 30 days. Pinned messages and saved post threads are protected.
+// All user content is retained for 30 days. Threads, pins and bookmarks do not extend retention.
 const RETENTION_DAY_MS=86400000;
-const RETENTION_POST_DAYS=365;
-const RETENTION_CHAT_DAYS=180;
+const RETENTION_POST_DAYS=30;
+const RETENTION_CHAT_DAYS=30;
 const RETENTION_DELETED_CHAT_DAYS=30;
 const RETENTION_POST_SCAN_LIMIT=100;
 const RETENTION_POST_ROOT_LIMIT=20;
@@ -323,44 +322,9 @@ async function cleanupExpiredPostRoots(env,cutoff,currentTime){
   const postIds=[...new Set(threadRows.map(row=>String(row.id||"")).filter(Boolean))];
   if(!postIds.includes(rootId))continue;
 
-  // Keep a thread intact while a recent reply/comment or active poll exists.
-  if(threadRows.some(row=>Number(row.created_at||0)>=cutoff))continue;
-  let hasRecentComment=false;
-  const commentRows=[];
-  if(env.DB_COMMENTS){
-   for(const chunk of retentionChunks(postIds)){
-    const placeholders=chunk.map(()=>"?").join(",");
-    const rows=await all(stmt(env.DB_COMMENTS,
-     "SELECT id,created_at FROM comments WHERE post_id IN ("+placeholders+")",...chunk
-    ));
-    commentRows.push(...rows);
-    if(rows.some(row=>Number(row.created_at||0)>=cutoff)){hasRecentComment=true;break;}
-   }
-  }
-  if(hasRecentComment)continue;
-  if(env.DB_SOCIAL){
-   let hasActivePoll=false;
-   for(const chunk of retentionChunks(postIds)){
-    const placeholders=chunk.map(()=>"?").join(",");
-    if(await first(stmt(env.DB_SOCIAL,
-     "SELECT 1 FROM polls WHERE post_id IN ("+placeholders+") AND (expires_at IS NULL OR expires_at>?) LIMIT 1",
-     ...chunk,currentTime
-    ))){hasActivePoll=true;break;}
-   }
-   if(hasActivePoll)continue;
-  }
-
-  // A saved reply protects its whole thread, not just the individual row.
-  let saved=false;
-  for(const chunk of retentionChunks(postIds)){
-   const placeholders=chunk.map(()=>"?").join(",");
-   if(await first(stmt(env.DB_POSTS,
-    "SELECT 1 FROM post_bookmarks WHERE post_id IN ("+placeholders+") LIMIT 1",...chunk
-   ))){saved=true;break;}
-  }
-  if(saved)continue;
-
-  const commentIds=commentRows.map(row=>String(row.id||"")).filter(Boolean);
+  // The root post is the thread's retention anchor. Once it reaches 30 days,
+  // the complete reply/comment/poll thread is removed, including saved items.
+  const commentIds=await selectRetentionIds(env.DB_COMMENTS,"comments","post_id",postIds);
   const pollIds=await selectRetentionIds(env.DB_SOCIAL,"polls","post_id",postIds);
 
   // Remove cross-database references before deleting the source posts.
@@ -387,12 +351,12 @@ async function cleanupExpiredPostRoots(env,cutoff,currentTime){
  }
  return deletedRoots;
 }
-async function cleanupOldMessageRows(db,table,pinTable,retentionCutoff,deletedCutoff,relatedTables=[],crossDatabaseDeletes=[]){
+async function cleanupOldMessageRows(db,table,retentionCutoff,deletedCutoff,relatedTables=[],crossDatabaseDeletes=[]){
  if(!db)return 0;
  const rows=await all(stmt(db,
   "SELECT m.id FROM "+table+" m WHERE "+
   "(m.deleted_at IS NOT NULL AND m.deleted_at<?) OR "+
-  "(m.created_at<? AND NOT EXISTS (SELECT 1 FROM "+pinTable+" p WHERE p.message_id=m.id)) "+
+  "(m.deleted_at IS NULL AND m.created_at<?) "+
   "ORDER BY CASE WHEN m.deleted_at IS NOT NULL THEN m.deleted_at ELSE m.created_at END ASC,m.id ASC LIMIT ?",
   deletedCutoff,retentionCutoff,RETENTION_MESSAGE_BATCH
  ));
@@ -413,13 +377,13 @@ async function cleanupRetentionData(env,currentTime){
  const deletedChatCutoff=currentTime-RETENTION_DELETED_CHAT_DAYS*RETENTION_DAY_MS;
  const counts={
   posts:await cleanupExpiredPostRoots(env,postCutoff,currentTime),
-  directMessages:await cleanupOldMessageRows(env.DB_DM,"direct_messages","direct_pins",chatCutoff,deletedChatCutoff,[
+  directMessages:await cleanupOldMessageRows(env.DB_DM,"direct_messages",chatCutoff,deletedChatCutoff,[
    ["direct_read_receipts","message_id"],["direct_reactions","message_id"],["direct_pins","message_id"]
   ]),
-  groupMessages:await cleanupOldMessageRows(env.DB_GROUP,"group_messages","group_pins",chatCutoff,deletedChatCutoff,[
+  groupMessages:await cleanupOldMessageRows(env.DB_GROUP,"group_messages",chatCutoff,deletedChatCutoff,[
    ["group_read_receipts","message_id"],["group_reactions","message_id"],["group_pins","message_id"]
   ]),
-  communityMessages:await cleanupOldMessageRows(env.DB_COMMUNITY,"community_messages","community_pins",chatCutoff,deletedChatCutoff,[
+  communityMessages:await cleanupOldMessageRows(env.DB_COMMUNITY,"community_messages",chatCutoff,deletedChatCutoff,[
    ["community_message_reads","message_id"],["community_pins","message_id"]
   ],[
    [env.DB_LIKES,"community_message_reactions","message_id"]
@@ -1202,7 +1166,8 @@ async function route(request,env,u,ctx){
   return json({ok:true});
  }
  if(p==="/stories"&&m==="GET"){
-  const rows=await all(stmt(env.DB_SOCIAL,"SELECT * FROM stories WHERE expires_at>? ORDER BY created_at DESC LIMIT 100",now()));
+  const storyCutoff=now()-30*86400000;
+   const rows=await all(stmt(env.DB_SOCIAL,"SELECT * FROM stories WHERE created_at>? ORDER BY created_at DESC LIMIT 100",storyCutoff));
   const profiles=await getSupabaseProfiles(env,u._accessToken,rows.map(row=>row.author_id));
   const storyIds=rows.map(row=>String(row.id)).filter(Boolean);
   const reactionRows=storyIds.length
@@ -1221,7 +1186,7 @@ async function route(request,env,u,ctx){
    return{...extra,id:row.id,uid:row.author_id,name:author?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:author?.handle||(row.author_id===u.id?u.handle:""),avatar:author?.avatar||(row.author_id===u.id?u.avatar:""),bio:author?.bio||"",text:row.body,img:JSON.parse(row.media_json||"[]")[0]||"",ts:Number(row.created_at)||0,expiresAt:Number(row.expires_at)||0,mine:row.author_id===u.id,reactions:reactionsByStory.get(String(row.id))||{}};
   })});
  }
- if(p==="/stories"&&m==="POST"){const b=await body(request),sid=id(),ts=now();await run(stmt(env.DB_SOCIAL,"INSERT INTO stories(id,author_id,body,media_json,expires_at,created_at,payload) VALUES(?,?,?,?,?,?,?)",sid,u.id,String(b.text||"").slice(0,2000),JSON.stringify(b.img?[b.img]:[]),ts+86400000,ts,"{}"));return json({id:sid,uid:u.id,text:b.text||"",img:b.img||"",ts,expiresAt:ts+86400000,mine:true},201);}
+ if(p==="/stories"&&m==="POST"){const b=await body(request),sid=id(),ts=now();await run(stmt(env.DB_SOCIAL,"INSERT INTO stories(id,author_id,body,media_json,expires_at,created_at,payload) VALUES(?,?,?,?,?,?,?)",sid,u.id,String(b.text||"").slice(0,2000),JSON.stringify(b.img?[b.img]:[]),ts+30*86400000,ts,"{}"));return json({id:sid,uid:u.id,text:b.text||"",img:b.img||"",ts,expiresAt:ts+30*86400000,mine:true},201);}
  x=p.match(/^\/stories\/([^/]+)$/);
  if(x&&m==="DELETE"){
   const story=await first(stmt(env.DB_SOCIAL,"SELECT author_id FROM stories WHERE id=?",x[1]));
@@ -1236,7 +1201,8 @@ async function route(request,env,u,ctx){
   const b=await body(request),emoji=String(b.emoji||"❤️");
   const choices=new Set(["❤️","😂","😮","🔥","👏"]);
   if(!choices.has(emoji))return bad("このリアクションは利用できません",400);
-  const story=await first(stmt(env.DB_SOCIAL,"SELECT author_id FROM stories WHERE id=? AND expires_at>?",x[1],now()));
+  const storyCutoff=now()-30*86400000;
+   const story=await first(stmt(env.DB_SOCIAL,"SELECT author_id FROM stories WHERE id=? AND created_at>?",x[1],storyCutoff));
   if(!story)return bad("ストーリーが見つかりません",404);
   if(String(story.author_id)===String(u.id))return bad("自分のストーリーにはリアクションできません",403);
   const existing=await first(stmt(env.DB_LIKES,"SELECT reaction FROM story_reactions WHERE user_id=? AND story_id=?",u.id,x[1]));
@@ -2881,7 +2847,8 @@ export default {async fetch(request,env,ctx){
  async scheduled(controller,env){
   const currentTime=Date.now();
   if(env.DB_SOCIAL){
-   const expiredStories=await all(stmt(env.DB_SOCIAL,"SELECT id FROM stories WHERE expires_at<=? ORDER BY expires_at ASC LIMIT 500",currentTime));
+   const storyCutoff=currentTime-30*86400000;
+   const expiredStories=await all(stmt(env.DB_SOCIAL,"SELECT id FROM stories WHERE created_at<=? ORDER BY created_at ASC LIMIT 500",storyCutoff));
    for(let offset=0;offset<expiredStories.length;offset+=80){
     const ids=expiredStories.slice(offset,offset+80).map(row=>String(row.id)).filter(Boolean);
     if(!ids.length)continue;
