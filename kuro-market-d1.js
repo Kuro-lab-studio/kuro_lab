@@ -1535,11 +1535,17 @@ async function saveAccount(db, userId, account, expectedVersion) {
       "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
     ).bind(...values, now, userId, expectedVersion);
   }
-  const result = await db.batch([
-    accountUpdate,
-    ...marketAccountOrderOperations(db, userId, account.ord, now)
-  ]);
-  return Number(result?.[0]?.meta?.changes || 0) > 0;
+  const shared = await ensureSharedState(db);
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL " +
+    "WHERE id=1 AND version=?"
+  ).bind(Date.now(), now, Number(shared.version));
+  const result = await guardedBatch(
+    db,
+    [sharedUpdate, accountUpdate],
+    marketAccountOrderOperations(db, userId, account.ord, now)
+  );
+  return Number(result?.[1]?.meta?.changes || 0) > 0;
 }
 async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
   const root = "$.\"" + String(symbol).replace(/\"/g, "") + "\"";
@@ -3913,6 +3919,7 @@ export async function handleKuroMarketRequest(request, env) {
         const before = account.ord.length;
         account.ord = account.ord.filter(item => String(item.id) !== orderId);
         if (before === account.ord.length) throw Object.assign(new Error("注文が見つかりません。"), { status: 404 });
+        orderBookNeedsMatching = true;
       } else if (action === "fx_trade") {
         const currency = String(body.currency || "").toUpperCase();
         const side = String(body.side || "");
@@ -3959,9 +3966,13 @@ export async function handleKuroMarketRequest(request, env) {
         ? db.prepare(
             "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=?"
           ).bind(JSON.stringify(state), now, auth.user.id, Number(sharedRow.version))
-        : db.prepare(
-            "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN (SELECT version FROM market_shared_state WHERE id=1)=? THEN 1 ELSE 0 END"
-          ).bind(Number(sharedRow.version));
+        : orderBookNeedsMatching
+          ? db.prepare(
+              "UPDATE market_shared_state SET version=version+1,last_tick_ms=?,updated_at=?,updated_by=? WHERE id=1 AND version=?"
+            ).bind(Date.now(), now, auth.user.id, Number(sharedRow.version))
+          : db.prepare(
+              "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN (SELECT version FROM market_shared_state WHERE id=1)=? THEN 1 ELSE 0 END"
+            ).bind(Number(sharedRow.version));
       const nextAccountRow = marketAccountRowFromModel(userRow, auth.user.id, account, now);
       const accountUpdate = await marketAccountPrepareUpdate(db, nextAccountRow, Number(userRow.version));
       const accountOrderUpdates = (action === "place_limit_order" || action === "cancel_order")
