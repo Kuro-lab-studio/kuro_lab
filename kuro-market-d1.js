@@ -1598,7 +1598,13 @@ function currentStatePegChanged(rawState, nextState) {
   return current.peg.c !== nextState.peg.c || Number(current.peg.n) !== Number(nextState.peg.n);
 }
 function sharedStateForClient(row) {
-  return { state: normalizeMarketState(parseJson(row?.state_json, {})), version: Number(row?.version || 1), configVersion: Number(row?.config_version || 1), updatedAt: row?.updated_at || null };
+  return {
+    state: normalizeMarketState(parseJson(row?.state_json, {})),
+    version: Number(row?.version || 1),
+    configVersion: Number(row?.config_version || 1),
+    updatedAt: row?.updated_at || null,
+    marketSession: getMarketExchangeSession(Date.now())
+  };
 }
 
 export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, orderBook = {}) {
@@ -1623,6 +1629,7 @@ export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, o
     state: publicState,
     shareInventory: shareInventory && typeof shareInventory === "object" ? shareInventory : {},
     orderBook: orderBook && typeof orderBook === "object" ? orderBook : {},
+    marketSession: getMarketExchangeSession(Date.now()),
     version: Number(row.version || 1),
     configVersion: Number(row.config_version || 1),
     updatedAt: row.updated_at || null,
