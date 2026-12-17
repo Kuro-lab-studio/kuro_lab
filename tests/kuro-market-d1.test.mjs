@@ -1209,18 +1209,18 @@ test("public market state reports current share inventory including human and BO
 
 test("public market state aggregates pending limit orders into price-level buy and sell boards", async () => {
   const accounts = [
-    { user_id: "user-a", holdings_json: JSON.stringify({ KRTC: { q: 100, a: 100 } }), orders_json: JSON.stringify([
+    { user_id: "user-a", cash: 100000, holdings_json: JSON.stringify({ KRTC: { q: 100, a: 100 } }), orders_json: JSON.stringify([
       { id: "ask-1", side: "sell", sym: "KRTC", q: 100, lp: 125 },
       { id: "bid-1", side: "buy", sym: "KRTC", q: 200, lp: 119 }
     ]) },
-    { user_id: "user-b", holdings_json: JSON.stringify({ KRTC: { q: 130, a: 100 } }), orders_json: JSON.stringify([
+    { user_id: "user-b", cash: 100000, holdings_json: JSON.stringify({ KRTC: { q: 130, a: 100 } }), orders_json: JSON.stringify([
       { id: "ask-2", side: "sell", sym: "KRTC", q: 50, lp: 125 },
       { id: "ask-3", side: "sell", sym: "KRTC", q: 80, lp: 128 },
       { id: "bid-2", side: "buy", sym: "KRTC", q: 100, lp: 119 },
       { id: "bid-3", side: "buy", sym: "KRTC", q: 40, lp: 116 }
     ]) }
   ];
-  const db = fakeDb({ accounts });
+  const db = fakeDb({ accounts, state: { ...STATE, orderPolicyVersion: 1 } });
   const response = await handleKuroMarketRequest(
     request("/api/kuro-market/state", "GET", null, false),
     { KURO_BACKEND_DB: db }
@@ -1241,6 +1241,67 @@ test("public market state aggregates pending limit orders into price-level buy a
   assert.equal(book.askOrderCount, 3);
   assert.equal(book.bidOrderCount, 3);
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_user_accounts/.test(call.sql)));
+});
+
+test("public snapshot removes cash-unbacked buy orders even when no opposite order exists", async () => {
+  const buyer = {
+    user_id: USER_ID, cash: 50, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "unfunded-bid", side: "buy", sym: "KRTC", q: 10, lp: 100 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const db = fakeDb({ accounts: [buyer], state: { ...STATE, orderPolicyVersion: 1 } });
+  const snapshot = await buildKuroMarketPublicSnapshot(db);
+  assert.deepEqual(snapshot.orderBook.KRTC.bids, []);
+  assert.deepEqual(JSON.parse(buyer.orders_json), [],
+    "an unbacked bid is removed even when there is no ask to trigger matching");
+  assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+    call.sql.includes("UPDATE market_shared_state SET state_json=?,version=version+1")),
+    "removing an unbacked order advances the public book revision");
+});
+
+test("canceling a limit order advances the public book revision and returns the empty book", async () => {
+  const account = {
+    user_id: USER_ID, cash: 1000,
+    holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "cancel-me", side: "sell", sym: "KRTC", q: 1, lp: 125 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const db = fakeDb({ account, accounts: [account], state: { ...STATE, orderPolicyVersion: 1 } });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", { action: "cancel_order", orderId: "cancel-me" }),
+      { KURO_BACKEND_DB: db }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.deepEqual(result.orderBook.KRTC.asks, []);
+    assert.ok(Number(result.marketVersion) > 1);
+  });
+  assert.deepEqual(JSON.parse(account.orders_json), []);
+  assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+    call.sql.includes("UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=?")),
+    "cancel requests write a new market revision in the same guarded batch");
+});
+
+test("limit order registration rejects prices more precise than one cent", async () => {
+  const account = {
+    user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const db = fakeDb({ account, accounts: [account], state: { ...STATE, orderPolicyVersion: 1 } });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "buy", symbol: "KRTC", quantity: 1, limitPrice: 100.001
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /0.01 KCO/);
+  });
 });
 
 test("public market order book caps legacy duplicate sell orders to each seller's real holdings", async () => {
