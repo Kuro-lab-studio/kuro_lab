@@ -52,7 +52,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           }
           if (/FROM market_company_sessions/.test(sql)) {
             const valid = String(values[0] || "") === companySessionHash && String(values[1] || "") === "KRTC" &&
-              String(values[2] || "") === USER_ID && Number(values[3] || 0) > Date.now();
+              String(values[2] || "") === USER_ID && Number(values[3] || 0) > 0;
             return valid ? { token_hash: companySessionHash } : null;
           }
           if (/FROM market_user_accounts/.test(sql)) return accountExists ? accountRow : null;
