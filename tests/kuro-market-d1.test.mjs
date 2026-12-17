@@ -1310,7 +1310,7 @@ test("confirmed stale coat sell order is removed once without changing account a
       p: 700, o: 700, op: 700, h: 700, l: 700, sh: 350, vol: 0
     });
     const account = {
-      user_id: USER_ID, cash: 321,
+      user_id: USER_ID, cash: 1000,
       holdings_json: JSON.stringify({
         SUZUKI: { q: 2, a: 700 },
         KRTC: { q: 5, a: 100 }
