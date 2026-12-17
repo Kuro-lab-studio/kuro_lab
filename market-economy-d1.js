@@ -81,6 +81,52 @@ const SEGMENT_COST_FACTOR = {
 const MODEL_COST_RATIO = {
   goods: 0.48, subscription: 0.2, service: 0.3, booking: 0.5, advertising: 0.1
 };
+const AI_COST_BASIS = {
+  food: "食品: 原材料・加工・包装・廃棄・配送など販売量に連動する費用",
+  beverage: "飲料: 原料・容器・充填・包装・配送など販売量に連動する費用",
+  daily: "日用品: 仕入・材料・包装・物流など販売数量に連動する費用",
+  apparel: "アパレル: 生地・縫製・加工・包装・物流など販売数量に連動する費用",
+  manufacturing: "製造: 材料・部品・組立・歩留まり・個別物流など生産量に連動する費用",
+  it: "IT: 契約ごとのクラウド利用量・外部API・ライセンス・決済など。共通開発費は固定費",
+  communication: "通信: 契約や通信量に応じた回線卸・相互接続・ローミング等。基地局・ネットワーク設備・共通保守などは固定費側に分離",
+  transport: "運輸: 燃料・外注輸送・通行料・荷役など運行量に連動する費用",
+  lodging: "宿泊: 清掃・リネン・アメニティ・予約決済・追加光熱など宿泊数に連動する費用",
+  finance: "金融: 決済ネットワーク・外部接続・取引処理など取引量に連動する費用。共通システム・規制対応は固定費",
+  media: "メディア: 配信帯域・権利料・広告配信など視聴・配信量に連動する費用",
+  entertainment: "娯楽: 消耗品・出演料歩合・決済・利用量に連動する費用",
+  energy: "エネルギー: 燃料・電力調達・送配電ロスなど供給量に連動する費用",
+  realestate: "不動産: 仲介歩合・契約処理・物件ごとの外注費など取引に連動する費用",
+  other: "その他: 商品・サービスの提供1単位に直接追加される費用"
+};
+
+export function getAiCostProfile(modelValue, segmentValue, priceValue) {
+  const model = MODELS.has(String(modelValue || "")) ? String(modelValue) : "goods";
+  const segment = SEGMENTS.has(String(segmentValue || "")) ? String(segmentValue) : "other";
+  const price = Math.max(0.01, num(priceValue, 0.01));
+  const targetRatio = clamp(
+    (MODEL_COST_RATIO[model] || 0.4) * (SEGMENT_COST_FACTOR[segment] || 0.9),
+    0.01,
+    0.85
+  );
+  // Mobile/telecom subscriptions commonly have low marginal cost per additional
+  // contract; keep shared network investment and common maintenance in fixedCost.
+  const minMultiplier = model === "subscription" && segment === "communication" ? 0.5 : 0.6;
+  const maxMultiplier = model === "subscription" && segment === "communication" ? 2.0 : 1.65;
+  const minRatio = clamp(targetRatio * minMultiplier, 0.005, targetRatio);
+  const maxRatio = clamp(targetRatio * maxMultiplier, targetRatio, 0.88);
+  return {
+    version: 1,
+    model,
+    segment,
+    targetRatio: Math.round(targetRatio * 10000) / 10000,
+    minRatio: Math.round(minRatio * 10000) / 10000,
+    maxRatio: Math.round(maxRatio * 10000) / 10000,
+    targetUnitCost: money(price * targetRatio),
+    minUnitCost: money(price * minRatio),
+    maxUnitCost: money(price * maxRatio),
+    basis: AI_COST_BASIS[segment] || AI_COST_BASIS.other
+  };
+}
 
 // Lightweight management-AI estimates: no per-NPC calls or generative requests.
 export function calculateAiBusinessMetrics(value) {
@@ -90,8 +136,8 @@ export function calculateAiBusinessMetrics(value) {
   const anchor = REFERENCE_PRICE[model + ":" + segment] || 700;
   const pricePosition = price / anchor;
   const quality = Math.round(clamp(3 + Math.log2(Math.max(0.25, pricePosition)) * 0.8, 1, 5));
-  const ratio = (MODEL_COST_RATIO[model] || 0.4) * (SEGMENT_COST_FACTOR[segment] || 0.9);
-  return { unitCost: money(Math.min(price * 0.9, price * ratio)), quality };
+  const costProfile = getAiCostProfile(model, segment, price);
+  return { unitCost: costProfile.targetUnitCost, quality };
 }
 
 export function calculateNpcChurnPct(offer, reputation = 50) {
@@ -106,18 +152,30 @@ export function calculateNpcChurnPct(offer, reputation = 50) {
 export function getSupplyReviewInput(value, companyInfo = {}) {
   const model = MODELS.has(String(value?.model || "")) ? String(value.model) : "goods";
   const segment = SEGMENTS.has(String(value?.segment || "")) ? String(value.segment) : "other";
+  const name = cleanText(value?.name, 48, "");
+  const price = money(clamp(value?.price, 0.01, 1e9));
+  const companyIndustry = cleanText(companyInfo?.sec, 100, "");
+  const companyBusiness = cleanText(companyInfo?.biz, 500, "");
+  const communicationBusiness = /通信キャリア|携帯キャリア|通信事業|携帯電話事業|移動体通信|通信回線事業|モバイル通信|telecom(?:munications)? carrier|mobile carrier|telecom operator/i
+    .test([name, companyIndustry, companyBusiness].join(" "));
+  const costSegment = communicationBusiness ? "communication" : segment;
+  const costProfile = getAiCostProfile(model, costSegment, price);
   return {
-    name: cleanText(value?.name, 48, ""),
+    name,
     model,
     modelLabel: MODEL_LABELS[model] || model,
     segment,
     segmentLabel: SEGMENT_LABELS[segment] || segment,
-    price: money(clamp(value?.price, 0.01, 1e9)),
+    price,
     fixedCost: money(clamp(value?.fixedCost, 0, 1e12)),
     capacityPerHour: Math.floor(clamp(value?.capacityPerHour ?? Number(value?.capacity || 0) * 4, 0, 1e9)),
     unlimitedRequested: value?.unlimitedRequested === true,
-    companyIndustry: cleanText(companyInfo?.sec, 100, ""),
-    companyBusiness: cleanText(companyInfo?.biz, 500, "")
+    companyIndustry,
+    companyBusiness,
+    costProfile: {
+      ...costProfile,
+      inferredFromBusiness: communicationBusiness && segment !== "communication"
+    }
   };
 }
 
@@ -186,6 +244,17 @@ export function normalizeBusinessOffer(value, index = 0, companyInfo = {}) {
         version: 1, status: "completed", source: "workers_ai", reviewKey,
         unitCost, quality,
         reason: cleanText(savedMetrics.reason, 240, "AIが原価と品質を判定しました。"),
+        costModel: cleanText(savedMetrics.costModel, 48, ""),
+        costRange: savedMetrics.costRange && typeof savedMetrics.costRange === "object"
+          ? {
+              min: money(clamp(savedMetrics.costRange.min, 0, price)),
+              target: money(clamp(savedMetrics.costRange.target, 0, price)),
+              max: money(clamp(savedMetrics.costRange.max, 0, price))
+            }
+          : null,
+        costConfidence: Number.isFinite(Number(savedMetrics.costConfidence))
+          ? Math.round(clamp(savedMetrics.costConfidence, 0, 100))
+          : null,
         reviewedAt: cleanText(savedMetrics.reviewedAt, 40, "")
       }
     : savedMetrics?.status === "pending" || savedMetrics?.source === "queue" ||
