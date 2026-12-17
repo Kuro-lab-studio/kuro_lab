@@ -190,15 +190,20 @@ function ask(o){return new Promise(res=>{const m=$('md');
  if(o.word){const w=$('mw');w.oninput=()=>{$('mo').disabled=w.value.trim()!==o.word};w.focus()}else $('mx').focus()})}
 const SAFE='※ この変更は市場画面にただちに反映され、元に戻せない場合があります。';
 async function go(o,fn){if(!need())return;o.lines=[...(o.lines||[]),SAFE];if(o.danger&&!o.word)o.word='実行';if(await ask(o))await fn()}
-function marketStatePayload(s){
- return{cos:s.cos,fx:s.fx,news:s.news,newsArticles:s.newsArticles,newsSettings:s.newsSettings,notice:s.notice,halt:s.halt,peg:s.peg,corp:s.corp,fxUpdatedAt:s.fxUpdatedAt,priceHistory:s.priceHistory||{},priceBars:s.priceBars||{}};
+function marketStatePayload(s,symbol){
+ const company=Array.isArray(s?.cos)?s.cos.find(item=>item.s===symbol):null;
+ const corp=s?.corp?.[symbol];
+ if(!company||!corp)throw new Error('会社データが見つかりません。');
+ // Company console writes only its own record. Market-wide history and other
+ // companies are reloaded and preserved by mergeCompanyScopedState on the Worker.
+ return{cos:[company],corp:{[symbol]:corp}};
 }
 async function save(s,a){
  const t=new Date().toLocaleString('ja-JP'),k=ens(s,SYM);
  if(k){k.log.unshift({t,a});k.log=k.log.slice(0,200)}
  try{
   const result=await window.kuroMarketCompanyApi('POST',{
-   action:'save',symbol:SYM,state:marketStatePayload(s),
+   action:'save',symbol:SYM,state:marketStatePayload(s,SYM),
    configVersion:marketSharedVersion,message:a
   });
   marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
@@ -407,7 +412,7 @@ business(){const k=K(),b=k.business||{offers:[]},offers=Array.isArray(b.offers)?
   '<td style="white-space:nowrap"><button class="btn sm" onclick="saveBusinessOffer(\''+esc(o.id)+'\')">条件保存</button> <button class="btn sm o" onclick="toggleBusinessOffer(\''+esc(o.id)+'\')">'+(o.active?'停止':'再開')+'</button> <button class="btn sm r" onclick="deleteBusinessOffer(\''+esc(o.id)+'\')">削除</button></td></tr>').join('');
  const kp=(label,value,unit,sub)=>'<div class="card kpi body"><small>'+label+'</small><div class="big num">'+value+'<span class="unit">'+unit+'</span></div><small>'+sub+'</small></div>';
  return'<div class="grid g4">'+kp('仮想NPC市場','100,000','人','個別顧客データなし')+
-  kp('商品・サービス',f(offers.length,0),'件','登録上限25件')+
+  kp('商品・サービス',f(offers.length,0),'件','登録上限250件')+
   kp('前回売上',f(sumRevenue,0),'KCO','直近の市場サイクル')+
   kp('前回利益',sg(sumProfit),'KCO','売上 − 経費')+'</div>'+
   '<div class="card mt"><h2>統合NPC市場について</h2><div class="body"><p>画面上はNPC顧客が存在しますが、裏側では市場全体を1つの仮想顧客として集計します。NPC一人ひとりのプロフィールや購入履歴は作成しません。</p>'+
@@ -573,7 +578,7 @@ function addBusinessOffer(){
  ]},()=>mut((s,corp)=>{
   const portfolio=corp.business&&typeof corp.business==='object'?corp.business:(corp.business={offers:[]});
   portfolio.offers=Array.isArray(portfolio.offers)?portfolio.offers:[];
-  if(portfolio.offers.length>=25)return{e:'商品・サービスは25件まで登録できます'};
+  if(portfolio.offers.length>=250)return{e:'商品・サービスは250件まで登録できます'};
   portfolio.offers.push({id:crypto.randomUUID().replace(/-/g,''),name,model,segment,price,unitCost:0,fixedCost,capacity,capacityPerHour,unlimitedRequested,
    aiMetricsReview:{version:1,status:'pending',source:'queue',reason:'AI原価・品質判定キューに登録されました。登録順に判定します。'},
    quality:3,churnPct:0,active:true,customers:0,lifetimeSales:0,lastSales:0,lastRevenue:0,lastExpenses:0,lastProfit:0,lastProcessedAt:''});
