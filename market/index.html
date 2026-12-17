@@ -285,7 +285,7 @@ const $=id=>document.getElementById(id);
 let S=load();
 function load(){
  return{cash:0,hold:{},hist:[],ord:[],wal:{},fxh:[],peg:{c:'USD',n:1},notice:null,halt:false,
-  news:[],cos:[],fx:[],priceHistory:{},shareInventory:{},orderBook:{}}
+  news:[],cos:[],fx:[],priceHistory:{},priceBars:{},shareInventory:{},orderBook:{}}
 }
 /* KCO残高・保有資産はブラウザへ保存せず、D1から毎回ユーザー別に取得します。 */
 function save(){}
