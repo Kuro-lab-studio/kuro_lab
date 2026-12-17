@@ -204,10 +204,10 @@
     for (const company of Array.isArray(companies) ? companies : []) {
       const symbol = String(company?.s || "").trim().toUpperCase();
       const rows = source[symbol]?.[String(interval)];
-      if (!symbol || !Array.isArray(rows) || !rows.length) continue;
+      if (!symbol) continue;
       const map = new Map();
       let previous = null;
-      for (const row of rows) {
+      for (const row of Array.isArray(rows) ? rows : []) {
         if (!Array.isArray(row) || row.length < 6) continue;
         const t = Number(row[0]), o = Number(row[1]), h = Number(row[2]);
         const l = Number(row[3]), c = Number(row[4]), v = Math.max(0, Number(row[5]) || 0);
