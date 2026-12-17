@@ -723,8 +723,8 @@ function mBoard(c){
   <div><small>現在値</small><strong class="num">${Number(c.p)>0?f(c.p)+' KCO':'—'}</strong></div>
  </div>
  <div class="book-summary">
-  <span>売り板合計 <b class="sell">${f(askTotal,0)} 株</b>（${f(askOrders,0)}件）</span>
-  <span>買い板合計 <b class="buy">${f(bidTotal,0)} 株</b>（${f(bidOrders,0)}件）</span>
+  <span>売り注文残高 <b class="sell">${f(askTotal,0)} 株</b>（${f(askOrders,0)}件）</span>
+  <span>買い注文残高 <b class="buy">${f(bidTotal,0)} 株</b>（${f(bidOrders,0)}件）</span>
  </div>
  <div class="book-pressure">
   <div class="book-pressure-label"><span class="buy">買い数量比率 ${f(bidShare,1)}%</span><span class="sell">売り数量比率 ${f(100-bidShare,1)}%</span></div>
