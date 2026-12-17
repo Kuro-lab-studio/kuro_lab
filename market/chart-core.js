@@ -194,7 +194,7 @@
     return result;
   }
 
-  function buildIndexBars(companies, priceBars, range, now = Date.now()) {
+  function buildIndexBars(companies, priceBars, range, now = Date.now(), priceHistory = {}) {
     const interval = getCandleInterval(range);
     const cutoff = Number(now) - getChartSpan(range);
     const firstBucket = bucketStart(cutoff, range);
@@ -203,8 +203,18 @@
     const active = [];
     for (const company of Array.isArray(companies) ? companies : []) {
       const symbol = String(company?.s || "").trim().toUpperCase();
-      const rows = source[symbol]?.[String(interval)];
-      if (!symbol) continue;
+      const symbolArchive = source[symbol] && typeof source[symbol] === "object" ? source[symbol] : {};
+      const rows = symbolArchive[String(interval)];
+      const hasAnyHistory = Object.values(symbolArchive).some(items => Array.isArray(items) && items.length) ||
+        (Array.isArray(priceHistory?.[symbol]) && priceHistory[symbol].length > 0);
+      if (!symbol || !hasAnyHistory) continue;
+      if (!Array.isArray(rows) || !rows.length) {
+        const current = Number(company?.p);
+        if (current > 0 && Number.isFinite(current)) {
+          active.push({ symbol, map: new Map(), baseline: current });
+        }
+        continue;
+      }
       const map = new Map();
       let previous = null;
       for (const row of Array.isArray(rows) ? rows : []) {
