@@ -134,6 +134,22 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
     ]
   },
   {
+    name: "market_exchange_auction_runs",
+    createSql: `CREATE TABLE IF NOT EXISTS market_exchange_auction_runs (
+      event_key TEXT PRIMARY KEY,
+      business_date TEXT NOT NULL,
+      auction_type TEXT NOT NULL CHECK (auction_type IN ('morning_open','afternoon_open','afternoon_close')),
+      status TEXT NOT NULL CHECK (status IN ('running','completed','failed')),
+      lease_until_ms INTEGER NOT NULL DEFAULT 0,
+      executed_at TEXT,
+      result_json TEXT,
+      last_error TEXT
+    )`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_exchange_auction_runs_date ON market_exchange_auction_runs(business_date,auction_type)"
+    ]
+  },
+  {
     name: "market_admin_audit",
     createSql: `CREATE TABLE IF NOT EXISTS market_admin_audit (
       id TEXT PRIMARY KEY,
