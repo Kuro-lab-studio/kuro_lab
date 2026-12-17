@@ -243,7 +243,8 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     source: "system",
     name: table.name,
     createSql: table.createSql,
-    indexes: Array.isArray(table.indexes) ? table.indexes : []
+    indexes: Array.isArray(table.indexes) ? table.indexes : [],
+    triggers: Array.isArray(table.triggers) ? table.triggers : []
   })).sort((left, right) => left.name.localeCompare(right.name));
   if (!tables.length) return { ok: false, status: "blocked", reason: "no_market_schema_found" };
   const schemasByName = new Map();
@@ -294,6 +295,12 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       });
       for (const indexSql of table.indexes || []) {
         schemaStatements.push({ sql: String(indexSql), wantRows: false });
+      }
+      for (const triggerSql of table.triggers || []) {
+        if (!/^CREATE TRIGGER IF NOT EXISTS /i.test(String(triggerSql).trim())) {
+          throw new Error("Invalid market order projection trigger for " + table.name);
+        }
+        schemaStatements.push({ sql: String(triggerSql), wantRows: false });
       }
     }
     await tursoExecBatch(env, schemaStatements);
