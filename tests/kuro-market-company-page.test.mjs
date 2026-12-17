@@ -402,8 +402,8 @@ test("market detail combines all market participants into one holding total", ()
   assert.doesNotMatch(marketHtml, /userHeldShares|botHeldShares|BOT保有/);
   assert.match(marketHtml, /S\.shareInventory/);
   assert.match(marketHtml, /S\.orderBook/);
-  assert.match(marketHtml, /売り注文残高/);
-  assert.match(marketHtml, /買い注文残高/);
+  assert.match(marketHtml, /売り板合計/);
+  assert.match(marketHtml, /買い板合計/);
   assert.match(marketHtml, /市場で購入できる残数/);
   assert.match(marketHtml, /新株発行・募集の残数/);
 });
@@ -414,4 +414,13 @@ test("company buybacks are executed against real market sell orders through the 
   assert.match(source, /executedQuantity/);
   assert.match(worker, /body\.action === "buyback"/);
   assert.match(worker, /tradeType === "buyback"/);
+});
+
+
+test("stock order book is placed immediately below the selected stock chart", () => {
+  const chart = marketHtml.indexOf('<canvas id="ch">');
+  const book = marketHtml.indexOf('class="chart-orderbook"');
+  const orderForm = marketHtml.indexOf('class="card order"');
+  assert.ok(chart >= 0 && book > chart && orderForm > book);
+  assert.equal((marketHtml.match(/id="bd"/g) || []).length, 1);
 });
