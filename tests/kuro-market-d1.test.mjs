@@ -104,7 +104,14 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           if (/FROM market_bot_portfolio AS account,\s*json_each/i.test(sql)) {
             return { results: aggregate(botAccounts) };
           }
-          return { results: /FROM market_user_accounts/.test(sql) ? accounts : [] };
+          if (/FROM market_user_accounts/.test(sql)) {
+            const sourceRows = [...accounts];
+            if (accountExists && !sourceRows.some(row => String(row?.user_id || "") === String(accountRow.user_id || ""))) {
+              sourceRows.push(accountRow);
+            }
+            return { results: sourceRows };
+          }
+          return { results: [] };
         },
         async run() {
           calls.push({ sql, values, method: "run" });
