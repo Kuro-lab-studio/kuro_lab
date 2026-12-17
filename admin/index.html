@@ -2165,8 +2165,9 @@ async function runOpsUserAction(button){
  }else return;
  button.disabled=true;
  try{
-  const {data,error}=await db.functions.invoke("admin-console",{body:payload});
-  if(error||data?.error)throw new Error(error?.message||data?.error||"不明なエラー");
+  // Route all writes through opsInvoke so successful mutations invalidate the
+  // cached admin user list before loadOpsUsers() fetches the updated role.
+  const data=await opsInvoke(payload);
   alert(action==="set_role"?"階級を変更しました。":action==="grant_admin"?"管理者権限を付与しました。":action==="revoke_admin"?"管理者権限を解除しました。":action==="ban"?"アカウントを停止しました。":action==="unban"?"停止を解除しました。":action==="suspend_temp"?"一時停止を設定しました。":action==="resume_temp"?"一時停止を解除しました。":action==="reset"?"再設定メールの送信を要求しました。":action==="email"?"メールアドレス変更を受け付けました。":"アカウントを削除しました。");
   await loadOpsUsers();
  }catch(error){
