@@ -28,6 +28,26 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-
 @media(max-width:820px){.layout{grid-template-columns:1fr}.sidebar{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{align-items:start;flex-direction:column}.hero-meta{white-space:normal}}
 @media(max-width:560px){main{padding:16px 12px 48px}.top{padding:0 12px}.topnav{gap:10px}.topnav a{font-size:10px}.market-pulse{grid-template-columns:repeat(2,minmax(0,1fr))}.pulse-item:nth-child(2){border-right:0}.pulse-item:nth-child(-n+2){border-bottom:1px solid var(--line)}.pulse-item{padding:11px 12px}.pulse-value{font-size:19px}.sidebar{grid-template-columns:1fr}.article{padding:14px}.article.is-high{padding-left:11px}.article h3{font-size:15px}.hero-meta{font-size:10px}}
 </style>
+<style id="market-news-layout-fix">
+.layout > *, .sidebar > *, .panel, .pulse-item { min-width: 0; }
+.pulse-value { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.article h3, .article-summary, .article-body, .article-sources { overflow-wrap: anywhere; }
+.related-title { flex-wrap: wrap; }
+.fx-article { flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .top { min-height: 58px; padding: 9px 12px; display: flex; flex-wrap: wrap; gap: 8px 14px; }
+  .topnav { order: 2; flex: 1 0 100%; margin-left: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; padding-bottom: 7px; }
+  .topnav a { white-space: normal; }
+  .pulse-value { font-size: clamp(15px, 4.5vw, 19px); }
+  .market-pulse { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  .market-pulse { grid-template-columns: 1fr; }
+  .pulse-item { border-right: 0; border-bottom: 1px solid var(--line); }
+  .pulse-item:last-child { border-bottom: 0; }
+  .article h3 { font-size: 14px; }
+}
+</style>
 </head>
 <body>
 <header><div class="top"><a class="brand" href="/market/">KURO <b>MARKET</b></a><nav class="topnav"><a href="/market/">市場トップ</a><a class="earnings-link" href="/market/earnings.html">企業業績を見る</a><a href="/market/admin.html">管理コンソール</a></nav></div></header>
