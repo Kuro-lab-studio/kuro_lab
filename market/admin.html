@@ -604,8 +604,8 @@ fx(){const s=S,P=s.peg,CCY=['USD','EUR','JPY','GBP','AUD','CAD','CHF','CNY','KRW
  return`<div class="card"><h2>KCOの連動先通貨</h2><div class="body"><div class="frm"><div><label>1 KCO =</label><input id="pg_n" type="number" step="any" min="0.0001" value="${P.n}"></div>${field('通貨','<select id="pg_c">'+CCY.map(c=>`<option ${c===P.c?'selected':''}>${c}</option>`).join('')+'</select>')}<button class="btn" onclick="setPeg()">連動先を変更</button></div><p class="note">現在：1 KCO = ${f(P.n,4)} ${esc(P.c)}。変更後、市場画面を開いているタブで為替レートが再計算されます。</p></div></div>
  <div class="card mt"><h2>現在のKCOレート</h2><div class="scroll"><table><thead><tr><th class="l">通貨ペア</th><th>レート</th><th>前日終値</th><th>前日比</th></tr></thead><tbody>${trow(s.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr><td class="l">${esc(x.k)}</td><td class="num">${f(x.v,4)}</td><td class="num">${f(x.o,4)}</td><td class="num ${cls(d)}">${sg(d)}%</td></tr>`}).join(''),4,'レートはまだ読み込まれていません。市場画面（FX）を一度開いてください。')}</tbody></table></div></div>
  <div class="card mt"><h2>為替の取引履歴<button class="btn sm o" onclick="clearFxh()" ${s.fxh.length?'':'disabled'}>履歴を消去</button></h2><div class="scroll"><table><thead><tr><th class="l">日時</th><th class="l">売買</th><th class="l">通貨ペア</th><th>数量</th><th>レート</th><th>KCO金額</th></tr></thead><tbody>${trow(s.fxh.map(h=>`<tr><td class="l">${esc(h.t)}</td><td class="l ${h.side==='buy'?'up':'down'}">${h.side==='buy'?'買い':'売り'}</td><td class="l">${esc(h.k)}</td><td class="num">${f(h.u)}</td><td class="num">${f(h.r,4)}</td><td class="num">${f(h.kc)}</td></tr>`).join(''),6,'為替の取引履歴はありません')}</tbody></table></div></div>`},
-news(){const s=S,n=s.notice||{},settings=s.newsSettings||{},articles=Array.isArray(s.newsArticles)?s.newsArticles:[],monitor=s.newsMonitor||{},agents=Array.isArray(s.newsAgents)?s.newsAgents:[];
- const articleCards=articles.length?articles.map((article,i)=>'<div class="card mt"><div class="body"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><strong>'+esc(article.category||'経済分析')+'</strong><span class="pill '+(article.status==='published'?'on':'')+'">'+(article.status==='published'?'公開中':'下書き')+'</span></div><div class="frm mt">'+field('見出し','<input id="marketNewsTitle'+i+'" maxlength="100" value="'+esc(article.title)+'">')+field('要約','<textarea id="marketNewsSummary'+i+'" maxlength="320">'+esc(article.summary)+'</textarea>')+'<div class="full">'+field('本文','<textarea id="marketNewsBody'+i+'" maxlength="5000" style="min-height:150px">'+esc(article.body)+'</textarea>')+'</div></div><p class="note">根拠ID：'+esc((article.factIds||[]).join(' / ')||'なし')+' ・ 生成元：'+esc(article.generatedBy||'KURO AI編集部')+' ・ '+esc(article.createdAt||'')+'</p><div class="tabs mt"><button onclick="saveKuroMarketNewsArticle('+i+')">下書きを保存</button><button onclick="setKuroMarketNewsStatus('+i+',\''+(article.status==='published'?'unpublish':'publish')+'\')">'+(article.status==='published'?'公開を取り下げる':'公開する')+'</button>'+(article.status==='published'?'<button onclick="retractKuroMarketNewsDelivery('+i+')" class="r">SNS配信を削除</button>':'')+'<button onclick="deleteKuroMarketNewsArticle('+i+')" class="r">削除</button></div></div></div>').join(''):'<div class="empty">AI記事はまだありません。下の「AI記事を生成」から作成できます。</div>';
+news(){const s=S,n=s.notice||{},settings=s.newsSettings||{},articles=Array.isArray(s.newsArticles)?s.newsArticles:[],monitor=s.newsMonitor||{},agents=Array.isArray(s.newsAgents)?s.newsAgents:[],imageProviders=s.newsImageProviders||{};
+ const articleCards=articles.length?articles.map((article,i)=>'<div class="card mt"><div class="body"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><strong>'+esc(article.category||'経済分析')+'</strong><span class="pill '+(article.status==='published'?'on':'')+'">'+(article.status==='published'?'公開中':'下書き')+'</span></div><div class="frm mt">'+field('見出し','<input id="marketNewsTitle'+i+'" maxlength="100" value="'+esc(article.title)+'">')+field('要約','<textarea id="marketNewsSummary'+i+'" maxlength="320">'+esc(article.summary)+'</textarea>')+'<div class="full">'+field('本文','<textarea id="marketNewsBody'+i+'" maxlength="5000" style="min-height:150px">'+esc(article.body)+'</textarea>')+'</div></div>'+(article.imageUrl?'<div class="market-news-image-preview"><img src="'+esc(article.imageUrl)+'" alt="'+esc(article.title||'ニュース画像')+'" loading="lazy"></div>':'<p class="note">画像状態：'+esc(article.imageStatus==='pending'?'生成待ち':article.imageStatus==='processing'?'生成中':article.imageStatus==='failed'?'失敗':'未生成')+(article.imageError?' ／ '+esc(article.imageError):'')+'</p>')+'<p class="note">根拠ID：'+esc((article.factIds||[]).join(' / ')||'なし')+' ・ 生成元：'+esc(article.generatedBy||'KURO AI編集部')+' ・ '+esc(article.createdAt||'')+'</p><div class="tabs mt">'+(settings.imageEnabled?'<button onclick="retryKuroMarketNewsImage('+i+')">画像を再生成</button>':'')+'<button onclick="saveKuroMarketNewsArticle('+i+')">下書きを保存</button><button onclick="setKuroMarketNewsStatus('+i+',\''+(article.status==='published'?'unpublish':'publish')+'\')">'+(article.status==='published'?'公開を取り下げる':'公開する')+'</button>'+(article.status==='published'?'<button onclick="retractKuroMarketNewsDelivery('+i+')" class="r">SNS配信を削除</button>':'')+'<button onclick="deleteKuroMarketNewsArticle('+i+')" class="r">削除</button></div></div></div>').join(''):'<div class="empty">AI記事はまだありません。下の「AI記事を生成」から作成できます。</div>';
  const agentCards=agents.map(agent=>'<div class="card"><div class="body"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><strong>'+esc(agent.name)+'</strong><span class="pill '+(agent.status==='自動公開'?'on':'')+'">'+esc(agent.status||'待機中')+'</span></div><div class="note">'+esc(agent.category)+' ・ '+esc(agent.description)+'</div>'+(agent.lastRunAt?'<div class="note">最終実行：'+esc(new Date(agent.lastRunAt).toLocaleString('ja-JP'))+'</div>':'')+(agent.lastError?'<div class="note" style="color:var(--up)">エラー：'+esc(agent.lastError)+'</div>':'')+'</div></div>').join('');
  const recentEvents=(monitor.events||[]).slice(0,8).map(event=>'<tr><td class="l">'+esc(event.type||'')+'</td><td class="l" style="white-space:normal">'+esc(event.key||event.dedupeKey||'')+'</td><td class="l">'+esc(event.status||'')+'</td><td class="l">'+esc(event.createdAt?new Date(event.createdAt).toLocaleString('ja-JP'):'')+'</td></tr>').join('');
  return`<div class="card"><h2>市場全体のお知らせ（市場トップにも表示）</h2><div class="body"><div class="frm" style="grid-template-columns:3fr 1fr auto auto">${field('メッセージ','<input id="nt_t" maxlength="120" value="'+esc(n.text||'')+'" placeholder="例：本日18時からメンテナンスを行います">')}${field('種類','<select id="nt_l"><option value="info" '+(n.lv!=='warn'?'selected':'')+'>通常</option><option value="warn" '+(n.lv==='warn'?'selected':'')+'>重要</option></select>')}<button class="btn" onclick="setNotice()">掲載</button><button class="btn o" onclick="clearNotice()">撤去</button></div></div></div>
@@ -617,6 +617,9 @@ news(){const s=S,n=s.notice||{},settings=s.newsSettings||{},articles=Array.isArr
  ${field('定期まとめ間隔','<select id="marketNewsInterval">'+Array.from({length:24},(_,i)=>i+1).map(hours=>'<option value="'+hours+'" '+(Number(settings.intervalHours||2)===hours?'selected':'')+'>'+(hours===24?'24時間（1日）':hours+'時間')+'ごと</option>').join('')+'</select>')}
  ${field('イベント記事の間隔','<select id="marketNewsCooldown">'+[1,2,3,5,10,15,30,60].map(minutes=>'<option value="'+minutes+'" '+(Number(settings.eventCooldownMinutes||2)===minutes?'selected':'')+'>'+minutes+'分以上あける</option>').join('')+'</select>')}
  ${field('24時間の記事上限（最大300件）','<select id="marketNewsDailyLimit">'+[3,6,12,20,30,50,75,100,120,150,200,300].map(limit=>'<option value="'+limit+'" '+(Number(settings.dailyArticleLimit||120)===limit?'selected':'')+'>'+limit+'件</option>').join('')+'</select>')}
+ ${field('記事画像の自動生成','<label class="chk"><input type="checkbox" id="marketNewsImageEnabled" '+(settings.imageEnabled===true?'checked':'')+'> 記事ごとに専用画像を生成</label>')}
+ ${field('画像生成AI','<select id="marketNewsImageProvider"><option value="cloudflare" '+(settings.imageProvider!=='openai'?'selected':'')+'>Cloudflare FLUX（標準）</option><option value="openai" '+(settings.imageProvider==='openai'?'selected':'')+'>OpenAI GPT Image 2.5 Flare</option></select>')}
+ <p class="note full">画像生成：Cloudflare AI '+(imageProviders.cloudflare?'利用可能':'未接続')+' ／ OpenAI '+(imageProviders.openai?'APIキー設定済み':'APIキー未設定')+'。画像保存：Cloudinary '+(imageProviders.cloudinary?'設定済み':'設定未完了（CLOUDINARY_CLOUD_NAME・CLOUDINARY_UPLOAD_PRESETが必要）')+'。設定を有効にすると、既存記事は最大50件まで順番に処理します。</p>
  <div style="align-self:end;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="saveKuroMarketNewsSettings()">設定を保存</button><button class="btn g" onclick="generateKuroMarketNewsNow()">AI記事を生成</button></div>
  </div>
  <p class="note mt">生成状態：'+esc(settings.lastStatus||'未生成')+' ／ 最終生成：'+(settings.lastGeneratedAt?esc(new Date(settings.lastGeneratedAt).toLocaleString('ja-JP')):'なし')+(settings.lastError?'<br>エラー：'+esc(settings.lastError):'')+'</p>
@@ -887,6 +890,7 @@ async function refreshKuroMarketNewsAdmin(){
  S.newsSettings=result.settings||S.newsSettings||{};
  S.newsMonitor=result.monitor||S.newsMonitor||{};
  S.newsAgents=Array.isArray(result.agents)?result.agents:(S.newsAgents||[]);
+ S.newsImageProviders=result.imageProviders||S.newsImageProviders||{};
  render();
 }
 async function saveKuroMarketNewsSettings(){
@@ -898,10 +902,13 @@ async function saveKuroMarketNewsSettings(){
    intervalHours:Number($('marketNewsInterval')?.value||6),
    eventDriven:true,
    eventCooldownMinutes:Number($('marketNewsCooldown')?.value||5),
-   dailyArticleLimit:Number($('marketNewsDailyLimit')?.value||12)
+   dailyArticleLimit:Number($('marketNewsDailyLimit')?.value||12),
+   imageEnabled:$('marketNewsImageEnabled')?.checked===true,
+   imageProvider:$('marketNewsImageProvider')?.value==='openai'?'openai':'cloudflare'
   },null,'/api/kuro-market/news');
   S.newsArticles=result.articles||S.newsArticles;
   S.newsSettings=result.settings||S.newsSettings;
+  S.newsImageProviders=result.imageProviders||S.newsImageProviders||{};
   render();toast('AI編集部の設定を保存しました');
  }catch(error){toast(error?.message||'AIニュース設定を保存できませんでした',1)}
 }
@@ -915,6 +922,17 @@ async function generateKuroMarketNewsNow(){
   render();
   toast(result.article?'AI記事を下書きに保存しました':(result.skipped?'生成を見送りました。':'記事を生成しました。'));
  }catch(error){toast(error?.message||'AI記事を生成できませんでした',1);try{await refreshKuroMarketNewsAdmin()}catch(_){}}
+}
+async function retryKuroMarketNewsImage(index){
+ if(!need())return;
+ const article=S.newsArticles?.[index];if(!article)return;
+ try{
+  const result=await window.marketAdminApi('POST',{action:'retry_image',articleId:article.id},null,'/api/kuro-market/news');
+  S.newsArticles=result.articles||S.newsArticles;
+  S.newsSettings=result.settings||S.newsSettings;
+  S.newsImageProviders=result.imageProviders||S.newsImageProviders||{};
+  render();toast('画像生成キューに追加しました。順番に処理します。');
+ }catch(error){toast(error?.message||'画像生成を再登録できませんでした',1)}
 }
 async function saveKuroMarketNewsArticle(index){
  if(!need())return;
