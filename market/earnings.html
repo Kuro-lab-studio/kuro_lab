@@ -178,7 +178,7 @@ function renderDetail(){
  if(!company){$("detail").innerHTML='<div class="empty">企業を選択すると営業・売上の詳細を表示します。</div>';return;}
  const snap=getSnapshot(company),history=snap.records,recordCount=history.length;
  const cash=num(snap.corp.cash),debt=num(snap.business.debt);
- const siteLink=snap.corp.site?.published===true?'<a class="company-site-link" href="/market/company-site.html?symbol='+encodeURIComponent(company.s)+'">企業公式サイト ↗</a>':"";
+ const siteLink='<a class="company-site-link" href="/market/company-site.html?symbol='+encodeURIComponent(company.s)+'">企業公式サイト ↗</a>';
  const margin=snap.revenue!==null&&snap.revenue>0&&snap.profit!==null?(snap.profit/snap.revenue*100):null;
  $("detail").innerHTML=
   '<div class="detail-head"><div class="detail-title"><div><h2>'+esc(company.n||"名称未設定")+'</h2><p>'+esc(company.s)+' ／ '+esc(company.sec||"業種未設定")+' ／ 最終更新 '+esc(dateText(snap.updatedAt))+'</p>'+siteLink+'</div></div></div>'+
