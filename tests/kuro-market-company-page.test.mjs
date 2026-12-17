@@ -515,3 +515,13 @@ test("market normalizes legacy KURO SNS avatar proxy URLs through the public Sto
   assert.match(marketHtml, /url\.pathname\.slice\(legacyStorageIndex\+legacyStoragePrefix\.length\)/);
   assert.match(marketHtml, /\/api\/kurogame-public\/storage-relay\?resource=/);
 });
+
+
+test("company console sends only its own company data instead of the full market state", () => {
+  assert.match(html, /function marketStatePayload\\(s,symbol\\)/);
+  assert.match(html, /return\\{cos:\\[company\\],corp:\\{\\[symbol\\]:corp\\}\\}/);
+  assert.match(html, /state:marketStatePayload\\(s,SYM\\)/);
+  assert.match(worker, /byteLength\\(\\) > 524288/);
+  assert.match(worker, /rawOffers\\.length > 250/);
+  assert.match(html, /portfolio\\.offers\\.length>=250/);
+});
