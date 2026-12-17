@@ -530,7 +530,8 @@ async function executePendingOrders(db, sharedRow) {
       const quantity = Math.floor(Number(order?.q));
       const price = Number(order?.lp);
       if (!symbol || !["buy", "sell"].includes(side) || !(quantity > 0) ||
-          !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price)) return;
+          !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price) ||
+          !isValidTickPrice(price)) return;
       const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
       entries.push({
         participant, order, index, symbol, side, quantity, remaining: quantity,
