@@ -332,7 +332,18 @@ const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
   });
   const nextConfigVersion=Number(data.configVersion)||null;
   const configChanged=nextConfigVersion!==null&&marketConfigVersion!==null&&nextConfigVersion!==marketConfigVersion;
-  S={...S,...data.state};
+  const priorHistory=S.priceHistory&&typeof S.priceHistory==="object"?S.priceHistory:{};
+  const incomingHistory=data.state.priceHistory&&typeof data.state.priceHistory==="object"?data.state.priceHistory:{};
+  const historySymbols=new Set([...Object.keys(priorHistory),...Object.keys(incomingHistory)]);
+  const mergedHistory={};
+  for(const symbol of historySymbols){
+   const livePoints=Array.isArray(priorHistory[symbol])?priorHistory[symbol]:[];
+   const savedPoints=Array.isArray(incomingHistory[symbol])?incomingHistory[symbol]:[];
+   mergedHistory[symbol]=ChartCore.mergeTradeHistory(savedPoints,livePoints.map(point=>({
+    t:Number(point?.[0]),p:Number(point?.[1]),v:Math.max(0,Number(point?.[2])||0)
+   })),500);
+  }
+  S={...S,...data.state,priceHistory:mergedHistory};
   S.shareInventory=data.shareInventory&&typeof data.shareInventory==="object"?data.shareInventory:{};
   S.orderBook=data.orderBook&&typeof data.orderBook==="object"?data.orderBook:{};
   if(nextConfigVersion!==null)marketConfigVersion=nextConfigVersion;
