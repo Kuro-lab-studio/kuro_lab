@@ -3984,6 +3984,63 @@ export async function handleKuroMarketRequest(request, env) {
       if (new TextEncoder().encode(raw).byteLength > 100000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
       let body;
       try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
+      if (body.action === "halt_company" || body.action === "resume_company") {
+        const symbol = String(body.symbol || "").trim().toUpperCase();
+        if (!/^[A-Z0-9]{2,6}$/.test(symbol)) {
+          throw Object.assign(new Error("銘柄コードが正しくありません。"), { status: 400 });
+        }
+        const sharedRow = await ensureSharedState(db);
+        const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+        const company = state.cos.find(item => String(item.s || "").toUpperCase() === symbol);
+        if (!company) throw Object.assign(new Error("対象銘柄が見つかりません。"), { status: 404 });
+        if (body.action === "halt_company") {
+          if (company.tradingHalt) throw Object.assign(new Error("この銘柄は既に売買停止中です。"), { status: 409 });
+          const reason = String(body.reason || "管理者による売買停止").trim().slice(0, 160);
+          company.tradingHalt = true;
+          company.haltReason = reason || "管理者による売買停止";
+          company.haltedAt = Date.now();
+          company.specialQuote = null;
+          const now = new Date().toISOString();
+          const saved = await db.prepare(
+            "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1," +
+            "updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+          ).bind(JSON.stringify(state), now, auth.user.id,
+            Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)).run();
+          if (Number(saved?.meta?.changes || 0) !== 1) {
+            throw Object.assign(new Error("市場データが同時に更新されました。再読み込みしてください。"), { status: 409 });
+          }
+          await adminAudit(db, auth.user.id, "halt_market_company", null, { symbol, reason: company.haltReason });
+          return json({ ok: true, symbol, tradingHalt: true, ...sharedStateForClient(await getSharedRow(db)) }, 200, origin);
+        }
+
+        if (state.halt) throw Object.assign(new Error("市場全体が停止中のため再開板寄せを実行できません。"), { status: 423 });
+        if (!company.tradingHalt) throw Object.assign(new Error("この銘柄は売買停止中ではありません。"), { status: 409 });
+        const resumed = await executeCallAuction(db, sharedRow, symbol, {
+          auctionType: "resumption",
+          resumeSymbol: symbol
+        });
+        if (!resumed.changed || !resumed.executions.length) {
+          throw Object.assign(new Error("再開板寄せで約定が成立しませんでした。注文が集まるまで売買停止を維持します。"), { status: 409 });
+        }
+        await adminAudit(db, auth.user.id, "resume_market_company", null, {
+          symbol,
+          executions: resumed.executions.length,
+          totalQuantity: resumed.executions.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+          reopeningPrice: resumed.auctions[0]?.price || null
+        });
+        const latestRow = resumed.sharedRow || await getSharedRow(db);
+        const latestState = sharedStateForClient(latestRow);
+        const orderBook = await getClientOrderBook(db, latestState.state);
+        return json({
+          ok: true,
+          symbol,
+          tradingHalt: false,
+          auctions: resumed.auctions,
+          executions: resumed.executions,
+          ...latestState,
+          orderBook
+        }, 200, origin);
+      }
       if (body.action === "run_call_auction") {
         const symbol = String(body.symbol || "").trim().toUpperCase();
         const sharedRow = await ensureSharedState(db);
@@ -4395,12 +4452,18 @@ export async function handleKuroMarketRequest(request, env) {
 export async function handleKuroMarketScheduledExchange(env, { scheduledTime } = {}) {
   const scheduledAt = Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now();
   const event = getScheduledMarketAuctionEvent(scheduledAt);
-  if (!event) return { skipped: true, reason: "not_an_auction_window" };
-
   const db = await getKuroMarketDb(env);
-  if (!db) return { skipped: true, reason: "market_database_unavailable", eventKey: event.eventKey };
+  if (!db) return { skipped: true, reason: "market_database_unavailable", eventKey: event?.eventKey || null };
   try {
     await ensureMarketTradeLedgerSchema(db);
+    const specialQuotes = await refreshExpiredSpecialQuotes(db, scheduledAt);
+    if (!event) {
+      return {
+        skipped: true,
+        reason: "not_an_auction_window",
+        specialQuotesUpdated: Number(specialQuotes?.updated) || 0
+      };
+    }
     const leaseUntil = scheduledAt + 50000;
     const inserted = await db.prepare(
       "INSERT OR IGNORE INTO market_exchange_auction_runs(" +
@@ -4442,7 +4505,8 @@ export async function handleKuroMarketScheduledExchange(env, { scheduledTime } =
         changed: auction.changed,
         symbolCount: auction.auctions.length,
         executionCount: auction.executions.length,
-        totalQuantity: auction.executions.reduce((sum, item) => sum + Number(item.quantity || 0), 0)
+        totalQuantity: auction.executions.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+        specialQuotesUpdated: Number(specialQuotes?.updated) || 0
       };
     } catch (error) {
       await db.prepare(
