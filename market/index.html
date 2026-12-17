@@ -288,7 +288,7 @@ async function marketTradeAction(payload){
  return{account:data.account,state:data.state||null};
 }
 
-let exchangeDirection='kc_to_kco',exchangeBusy=false,exchangeRequestId=null;
+let exchangeDirection='kc_to_kco',exchangeBusy=false,exchangeRequestId=null,exchangeLoadSequence=0;
 function setExchangeDirection(value){exchangeDirection=value;exchangeRequestId=null;updateExchangePreview()}
 function updateExchangePreview(){
  const amount=Math.floor(Number($('ex_amount')?.value)||0),out=$('ex_receive');
@@ -299,44 +299,85 @@ function exchangeRows(items){
  return items.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString('ja-JP'))+'</td><td>'+ (x.direction==='kc_to_kco'?'ポイント → KCO':'KCO → ポイント')+'</td><td class="num">'+f(x.kc_amount,0)+' ポイント / '+f(x.kco_amount,0)+' KCO</td><td>'+(x.status==='completed'?'完了':x.status==='failed'?'失敗':'処理中')+'</td></tr>').join('');
 }
 async function loadExchangeView(){
- const token=await marketAccessToken();
- if(!token){if($('ex_message'))$('ex_message').textContent='交換にはKURO共通アカウントへのログインが必要です。';return}
+ const loadSequence=++exchangeLoadSequence;
  try{
-  const response=await fetch('/api/kuro-market/exchange',{headers:{Accept:'application/json',Authorization:'Bearer '+token},cache:'no-store'});
+  const token=await marketAccessToken();
+  if(!token){
+   if(tab!=='exchange'||loadSequence!==exchangeLoadSequence)return;
+   if($('ex_kc_balance'))$('ex_kc_balance').textContent='ログインが必要です';
+   if($('ex_message'))$('ex_message').textContent='交換にはKURO共通アカウントへのログインが必要です。';
+   if($('ex_history'))$('ex_history').innerHTML='<tr><td colspan="4" class="note">ログインすると交換履歴を確認できます。</td></tr>';
+   return;
+  }
+  const response=await fetch('/api/kuro-market/exchange',{
+   headers:{Accept:'application/json',Authorization:'Bearer '+token},
+   credentials:'same-origin',cache:'no-store'
+  });
   const data=await response.json().catch(()=>null);
-  if(!response.ok||!data?.ok)throw new Error(data?.error||'交換情報を読み込めませんでした。');
+  if(!response.ok||!data?.ok){
+   const error=new Error(data?.error||'交換情報を読み込めませんでした。');
+   error.status=response.status;
+   throw error;
+  }
   const pointBalance=Number(data.pointBalance??data.kcBalance);
-  if(!Number.isSafeInteger(pointBalance)||pointBalance<0)throw new Error('Supabaseポイント残高を確認できませんでした。');
-  if(tab!=='exchange')return;
+  const kcoBalance=Number(data.kcoBalance);
+  if(!Number.isSafeInteger(pointBalance)||pointBalance<0||!Number.isFinite(kcoBalance)||kcoBalance<0){
+   throw new Error('SupabaseポイントまたはTursoコイン残高を確認できませんでした。');
+  }
+  if(tab!=='exchange'||loadSequence!==exchangeLoadSequence)return;
   $('ex_kc_balance').textContent=f(pointBalance,0)+' ポイント';
-  $('ex_kco_balance').textContent=f(data.kcoBalance,0)+' KCO';
+  $('ex_kco_balance').textContent=f(kcoBalance,0)+' KCO';
   $('ex_history').innerHTML=exchangeRows(data.history);
   updateExchangePreview();
- }catch(error){if($('ex_message'))$('ex_message').textContent=error?.message||'交換情報を読み込めませんでした。'}
+ }catch(error){
+  if(tab!=='exchange'||loadSequence!==exchangeLoadSequence)return;
+  console.error('KURO MARKET exchange balance load failed:',error);
+  if($('ex_kc_balance'))$('ex_kc_balance').textContent='取得失敗';
+  if($('ex_message'))$('ex_message').textContent=(error?.message||'交換情報を読み込めませんでした。')+' ページを再読み込みして再試行してください。';
+  if($('ex_history'))$('ex_history').innerHTML='<tr><td colspan="4" class="note">交換履歴を取得できませんでした。</td></tr>';
+ }
 }
 async function executeExchange(){
  if(exchangeBusy)return;
  const amount=Math.floor(Number($('ex_amount')?.value)||0),message=$('ex_message'),button=$('ex_submit');
  if(!Number.isSafeInteger(amount)||amount<1||amount>100000){message.textContent='1〜100,000ポイント換算の範囲で入力してください。';return}
- const token=await marketAccessToken();
- if(!token){message.textContent='交換にはKURO共通アカウントへのログインが必要です。';return}
- if(!exchangeRequestId)exchangeRequestId=crypto.randomUUID();
- exchangeBusy=true;button.disabled=true;message.textContent='交換処理中…';
+ exchangeBusy=true;
+ if(button)button.disabled=true;
+ message.textContent='ログイン状態を確認しています…';
  try{
+  const token=await marketAccessToken();
+  if(!token)throw new Error('交換にはKURO共通アカウントへのログインが必要です。');
+  if(!exchangeRequestId){
+   if(!globalThis.crypto?.randomUUID)throw new Error('安全な交換IDを生成できません。HTTPSでページを開き直してください。');
+   exchangeRequestId=crypto.randomUUID();
+  }
+  message.textContent='交換処理中…';
   const response=await fetch('/api/kuro-market/exchange',{method:'POST',credentials:'same-origin',cache:'no-store',
-   headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,Accept:'application/json'},
    body:JSON.stringify({exchangeId:exchangeRequestId,direction:exchangeDirection,pointsAmount:amount})});
   const data=await response.json().catch(()=>null);
-  if(!response.ok||!data?.ok){if(response.status>=400&&response.status<500)exchangeRequestId=null;throw new Error(data?.error||'交換を完了できませんでした。');}
+  if(!response.ok||!data?.ok){
+   if(response.status>=400&&response.status<500)exchangeRequestId=null;
+   const error=new Error(data?.error||'交換を完了できませんでした。');
+   error.status=response.status;
+   throw error;
+  }
   exchangeRequestId=null;
   applyMarketAccount(data.account);
   $('cash').textContent=f(S.cash)+' KCO';
   const points=Number(data.pointsAmount??data.kcAmount??amount);
   message.textContent=f(points,0)+' ポイント換算で '+f(data.kcoAmount,0)+' KCO の交換が完了しました。';
   await loadExchangeView();
- }catch(error){message.textContent=(error?.message||'交換処理に失敗しました。')+' 未完了の場合は再読み込み時に確認されます。'}
- finally{exchangeBusy=false;if(button)button.disabled=false}
+ }catch(error){
+  console.error('KURO MARKET exchange request failed:',error);
+  const retryText=exchangeRequestId?' 同じ交換IDで安全に再試行できます。':'';
+  message.textContent=(error?.message||'交換処理に失敗しました。')+retryText;
+ }finally{
+  exchangeBusy=false;
+  if(button)button.disabled=false;
+ }
 }
+
 
 const f=(n,d=2)=>n===null||n===undefined||n===''||!Number.isFinite(Number(n))?'—':Number(n).toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct=c=>c&&Number(c.p)>0&&Number(c.o)>0?(Number(c.p)/Number(c.o)-1)*100:null;
