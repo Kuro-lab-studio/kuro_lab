@@ -55,7 +55,7 @@ test("short data sets use the actual available width and never create a negative
 });
 
 test("index chart includes a period-start baseline before the first execution", () => {
-  const now = 10 * 24 * 60 * 60 * 1000;
+  const now = 100 * 24 * 60 * 60 * 1000;
   const companies = [
     { s: "AAA", o: 100, p: 110 },
     { s: "BBB", o: 200, p: 220 }
