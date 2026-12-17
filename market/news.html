@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#102b46">
+<meta name="theme-color" content="#171a26">
 <title>KURO MARKET NEWS</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
@@ -96,6 +96,144 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-
  #articles>.editorial-article .article-summary{font-size:11px;line-height:1.7}
  #articles>.editorial-article .article-market{padding:9px;margin-top:8px}
  #articles>.editorial-article .article-full{margin-top:8px}
+}
+</style>
+<style id="market-news-color-refresh">
+:root{
+ color-scheme:light;
+ --bg:#f3f2ed;
+ --panel:#fffefa;
+ --ink:#1c202b;
+ --sub:#737986;
+ --line:#e4e2da;
+ --navy:#171a26;
+ --navy2:#252b3d;
+ --gold:#586cff;
+ --green:#16856c;
+ --green-bg:#e8f4ee;
+ --red:#d94e61;
+ --red-bg:#fff0f0;
+ --blue:#465cf0;
+ --blue-bg:#edf0ff;
+ --muted:#f0efe9;
+ --shadow:0 10px 30px rgba(27,31,47,.07);
+}
+@media(prefers-color-scheme:dark){
+ :root{
+  color-scheme:dark;
+  --bg:#10131b;
+  --panel:#1a1f2b;
+  --ink:#f0f1f7;
+  --sub:#a1a7b5;
+  --line:#303645;
+  --navy:#171b28;
+  --navy2:#222a3d;
+  --gold:#93a0ff;
+  --green:#52c7a0;
+  --green-bg:#17352f;
+  --red:#ff7c8b;
+  --red-bg:#3b202b;
+  --blue:#9aa5ff;
+  --blue-bg:#252d4e;
+  --muted:#252b38;
+  --shadow:0 14px 36px rgba(0,0,0,.22);
+ }
+}
+body{background:radial-gradient(ellipse at 12% 0%,rgba(88,108,255,.055),transparent 32rem),var(--bg)}
+header{
+ background:linear-gradient(112deg,#171a26 0%,#20283b 100%);
+ color:#fff;
+ border-bottom:4px solid var(--gold);
+ box-shadow:0 5px 22px rgba(18,23,38,.14);
+}
+.top{min-height:66px}
+.brand{font-size:18px;letter-spacing:.065em}
+.brand b{color:#9aa5ff}
+.topnav{gap:10px}
+.topnav a{padding:8px 11px;border-radius:7px;color:#d9deea;transition:background .18s,color .18s}
+.topnav a:hover{background:rgba(255,255,255,.09);color:#fff}
+.topnav a.earnings-link{
+ border:1px solid rgba(154,165,255,.52);
+ border-radius:7px;
+ background:rgba(88,108,255,.18);
+ color:#fff;
+}
+.topnav a.earnings-link:hover{background:#586cff;color:#fff}
+main{padding-top:30px}
+.hero{padding:10px 2px 22px}
+.kicker{color:var(--blue);letter-spacing:.22em}
+.hero h1{font-size:clamp(29px,4vw,42px);letter-spacing:-.035em}
+.hero p{font-size:13px}
+.panel{border-radius:13px;box-shadow:var(--shadow)}
+.panel-head{padding:14px 16px;background:color-mix(in srgb,var(--panel) 88%,var(--blue-bg))}
+.market-pulse{border-radius:13px}
+.pulse-item{padding:17px 18px}
+.pulse-item small{font-size:10px;letter-spacing:.035em}
+.pulse-value{font-size:24px;color:var(--ink)}
+.pulse-note{font-size:10px}
+.section-head{margin:25px 0 12px}
+.section-head h2{letter-spacing:-.02em}
+.live-dot{background:var(--blue);box-shadow:0 0 0 4px var(--blue-bg)}
+.filter{border-radius:8px;padding:7px 12px;background:var(--panel);transition:background .16s,border-color .16s,color .16s}
+.filter:hover{border-color:var(--blue);color:var(--blue)}
+.filter[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:0 4px 12px rgba(70,92,240,.2)}
+.article{padding:19px 20px}
+.article-hero{border-radius:10px;background:var(--muted)}
+.tag{border-radius:5px;letter-spacing:.015em}
+.tag.market{background:var(--blue-bg);color:var(--blue)}
+.tag.normal{background:var(--green-bg);color:var(--green)}
+.tag.high{background:var(--red-bg);color:var(--red)}
+.article-market{border-radius:9px;background:var(--muted)}
+.related-price{letter-spacing:-.035em}
+.note{border-radius:11px;background:var(--panel);box-shadow:var(--shadow)}
+.refresh{border-radius:8px;border-color:var(--line);background:var(--muted);padding:7px 12px;transition:background .16s,border-color .16s}
+.refresh:hover{border-color:var(--blue);background:var(--blue-bg)}
+.empty{padding:42px 20px}
+.editorial-lead-head h2{gap:12px}
+.editorial-kicker{color:var(--blue)}
+#lead-story>.editorial-article{
+ background:linear-gradient(118deg,#191e2e 0%,#242d49 72%,#303b65 100%);
+ border:1px solid rgba(154,165,255,.25);
+ border-radius:16px;
+ box-shadow:0 18px 42px rgba(24,29,48,.18);
+ color:#f7f8ff;
+ overflow:hidden;
+}
+#lead-story>.editorial-article>.article-hero{border:1px solid rgba(255,255,255,.12);border-radius:11px}
+#lead-story .article-top{color:#bfc7df}
+#lead-story .article-top .tag.market{background:rgba(154,165,255,.17);color:#c4cbff}
+#lead-story .editorial-article .edition{color:#bfc7df}
+#lead-story .editorial-article h3{color:#fff}
+#lead-story .editorial-article .article-summary{color:#d1d6e7}
+#lead-story .article-full details{border-color:rgba(255,255,255,.17)}
+#lead-story .article-full summary{color:#bac3ff}
+#lead-story .article-full summary:after{color:#c3c9dd}
+#lead-story .article-body{color:#edf0fa}
+#lead-story .article-sources{border-color:rgba(255,255,255,.2);color:#bfc7df}
+#lead-story .article-market{background:rgba(255,255,255,.075);border-color:rgba(255,255,255,.15)}
+#lead-story .related-title,#lead-story .source-label,#lead-story .chart-caption,#lead-story .no-history{color:#c0c8dd}
+#lead-story .related-company,#lead-story .related-price{color:#fff}
+#lead-story .article-market .up{color:#62d7ac}
+#lead-story .article-market .down{color:#ff8996}
+#articles>.editorial-article{background:var(--panel);transition:background .16s}
+#articles>.editorial-article:hover{background:color-mix(in srgb,var(--panel) 94%,var(--blue-bg))}
+@media(prefers-color-scheme:dark){
+ body{background:radial-gradient(ellipse at 12% 0%,rgba(116,130,255,.09),transparent 34rem),var(--bg)}
+ header{background:linear-gradient(112deg,#151925 0%,#202944 100%)}
+ #lead-story>.editorial-article{background:linear-gradient(118deg,#1b2132 0%,#252e49 72%,#303b65 100%)}
+}
+@media(max-width:560px){
+ .top{min-height:62px;padding-top:10px}
+ .topnav{gap:5px 7px;padding-top:2px}
+ .topnav a{padding:7px 9px;font-size:10px}
+ main{padding-top:19px}
+ .hero h1{font-size:29px}
+ .pulse-item{padding:13px 12px}
+ .pulse-value{font-size:21px}
+ .filters{gap:7px;padding:10px}
+ .filter{padding:6px 10px}
+ #lead-story>.editorial-article{border-radius:13px}
+ #articles>.editorial-article{padding-top:15px;padding-bottom:15px}
 }
 </style>
 </head>
