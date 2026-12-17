@@ -99,8 +99,11 @@ function quoteForArticle(article){
 function quoteChart(quote){
  const points=Array.isArray(quote.points)?quote.points.filter(point=>Number.isFinite(Number(point.time))&&Number(point.price)>0):[];
  const tone=moveClass(quote.changePercent);
- const heading='<div class="related-title"><span>関連銘柄データ</span><span>'+esc(quote.symbol)+'</span></div><div class="related-company">'+esc(quote.name)+'</div><div class="related-numbers"><span class="related-price">'+formatNum(quote.price)+' KCO</span><span class="change '+tone+'">'+formatPct(quote.changePercent)+'</span></div>';
- if(points.length<2)return '<div class="article-market">'+heading+'<div class="no-history">価格履歴がまだ少ないため、現在価格と基準価格の比較を表示しています。</div></div>';
+ const phase=quote.snapshotFinalized?"確定":"公開後24時間を集計中";
+ const startAt=quote.snapshotWindowStartAt?new Date(quote.snapshotWindowStartAt):null;
+ const endAt=quote.snapshotWindowEndAt?new Date(quote.snapshotWindowEndAt):null;
+ const heading='<div class="related-title"><span>ニュース連動価格・公開後24時間</span><span>'+esc(phase)+'</span></div><div class="related-company">'+esc(quote.name)+' <span class="move-symbol">'+esc(quote.symbol)+'</span></div><div class="related-numbers"><span class="related-price">'+formatNum(quote.price)+' KCO</span><span class="change '+tone+'">'+formatPct(quote.changePercent)+'</span></div><div class="source-label">発表時点 '+formatNum(quote.publishedPrice)+' KCO</div>';
+ if(points.length<2)return '<div class="article-market">'+heading+'<div class="no-history">固定期間内の価格履歴が2点未満のため、グラフは表示していません。発表時点の保存価格は固定されています。</div></div>';
  const values=points.map(point=>Number(point.price));
  let min=Math.min.apply(null,values),max=Math.max.apply(null,values);
  if(max===min){const pad=Math.max(max*.005,.01);min-=pad;max+=pad;}
@@ -110,16 +113,18 @@ function quoteChart(quote){
   return x.toFixed(1)+","+y.toFixed(1);
  }).join(" ");
  const firstTime=new Date(points[0].time),lastTime=new Date(points[points.length-1].time);
- return '<div class="article-market">'+heading+'<div class="mini-chart"><svg viewBox="0 0 320 62" preserveAspectRatio="none" role="img" aria-label="'+esc(quote.name)+'の保存済み価格履歴"><line x1="0" y1="55" x2="320" y2="55" stroke="currentColor" opacity=".12" stroke-dasharray="3 4"></line><polyline points="'+coords+'" fill="none" stroke="'+(tone==="down"?"var(--red)":"var(--green)")+'" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline></svg></div><div class="chart-caption"><span>'+esc(firstTime.toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"}))+'</span><span>保存済み株価履歴</span><span>'+esc(lastTime.toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"}))+'</span></div></div>';
+ const dateOptions={month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"};
+ const fromLabel=startAt&&!Number.isNaN(startAt.getTime())?startAt.toLocaleString("ja-JP",dateOptions):firstTime.toLocaleString("ja-JP",dateOptions);
+ const toLabel=endAt&&!Number.isNaN(endAt.getTime())?endAt.toLocaleString("ja-JP",dateOptions):lastTime.toLocaleString("ja-JP",dateOptions);
+ return '<div class="article-market">'+heading+'<div class="mini-chart"><svg viewBox="0 0 320 62" preserveAspectRatio="none" role="img" aria-label="'+esc(quote.name)+'のニュース公開前後24時間の固定価格履歴"><line x1="0" y1="55" x2="320" y2="55" stroke="currentColor" opacity=".12" stroke-dasharray="3 4"></line><polyline points="'+coords+'" fill="none" stroke="'+(tone==="down"?"var(--red)":"var(--green)")+'" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline></svg></div><div class="chart-caption"><span>'+esc(fromLabel)+'</span><span>公開前24h〜公開後24h · '+esc(phase)+'</span><span>'+esc(toLabel)+'</span></div></div>';
 }
 function fxForArticle(article){
+ const snapshotRates=Array.isArray(article.marketSnapshot?.fxRates)?article.marketSnapshot.fxRates:[];
+ if(snapshotRates.length)return snapshotRates[0];
  const facts=Array.isArray(article.sourceFacts)?article.sourceFacts:[];
  const pairFact=facts.find(fact=>/^KCO\/[A-Z]{3}$/.test(String(fact.pair||"")));
  if(pairFact)return pairFact;
- const id=(Array.isArray(article.factIds)?article.factIds:[]).find(value=>/^fx-KCO-[A-Z]{3}$/.test(String(value)));
- if(!id)return null;
- const currency=id.slice("fx-KCO-".length);
- return (marketData.fxRates||[]).find(rate=>rate.pair==="KCO/"+currency)||null;
+ return null;
 }
 function renderArticle(article){
  const category=String(article.category||"経済分析");
