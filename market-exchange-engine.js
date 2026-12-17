@@ -27,18 +27,49 @@ function orderTime(order) {
   return Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
-function compareOrders(a, b, side) {
-  const priceOrder = side === "buy" ? Number(b.price) - Number(a.price) : Number(a.price) - Number(b.price);
-  return priceOrder || orderTime(a) - orderTime(b) ||
+function compareOrders(a, b, side, participantPriority = null, simultaneousGroups = new Set()) {
+  const priceOrder = side === "buy"
+    ? Number(b.price) - Number(a.price)
+    : Number(a.price) - Number(b.price);
+  if (priceOrder) return priceOrder;
+
+  const groupA = Math.floor(Number(a.allocationGroup) || 0);
+  const groupB = Math.floor(Number(b.allocationGroup) || 0);
+  if (groupA !== groupB) return groupA - groupB;
+
+  if (simultaneousGroups.has(groupA) && participantPriority) {
+    const keyA = [a.price, groupA, a.userId].join("|");
+    const keyB = [b.price, groupB, b.userId].join("|");
+    const priorityA = participantPriority.get(keyA) || { quantity: 0, firstAt: 0 };
+    const priorityB = participantPriority.get(keyB) || { quantity: 0, firstAt: 0 };
+    if (priorityA.quantity !== priorityB.quantity) return priorityB.quantity - priorityA.quantity;
+    if (priorityA.firstAt !== priorityB.firstAt) return priorityA.firstAt - priorityB.firstAt;
+    const userOrder = String(a.userId || "").localeCompare(String(b.userId || ""));
+    if (userOrder) return userOrder;
+  }
+
+  return orderTime(a) - orderTime(b) ||
     String(a.id || "").localeCompare(String(b.id || ""));
 }
 
-function simulateAtPrice(orders, price, accountLimits, feeRate) {
+function simulateAtPrice(orders, price, accountLimits, feeRate, simultaneousGroups = new Set()) {
+  // For simultaneous call-auction groups, first aggregate each participant's
+  // quantity at a price. Larger participant totals receive allocation priority;
+  // equal totals are resolved by that participant's earliest order timestamp.
+  const participantPriority = new Map();
+  for (const order of orders) {
+    if (!simultaneousGroups.has(Math.floor(Number(order.allocationGroup) || 0))) continue;
+    const key = [order.price, Math.floor(Number(order.allocationGroup) || 0), order.userId].join("|");
+    const current = participantPriority.get(key) || { quantity: 0, firstAt: orderTime(order) };
+    current.quantity += Math.max(0, Math.floor(Number(order.quantity) || 0));
+    current.firstAt = Math.min(current.firstAt, orderTime(order));
+    participantPriority.set(key, current);
+  }
   const buys = orders.filter(order => order.side === "buy" && Number(order.price) + EPSILON >= price)
-    .sort((a, b) => compareOrders(a, b, "buy"))
+    .sort((a, b) => compareOrders(a, b, "buy", participantPriority, simultaneousGroups))
     .map(order => ({ ...order, remaining: Math.max(0, Math.floor(Number(order.quantity))) }));
   const sells = orders.filter(order => order.side === "sell" && Number(order.price) - EPSILON <= price)
-    .sort((a, b) => compareOrders(a, b, "sell"))
+    .sort((a, b) => compareOrders(a, b, "sell", participantPriority, simultaneousGroups))
     .map(order => ({ ...order, remaining: Math.max(0, Math.floor(Number(order.quantity))) }));
 
   const cashLeft = new Map();
@@ -152,13 +183,16 @@ export function calculateCallAuction(inputOrders, options = {}) {
     ? Number(options.referencePrice) : 0;
   const accountLimits = options.accountLimits && typeof options.accountLimits === "object"
     ? options.accountLimits : {};
+  const simultaneousGroups = new Set((Array.isArray(options.simultaneousGroups)
+    ? options.simultaneousGroups : []).map(value => Math.max(0, Math.floor(Number(value) || 0)));
   const orders = (Array.isArray(inputOrders) ? inputOrders : []).map((order, index) => ({
     id: String(order?.id || "order-" + index),
     userId: String(order?.userId || ""),
     side: String(order?.side || "").toLowerCase(),
     price: Number(order?.price),
     quantity: Math.floor(Number(order?.quantity)),
-    createdAtMs: orderTime(order)
+    createdAtMs: orderTime(order),
+    allocationGroup: Math.max(0, Math.floor(Number(order?.allocationGroup) || 0))
   })).filter(order => ["buy", "sell"].includes(order.side) &&
     Number.isFinite(order.price) && order.price > 0 && isValidTickPrice(order.price) &&
     Number.isSafeInteger(order.quantity) && order.quantity > 0 && order.userId);
@@ -171,7 +205,7 @@ export function calculateCallAuction(inputOrders, options = {}) {
       .reduce((sum, order) => sum + order.quantity, 0);
     const supply = orders.filter(order => order.side === "sell" && order.price - EPSILON <= price)
       .reduce((sum, order) => sum + order.quantity, 0);
-    const simulated = simulateAtPrice(orders, price, accountLimits, feeRate);
+    const simulated = simulateAtPrice(orders, price, accountLimits, feeRate, simultaneousGroups);
     return {
       price,
       quantity: simulated.quantity,
