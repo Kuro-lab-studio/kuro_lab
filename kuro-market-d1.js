@@ -1720,6 +1720,20 @@ function validateCompanyState(next, current, symbol) {
       !Number.isFinite(authorized) || authorized < Number(company.sh) || authorized > 1e15) {
     throw Object.assign(new Error("会社資金・自己株式・発行可能株式総数が正しくありません。"), { status: 400 });
   }
+  const site = corp.site;
+  if (site !== undefined) {
+    const sections = site && typeof site === "object" && !Array.isArray(site) ? site.sections : null;
+    const allowedSections = ["company", "policy", "business", "ir", "market", "performance"];
+    if (!site || typeof site !== "object" || Array.isArray(site) ||
+        typeof site.published !== "boolean" ||
+        typeof site.title !== "string" || site.title.length > 80 ||
+        typeof site.tagline !== "string" || site.tagline.length > 160 ||
+        !sections || typeof sections !== "object" || Array.isArray(sections) ||
+        allowedSections.some(key => typeof sections[key] !== "boolean") ||
+        (site.updatedAt !== undefined && (typeof site.updatedAt !== "string" || site.updatedAt.length > 40))) {
+      throw Object.assign(new Error("企業公式サイトの公開設定が正しくありません。"), { status: 400 });
+    }
+  }
   const info = corp.info || {}, policy = corp.policy || {};
   if (!Number.isFinite(Number(info.emp)) || Number(info.emp) < 0 || Number(info.emp) > 1e9 ||
       !Number.isFinite(Number(policy.payout)) || Number(policy.payout) < 0 || Number(policy.payout) > 100) {
