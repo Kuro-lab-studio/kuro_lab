@@ -766,7 +766,7 @@ test("limit orders cannot reserve more cash than the account has available", asy
     }), { KURO_BACKEND_DB: db });
     const result = await response.json();
     assert.equal(response.status, 400);
-    assert.match(result.error, /確保済み/);
+    assert.match(result.error, /確保している/);
     assert.equal(db.calls.some(call => typeof call.sql === "string" &&
       call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")), false);
   });
