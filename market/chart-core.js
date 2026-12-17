@@ -209,7 +209,7 @@
         (Array.isArray(priceHistory?.[symbol]) && priceHistory[symbol].length > 0);
       if (!symbol || !hasAnyHistory) continue;
       if (!Array.isArray(rows) || !rows.length) {
-        const current = Number(company?.p);
+        const current = Number(company?.p) || Number(company?.o);
         if (current > 0 && Number.isFinite(current)) {
           active.push({ symbol, map: new Map(), baseline: current });
         }
