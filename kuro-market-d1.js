@@ -31,6 +31,7 @@ function parseJson(value, fallback) {
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
 import { calculateCallAuction, isValidTickPrice } from "./market-exchange-engine.js";
+import { MARKET_EXCHANGE_ORDER_TRIGGERS } from "./market-turso-schema.js";
 
 async function marketAccountGet(db, userId) {
   if (db?.marketAccounts?.get) return db.marketAccounts.get(userId);
@@ -221,6 +222,60 @@ async function ensureMarketTradeLedgerSchema(db) {
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_market_exchange_trades_time ON market_exchange_trades(executed_at DESC)"
   ).run();
+
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_orders (" +
+    "order_id TEXT PRIMARY KEY,user_id TEXT NOT NULL,symbol TEXT NOT NULL," +
+    "side TEXT NOT NULL CHECK(side IN ('buy','sell')),quantity INTEGER NOT NULL CHECK(quantity>0)," +
+    "limit_price REAL NOT NULL CHECK(limit_price>0),created_at_ms INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_orders_symbol_side_price_time " +
+    "ON market_exchange_orders(symbol,side,limit_price,created_at_ms,order_id)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_orders_user_symbol " +
+    "ON market_exchange_orders(user_id,symbol)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_orders_migrations (" +
+    "version TEXT PRIMARY KEY,applied_at TEXT NOT NULL)"
+  ).run();
+  for (const triggerSql of MARKET_EXCHANGE_ORDER_TRIGGERS) {
+    await db.prepare(triggerSql).run();
+  }
+
+  // One-time, idempotent projection of legacy account JSON into the indexed
+  // exchange book. Account JSON remains the compatibility write model while
+  // these triggers atomically keep the central book in sync with every change.
+  const projectionVersion = "orders-projection-v1";
+  const projected = await db.prepare(
+    "SELECT version FROM market_exchange_orders_migrations WHERE version=? LIMIT 1"
+  ).bind(projectionVersion).first();
+  if (!projected) {
+    const now = new Date().toISOString();
+    const backfill = db.prepare(
+      "INSERT OR REPLACE INTO market_exchange_orders(" +
+      "order_id,user_id,symbol,side,quantity,limit_price,created_at_ms,updated_at) " +
+      "SELECT CAST(json_extract(item.value,'$.id') AS TEXT),account.user_id," +
+      "UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT)))," +
+      "LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT)))," +
+      "CAST(json_extract(item.value,'$.q') AS INTEGER)," +
+      "CAST(json_extract(item.value,'$.lp') AS REAL)," +
+      "CAST(COALESCE(json_extract(item.value,'$.createdAtMs'),0) AS INTEGER),account.updated_at " +
+      "FROM market_user_accounts AS account," +
+      "json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS item " +
+      "WHERE COALESCE(CAST(json_extract(item.value,'$.id') AS TEXT),'')<>'' " +
+      "AND UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT)))<>'' " +
+      "AND LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT))) IN ('buy','sell') " +
+      "AND CAST(COALESCE(json_extract(item.value,'$.q'),0) AS INTEGER)>0 " +
+      "AND CAST(COALESCE(json_extract(item.value,'$.lp'),0) AS REAL)>0"
+    );
+    const markProjected = db.prepare(
+      "INSERT OR IGNORE INTO market_exchange_orders_migrations(version,applied_at) VALUES(?,?)"
+    ).bind(projectionVersion, now);
+    await db.batch([backfill, markProjected]);
+  }
   marketExchangeSchemaReady.add(db);
 }
 function prepareMarketExchangeTrade(db, trade) {
