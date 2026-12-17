@@ -7,6 +7,8 @@ import {
   calculateAiBusinessMetrics,
   calculateNpcChurnPct,
   reviewUnlimitedSupply,
+  getSupplyReviewInput,
+  getAiCostProfile,
   getSupplyReviewKey
 } from "../market-economy-d1.js";
 
@@ -185,6 +187,25 @@ test("AI automatically estimates unit cost and quality from model, industry and 
   assert.ok(standard.unitCost < 180);
   assert.ok(premium.unitCost > standard.unitCost);
   assert.ok(premium.quality > standard.quality);
+});
+
+test("telecom subscriptions use a low marginal-cost profile and separate shared infrastructure", () => {
+  const profile = getAiCostProfile("subscription", "communication", 900);
+  assert.ok(profile.targetRatio < 0.15);
+  assert.ok(profile.targetUnitCost < 120);
+  assert.ok(profile.maxUnitCost < 230);
+  assert.match(profile.basis, /基地局/);
+
+  const input = getSupplyReviewInput({
+    name: "携帯キャリア月額プラン",
+    model: "subscription",
+    segment: "other",
+    price: 900,
+    fixedCost: 500000
+  }, { sec: "通信事業", biz: "携帯通信キャリア" });
+  assert.equal(input.costProfile.segment, "communication");
+  assert.equal(input.costProfile.inferredFromBusiness, true);
+  assert.equal(input.fixedCost, 500000);
 });
 
 test("NPC churn rises with an expensive subscription and improves with quality and reputation", () => {
