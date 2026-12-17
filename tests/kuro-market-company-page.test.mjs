@@ -220,7 +220,9 @@ test("company share issuance updates the market listing data and news", () => {
     news: []
   };
   sandbox.applyCompanyShareIssue(unpriced, "CD", 1000, 12.5, "2026/12/11 19:10");
-  for (const key of ["p", "o", "op", "h", "l"]) assert.equal(unpriced.cos[0][key], 12.5, key + " initializes from the issue price");
+  for (const key of ["p", "o", "op", "h", "l"]) assert.equal(unpriced.cos[0][key], null, key + " stays unquoted until a real execution");
+  assert.equal(unpriced.corp.CD.primaryAvailableShares, 1000);
+  assert.equal(unpriced.corp.CD.primaryIssueLots[0].price, 12.5);
   assert.throws(
     () => sandbox.applyCompanyShareIssue(state, "AB", 3000, 30, "test"),
     error => error.status === 400
@@ -389,4 +391,12 @@ test("market detail combines all market participants into one holding total", ()
   assert.match(marketHtml, /買い注文残高/);
   assert.match(marketHtml, /市場で購入できる残数/);
   assert.match(marketHtml, /新株発行・募集の残数/);
+});
+
+test("company buybacks are executed against real market sell orders through the server", () => {
+  const source = functionSource(html, "buyback", "retire");
+  assert.match(source, /action:'buyback'/);
+  assert.match(source, /executedQuantity/);
+  assert.match(worker, /body\.action === "buyback"/);
+  assert.match(worker, /tradeType === "buyback"/);
 });
