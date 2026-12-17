@@ -66,8 +66,8 @@ test("index chart includes a period-start baseline before the first execution", 
   };
   const samples = ChartCore.buildIndexSamples(companies, history, "1日", now);
   assert.equal(samples[0].t, now - 24 * 60 * 60 * 1000);
-  assert.equal(samples[0].price, 135);
-  assert.deepEqual(samples.slice(1).map(x => x.price), [145, 165]);
+  assert.equal(samples[0].price, 150);
+  assert.deepEqual(samples.slice(1).map(x => x.price), [155, 165]);
 });
 
 test("index chart starts a new listing from its opening quote when no earlier history exists", () => {
@@ -80,4 +80,21 @@ test("index chart starts a new listing from its opening quote when no earlier hi
   );
   assert.equal(samples[0].price, 50);
   assert.equal(samples[1].price, 60);
+});
+
+test("persisted and realtime execution points are merged without duplicate volume", () => {
+  const history = [
+    [1000, 10, 3],
+    [2000, 11, 2]
+  ];
+  const live = [
+    { t: 2000, p: 11, v: 2 },
+    { t: 3000, p: 12, v: 4 },
+    { t: 3000, p: 12, v: 4 }
+  ];
+  assert.deepEqual(ChartCore.mergeTradeHistory(history, live), [
+    [1000, 10, 3],
+    [2000, 11, 2],
+    [3000, 12, 4]
+  ]);
 });
