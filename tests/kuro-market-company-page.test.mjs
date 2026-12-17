@@ -293,7 +293,7 @@ test("market OHLC aggregation preserves executed share volume", () => {
   ]);
 });
 
-test("market index averages retain unchanged companies and group simultaneous trades", () => {
+test("market index averages retain unchanged companies and group simultaneous trades across a filled time axis", () => {
   const start = marketHtml.indexOf("function idxData(");
   const end = marketHtml.indexOf("const tshort=", start + 1);
   assert.notEqual(start, -1);
@@ -310,19 +310,65 @@ test("market index averages retain unchanged companies and group simultaneous tr
     } },
     ChartCore: {
       ...ChartCore,
+      buildIndexBars: () => [],
       buildIndexSamples: (companies, history, range) =>
-        ChartCore.buildIndexSamples(companies, history, range, now)
+        ChartCore.buildIndexSamples(companies, history, range, now),
+      fillGaps: (bars, range) => ChartCore.fillGaps(bars, range, now)
     },
     realtime: { average: {} },
-    toOHLC: points => points,
+    toOHLC: (points, range) => ChartCore.toOHLC(points, range),
     mergeLiveBars: history => history
   };
   vm.runInNewContext(`${source}; this.idxData = idxData;`, sandbox);
   const points = JSON.parse(JSON.stringify(sandbox.idxData("1日")));
-  assert.equal(points.length, 2);
-  assert.equal(points[0].price, (10 + 20 + 40) / 3, "unchanged companies remain in the index baseline");
-  assert.equal(points[1].price, (12 + 22 + 40) / 3);
-  assert.equal(points[1].volume, 5, "simultaneous executions are grouped into one index point");
+  assert.ok(points.length >= 24, "the chart includes empty hourly intervals");
+  assert.equal(points[0].o, (10 + 20 + 40) / 3, "unchanged companies remain in the index baseline");
+  assert.equal(points.at(-1).c, (12 + 22 + 40) / 3);
+  assert.equal(points.reduce((sum, bar) => sum + bar.v, 0), 5,
+    "simultaneous executions are grouped into one index point without duplicating volume");
+});
+
+test("market candles fill non-trading intervals with the previous close", () => {
+  const now = 10000000000;
+  const start = ChartCore.bucketStart(now - 60 * 60 * 1000, "1秒");
+  const bars = ChartCore.fillGaps([
+    { t: start - 1000, o: 10, h: 10, l: 10, c: 10, v: 3 },
+    { t: start + 1000, o: 11, h: 12, l: 11, c: 12, v: 5 }
+  ], "1秒", now);
+  assert.equal(bars[0].t, start);
+  assert.equal(bars[0].o, 10);
+  assert.equal(bars[0].c, 10);
+  const traded = bars.find(bar => bar.t === start + 1000);
+  assert.equal(traded.h, 12);
+  assert.equal(traded.v, 5);
+  const empty = bars.find(bar => bar.t === start + 2000);
+  assert.equal(empty.o, 12);
+  assert.equal(empty.c, 12);
+  assert.equal(empty.v, 0);
+});
+
+test("daily and weekly chart buckets align to Japan Standard Time", () => {
+  const dailyTrade = Date.UTC(2026, 11, 16, 16, 30);
+  assert.equal(ChartCore.bucketStart(dailyTrade, "1か月"), Date.UTC(2026, 11, 16, 15));
+  const weeklyTrade = Date.UTC(2026, 11, 17, 16, 30);
+  assert.equal(ChartCore.bucketStart(weeklyTrade, "1年"), Date.UTC(2026, 11, 13, 15));
+});
+
+test("market index OHLC uses the average component prices and retains inactive companies", () => {
+  const now = 200000000;
+  const last = ChartCore.bucketStart(now, "1日");
+  const bars = ChartCore.buildIndexBars([
+    { s: "AB", o: 10 }, { s: "CD", o: 20 }
+  ], {
+    AB: { "3600000": [[last, 10, 12, 9, 11, 5]] },
+    CD: { "3600000": [] }
+  }, "1日", now);
+  const final = bars.at(-1);
+  assert.equal(final.o, 15);
+  assert.equal(final.h, 16);
+  assert.equal(final.l, 14.5);
+  assert.equal(final.c, 15.5);
+  assert.equal(final.v, 5);
 });
 
 test("chart pointer handlers always target the latest chart state after a range reset", () => {
