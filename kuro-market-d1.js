@@ -31,6 +31,7 @@ function parseJson(value, fallback) {
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
 import { calculateCallAuction, isValidTickPrice } from "./market-exchange-engine.js";
+import { getMarketExchangeSession, getScheduledMarketAuctionEvent } from "./market-exchange-session.js";
 import { MARKET_TURSO_SYSTEM_SCHEMA } from "./market-turso-schema.js";
 
 async function marketAccountGet(db, userId) {
@@ -221,6 +222,17 @@ async function ensureMarketTradeLedgerSchema(db) {
   ).run();
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_market_exchange_trades_time ON market_exchange_trades(executed_at DESC)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_auction_runs (" +
+    "event_key TEXT PRIMARY KEY,business_date TEXT NOT NULL," +
+    "auction_type TEXT NOT NULL CHECK(auction_type IN ('morning_open','afternoon_open','afternoon_close'))," +
+    "status TEXT NOT NULL CHECK(status IN ('running','completed','failed'))," +
+    "lease_until_ms INTEGER NOT NULL DEFAULT 0,executed_at TEXT,result_json TEXT,last_error TEXT)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_auction_runs_date " +
+    "ON market_exchange_auction_runs(business_date,auction_type)"
   ).run();
 
   await db.prepare(
@@ -566,6 +578,8 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
 
 async function executePendingOrders(db, sharedRow) {
   if (!sharedRow) return sharedRow;
+  const session = getMarketExchangeSession(Date.now());
+  if (!session.continuousTrading) return sharedRow;
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) return sharedRow;
 
@@ -747,13 +761,34 @@ async function executePendingOrders(db, sharedRow) {
     const sharedUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
     ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
-    await guardedBatch(db, [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations]);
+    const auctionBatch = [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations];
+  if (scheduledRun?.eventKey) {
+    auctionBatch.push(scheduledAuctionCompletionOperation(
+      db,
+      scheduledRun,
+      { auctions, executions, changed: true },
+      now
+    ));
+  }
+  await guardedBatch(db, auctionBatch);
   } else {
     await guardedBatch(db, accountUpdates);
   }
   return executed ? await getSharedRow(db) : sharedRow;
 }
-async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
+function scheduledAuctionCompletionOperation(db, scheduledRun, result, completedAt) {
+  if (!scheduledRun?.eventKey) return null;
+  return db.prepare(
+    "UPDATE market_exchange_auction_runs SET status='completed',lease_until_ms=0," +
+    "executed_at=?,result_json=?,last_error=NULL WHERE event_key=? AND status='running'"
+  ).bind(completedAt, JSON.stringify({
+    auctions: result.auctions || [],
+    executions: result.executions || [],
+    changed: Boolean(result.changed)
+  }), scheduledRun.eventKey);
+}
+
+async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduledRun = null) {
   if (!sharedRow) throw Object.assign(new Error("市場データがありません。"), { status: 503 });
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) throw Object.assign(new Error("市場停止中は板寄せを実行できません。"), { status: 423 });
@@ -919,7 +954,16 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
   }
 
   if (!hasChanges) {
-    return { sharedRow, auctions, executions: [], changed: false };
+    const result = { sharedRow, auctions, executions: [], changed: false };
+    if (scheduledRun?.eventKey) {
+      const completed = await scheduledAuctionCompletionOperation(
+        db, scheduledRun, result, new Date().toISOString()
+      ).run();
+      if (Number(completed?.meta?.changes || 0) !== 1) {
+        throw Object.assign(new Error("定時板寄せの完了記録を保存できませんでした。"), { status: 409 });
+      }
+    }
+    return result;
   }
   const now = new Date().toISOString();
   const accountUpdates = [];
@@ -3588,6 +3632,19 @@ export async function handleKuroMarketRequest(request, env) {
         const side = isPrimaryPurchase ? "buy" : String(body.side || "");
         const q = Math.floor(Number(body.quantity));
         const company = state.cos.find(item => item.s === symbol);
+        if (!isPrimaryPurchase) {
+          const session = getMarketExchangeSession(Date.now());
+          const allowedNow = action === "place_limit_order"
+            ? session.acceptsOrders
+            : session.continuousTrading;
+          if (!allowedNow) {
+            throw Object.assign(new Error(
+              action === "place_limit_order"
+                ? "現在は注文受付時間外です。平日8:00–11:30、12:05–15:30に注文できます。"
+                : "成行相当の即時売買はザラバ時間（9:01–11:29、12:31–15:24）のみ利用できます。"
+            ), { status: 409 });
+          }
+        }
         if (!company || (!isPrimaryPurchase && !["buy", "sell"].includes(side)) || !(q > 0) || q > 100000000) {
           throw Object.assign(new Error("銘柄・売買区分・数量を確認してください。"), { status: 400 });
         }
@@ -4152,6 +4209,86 @@ export async function handleKuroMarketRequest(request, env) {
   }
 }
 
+
+/**
+ * Runs the three scheduled Tokyo-session call auctions. A deterministic event key
+ * plus a short lease prevents duplicate cron invocations from repeating fills.
+ * The final ledger update is committed atomically with the auction's account,
+ * quote, and execution-ledger updates.
+ */
+export async function handleKuroMarketScheduledExchange(env, { scheduledTime } = {}) {
+  const scheduledAt = Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now();
+  const event = getScheduledMarketAuctionEvent(scheduledAt);
+  if (!event) return { skipped: true, reason: "not_an_auction_window" };
+
+  const db = await getKuroMarketDb(env);
+  if (!db) return { skipped: true, reason: "market_database_unavailable", eventKey: event.eventKey };
+  try {
+    await ensureMarketTradeLedgerSchema(db);
+    const leaseUntil = scheduledAt + 50000;
+    const inserted = await db.prepare(
+      "INSERT OR IGNORE INTO market_exchange_auction_runs(" +
+      "event_key,business_date,auction_type,status,lease_until_ms,executed_at,result_json,last_error) " +
+      "VALUES(?,?,?,'running',?,NULL,NULL,NULL)"
+    ).bind(event.eventKey, event.businessDate, event.auctionType, leaseUntil).run();
+
+    let claimed = Number(inserted?.meta?.changes || 0) === 1;
+    if (!claimed) {
+      const existing = await db.prepare(
+        "SELECT status,lease_until_ms FROM market_exchange_auction_runs WHERE event_key=? LIMIT 1"
+      ).bind(event.eventKey).first();
+      if (String(existing?.status || "") === "completed") {
+        return { skipped: true, reason: "already_completed", eventKey: event.eventKey };
+      }
+      const takeover = await db.prepare(
+        "UPDATE market_exchange_auction_runs SET status='running',lease_until_ms=?,last_error=NULL " +
+        "WHERE event_key=? AND status<>'completed' AND lease_until_ms<=?"
+      ).bind(leaseUntil, event.eventKey, scheduledAt).run();
+      claimed = Number(takeover?.meta?.changes || 0) === 1;
+    }
+    if (!claimed) {
+      return { skipped: true, reason: "another_auction_run_is_active", eventKey: event.eventKey };
+    }
+
+    try {
+      const sharedRow = await ensureSharedState(db);
+      const auction = await executeCallAuction(db, sharedRow, "", {
+        eventKey: event.eventKey,
+        auctionType: event.auctionType,
+        businessDate: event.businessDate
+      });
+      return {
+        skipped: false,
+        completed: true,
+        eventKey: event.eventKey,
+        auctionType: event.auctionType,
+        delayMinutes: event.delayMinutes,
+        changed: auction.changed,
+        symbolCount: auction.auctions.length,
+        executionCount: auction.executions.length,
+        totalQuantity: auction.executions.reduce((sum, item) => sum + Number(item.quantity || 0), 0)
+      };
+    } catch (error) {
+      await db.prepare(
+        "UPDATE market_exchange_auction_runs SET status='failed',lease_until_ms=0,last_error=? " +
+        "WHERE event_key=? AND status='running'"
+      ).bind(String(error?.message || error).slice(0, 240), event.eventKey).run().catch(() => null);
+      return {
+        skipped: true,
+        reason: "auction_failed",
+        eventKey: event.eventKey,
+        error: String(error?.message || error).slice(0, 180)
+      };
+    }
+  } catch (error) {
+    return {
+      skipped: true,
+      reason: "auction_scheduler_error",
+      eventKey: event.eventKey,
+      error: String(error?.message || error).slice(0, 180)
+    };
+  }
+}
 
 // Internal shared helpers for the isolated KURO MARKET BOT service.
 export {
