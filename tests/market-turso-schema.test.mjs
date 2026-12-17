@@ -17,7 +17,7 @@ test("KURO MARKET canonical Turso schema contains every current business and sys
     "market_company_credentials", "market_company_sessions", "market_company_auth_attempts",
     "market_supply_review_queue", "market_supply_review_control",
     "market_news_runtime", "market_news_sns_state", "market_news_sns_outbox",
-    "market_currency_exchanges", "market_restore_backups"
+    "market_currency_exchanges", "market_restore_backups", "market_exchange_trades"
   ]) assert.ok(names.includes(required), "missing canonical schema: " + required);
 });
 
@@ -41,6 +41,6 @@ test("canonical table and index statements are idempotent and never contain busi
     "market_ai_companies", "market_ai_company_decisions",
     "market_ai_company_actions", "market_company_credentials",
     "market_company_sessions", "market_currency_exchanges",
-    "market_news_sns_outbox", "market_restore_backups"
+    "market_news_sns_outbox", "market_restore_backups", "market_exchange_trades"
   ]) assert.equal(MARKET_TURSO_SEEDED_ROW_COUNTS[notSeeded], undefined, notSeeded);
 });
