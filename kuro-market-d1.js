@@ -217,6 +217,7 @@ function defaultMarketState() {
     peg: { c: "USD", n: 1 },
     corp: {},
     fxUpdatedAt: 0,
+    legacyOrderCleanupVersion: 0,
     priceHistory: {},
     priceBars: {}
   };
@@ -299,6 +300,7 @@ function normalizeMarketState(value) {
     corp: source.corp && typeof source.corp === "object" && !Array.isArray(source.corp) ? Object.fromEntries(Object.entries(source.corp).filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))) : {},
     fxUpdatedAt: Number(source.fxUpdatedAt) || 0,
     orderPolicyVersion: Math.max(0, Math.floor(Number(source.orderPolicyVersion) || 0)),
+    legacyOrderCleanupVersion: Math.max(0, Math.floor(Number(source.legacyOrderCleanupVersion) || 0)),
     chartEpoch: Math.max(0, Number(source.chartEpoch) || 0),
     priceHistory,
     priceBars
@@ -413,6 +415,66 @@ async function repairLegacyMarketOrders(db, sharedRow) {
     });
   }
   return { sharedRow: await getSharedRow(db), changed: true, removedDuplicates, trimmedSellOrders };
+}
+
+/**
+ * One-time cleanup for the confirmed stale coat sell order.
+ * Removes only one unambiguous SUZUKI sell order for exactly 2 shares at 700 KCO.
+ * User balances, holdings, cash and transaction history are not modified.
+ */
+async function repairConfirmedStaleCoatOrder(db, sharedRow) {
+  if (!sharedRow) return { sharedRow, changed: false, removed: false, ambiguous: false };
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+  if (state.legacyOrderCleanupVersion >= 1) {
+    return { sharedRow, changed: false, removed: false, ambiguous: false };
+  }
+  const rows = await marketAccountAll(db);
+  const matches = [];
+  for (const row of rows) {
+    const account = accountFromRow(row);
+    const orders = Array.isArray(account.ord) ? account.ord : [];
+    orders.forEach((order, index) => {
+      const symbol = String(order?.sym || "").trim().toUpperCase();
+      const side = String(order?.side || "").trim().toLowerCase();
+      const quantity = Math.floor(Number(order?.q));
+      const price = Number(order?.lp);
+      if (symbol === "SUZUKI" && side === "sell" && quantity === 2 &&
+          Number.isFinite(price) && Math.abs(price - 700) < 1e-8) {
+        matches.push({ row, account, index });
+      }
+    });
+  }
+  // The public book previously showed exactly one order at this level.
+  // Do not guess which order to cancel if the live database is now ambiguous.
+  if (matches.length > 1) {
+    return { sharedRow, changed: false, removed: false, ambiguous: true };
+  }
+  const updates = [];
+  if (matches.length === 1) {
+    const match = matches[0];
+    match.account.ord.splice(match.index, 1);
+    const now = new Date().toISOString();
+    const nextRow = marketAccountRowFromModel(match.row, match.row.user_id, match.account, now);
+    updates.push(await marketAccountPrepareUpdate(db, nextRow, Number(match.row.version)));
+  }
+  state.legacyOrderCleanupVersion = 1;
+  const now = new Date().toISOString();
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
+  ).bind(JSON.stringify(state), now, Number(sharedRow.version));
+  try {
+    await guardedBatch(db, [...updates, sharedUpdate]);
+  } catch (error) {
+    throw Object.assign(new Error("coatの旧注文整理中に市場データが更新されました。最新状態を再取得して再試行してください。"), {
+      status: 409, cause: error
+    });
+  }
+  return {
+    sharedRow: await getSharedRow(db),
+    changed: true,
+    removed: matches.length === 1,
+    ambiguous: false
+  };
 }
 async function authenticate(request, env, { optional = false } = {}) {
   const token = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
@@ -664,6 +726,8 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
 
 async function executePendingOrders(db, sharedRow) {
   if (!sharedRow) return sharedRow;
+  const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, sharedRow);
+  sharedRow = staleOrderRepair.sharedRow || sharedRow;
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) return sharedRow;
 
@@ -1286,8 +1350,10 @@ export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, o
 }
 
 export async function buildKuroMarketPublicSnapshot(db) {
-  const row = await getSharedRow(db);
+  let row = await getSharedRow(db);
   if (!row) return null;
+  const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, row);
+  row = staleOrderRepair.sharedRow || row;
   const state = normalizeMarketState(parseJson(row.state_json, {}));
   const [shareInventory, orderBook] = await Promise.all([
     getClientShareInventory(db, state),
@@ -3307,6 +3373,8 @@ export async function handleKuroMarketRequest(request, env) {
       let shared = await ensureSharedState(db);
       const orderRepair = await repairLegacyMarketOrders(db, shared);
       shared = orderRepair.sharedRow || shared;
+      const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, shared);
+      shared = staleOrderRepair.sharedRow || shared;
       const initialVersion = Number(shared?.version || 1);
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
@@ -3425,6 +3493,8 @@ export async function handleKuroMarketRequest(request, env) {
       let sharedRow = await ensureSharedState(db);
       const orderRepair = await repairLegacyMarketOrders(db, sharedRow);
       sharedRow = orderRepair.sharedRow || sharedRow;
+      const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, sharedRow);
+      sharedRow = staleOrderRepair.sharedRow || sharedRow;
       const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
       const userRow = await ensureUserAccount(db, auth.user.id);
       const account = accountFromRow(userRow);
