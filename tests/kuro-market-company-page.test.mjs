@@ -59,7 +59,9 @@ test("company industry fields use a shared categorized list of 150+ options and 
   assert.ok(marketAdminHtml.includes("現在の業種：'+currentSector"));
 });
 
-test("company page inline JavaScript parses", () => {
+test("company page inline JavaScript parses and loads the shared chart core", () => {
+  assert.match(html, /chart-core\.js\?v=20261217-chart-archive2/);
+  assert.match(html, /const ChartCore=window\.KuroMarketChartCore/);
   const scripts = [...html.matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)]
     .map(match => match[1])
     .filter(source => source.trim());
