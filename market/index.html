@@ -1303,7 +1303,13 @@ function onMarketRealtime(payload){
  }else if(tab==="market"){
   if(marketScreen==="detail"){
    const company=cur();
-   if(company){if($("hp"))$("hp").innerHTML=mHead(company);if($("st"))$("st").innerHTML=mStats(company);drawMain();est()}
+   if(company){
+    if($("hp"))$("hp").innerHTML=mHead(company);
+    if($("st"))$("st").innerHTML=mStats(company);
+    // Realtime fills update S.priceHistory above; repaint the visible trade tape too.
+    if(Array.isArray(trades[company.s])&&trades[company.s].length&&$("trd"))$("trd").innerHTML=mTradeHistory(company);
+    drawMain();est()
+   }
   }else updateMarketOverview();
  }else if(tab==="fxtrade")fxUpd();
  else if(tab==="fxmkt"||tab==="fx")render();
