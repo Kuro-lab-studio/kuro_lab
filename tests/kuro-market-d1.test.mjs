@@ -477,6 +477,79 @@ test("legacy accounts with any existing market assets or history do not receive 
   });
 });
 
+test("market sell orders execute against resting buy orders and credit the seller", async () => {
+  await withAuthFetch(async () => {
+    const seller = {
+      user_id: USER_ID, cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 2, a: 100 } }),
+      wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const buyer = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 5000,
+      holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "bid-market-sell", side: "buy", sym: "KRTC", q: 2, lp: 120.5, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account: seller, accounts: [buyer] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "stock_trade", side: "sell", symbol: "KRTC", quantity: 2
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.ok, true);
+    assert.equal(result.marketExecution.filledQuantity, 2);
+    assert.equal(result.marketExecution.remainingQuantity, 0);
+    assert.equal(result.marketExecution.averagePrice, 120.5);
+    const updates = db.calls.filter(call => typeof call.sql === "string" &&
+      call.sql.includes("SET cash=?,holdings_json=?,wallets_json="));
+    assert.equal(updates.length, 2, "seller and buyer balances are both persisted");
+    const sellerWrite = updates[0];
+    const buyerWrite = updates[1];
+    assert.ok(Math.abs(sellerWrite.values[0] - 1240.759) < 0.000001);
+    assert.deepEqual(JSON.parse(sellerWrite.values[1]), {});
+    const sellerHistory = JSON.parse(sellerWrite.values[4]);
+    assert.equal(sellerHistory[0].side, "sell");
+    assert.equal(sellerHistory[0].q, 2);
+    assert.equal(sellerHistory[0].tradeType, "matched");
+    assert.ok(Math.abs(buyerWrite.values[0] - 4758.759) < 0.000001);
+    assert.equal(JSON.parse(buyerWrite.values[1]).KRTC.q, 2);
+    assert.equal(JSON.parse(buyerWrite.values[3]).length, 0);
+  });
+});
+
+test("limit sell orders match existing buy limits and persist the seller's remaining holding", async () => {
+  await withAuthFetch(async () => {
+    const seller = {
+      user_id: USER_ID, cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 5, a: 100 } }),
+      wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const buyer = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 5000,
+      holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "bid-limit-sell", side: "buy", sym: "KRTC", q: 2, lp: 121, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account: seller, accounts: [buyer, seller] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "place_limit_order", side: "sell", symbol: "KRTC", quantity: 2, limitPrice: 120
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.ok, true);
+    assert.equal(result.account.hold.KRTC.q, 3);
+    assert.equal(result.account.ord.length, 0);
+    assert.equal(result.account.hist[0].side, "sell");
+    assert.equal(result.account.hist[0].q, 2);
+    assert.equal(result.state.cos[0].p, 121);
+    assert.equal(result.state.cos[0].vol, STATE.cos[0].vol + 2);
+  });
+});
+
 test("market buys transfer already-issued shares from a seller without creating new shares", async () => {
   await withAuthFetch(async () => {
     const limitedState = {
