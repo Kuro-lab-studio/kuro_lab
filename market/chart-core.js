@@ -89,6 +89,31 @@
     return [...map.values()].sort((a, b) => a.t - b.t);
   }
 
+  function mergeTradeHistory(history, executions, maxPoints = 500) {
+    const rows = Array.isArray(history) ? history : [];
+    const seen = new Set();
+    const merged = [];
+    for (const point of rows) {
+      if (!Array.isArray(point)) continue;
+      const timestamp = Number(point[0]), price = Number(point[1]), volume = Math.max(0, Number(point[2]) || 0);
+      if (!(timestamp > 0 && Number.isFinite(timestamp) && price > 0 && Number.isFinite(price))) continue;
+      const key = timestamp + "|" + price + "|" + volume;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push([timestamp, price, volume]);
+    }
+    for (const item of Array.isArray(executions) ? executions : []) {
+      const timestamp = Number(item?.t), price = Number(item?.p), volume = Math.max(0, Number(item?.v) || 0);
+      if (!(timestamp > 0 && Number.isFinite(timestamp) && price > 0 && Number.isFinite(price))) continue;
+      const key = timestamp + "|" + price + "|" + volume;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push([timestamp, price, volume]);
+    }
+    const limit = Math.max(1, Math.min(5000, Math.floor(Number(maxPoints) || 500)));
+    return merged.sort((a, b) => a[0] - b[0]).slice(-limit);
+  }
+
   function aggregateBars(bars, range) {
     const buckets = new Map();
     for (const source of Array.isArray(bars) ? bars : []) {
@@ -188,6 +213,7 @@
     bucketStart,
     toOHLC,
     mergeLiveBars,
+    mergeTradeHistory,
     aggregateBars,
     visibleWindow,
     buildIndexSamples
