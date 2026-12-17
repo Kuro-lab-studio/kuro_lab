@@ -623,6 +623,9 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
   if (onlySymbol && !/^[A-Z0-9]{2,6}$/.test(onlySymbol)) {
     throw Object.assign(new Error("銘柄コードが正しくありません。"), { status: 400 });
   }
+  if (onlySymbol && !state.cos.some(company => String(company.s || "").toUpperCase() === onlySymbol)) {
+    throw Object.assign(new Error("対象銘柄が見つかりません。"), { status: 404 });
+  }
   const symbols = onlySymbol
     ? [onlySymbol]
     : state.cos.map(company => String(company.s || "").toUpperCase()).filter(Boolean);
@@ -3562,6 +3565,32 @@ export async function handleKuroMarketRequest(request, env) {
       if (new TextEncoder().encode(raw).byteLength > 100000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
       let body;
       try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
+      if (body.action === "run_call_auction") {
+        const symbol = String(body.symbol || "").trim().toUpperCase();
+        const sharedRow = await ensureSharedState(db);
+        const auctionResult = await executeCallAuction(db, sharedRow, symbol);
+        const latestRow = auctionResult.sharedRow || sharedRow;
+        if (auctionResult.changed) {
+          await adminAudit(db, auth.user.id, "run_call_auction", null, {
+            symbols: auctionResult.auctions.map(item => item.symbol),
+            executions: auctionResult.executions.length,
+            totalQuantity: auctionResult.executions.reduce((sum, item) => sum + item.quantity, 0)
+          });
+        }
+        const latestState = sharedStateForClient(latestRow);
+        const orderBook = await getClientOrderBook(db, latestState.state);
+        const shareInventory = await getClientShareInventory(db, latestState.state);
+        return json({
+          ok: true,
+          changed: auctionResult.changed,
+          auctions: auctionResult.auctions,
+          executions: auctionResult.executions,
+          ...latestState,
+          orderBook,
+          shareInventory,
+          source: "cloudflare-d1"
+        }, 200, origin);
+      }
       if (body.action === "reset_stock_prices") {
         const sharedRow = await ensureSharedState(db);
         const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
