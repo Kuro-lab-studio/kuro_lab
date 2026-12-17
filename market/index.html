@@ -785,7 +785,7 @@ async function go(side){
  el.style.color='var(--sub)';el.textContent='サーバーに注文を送信しています…';
  const result=await marketTradeAction({action:lim?'place_limit_order':'stock_trade',side,symbol:c.s,quantity:q,limitPrice:lim?lp:null,tradeType:'secondary'});
  if(result.error){el.style.color='var(--up)';el.textContent=result.error;return}
- el.style.color='var(--sub)';el.textContent=lim?(Number(cur()?.p)>0?'指値注文を受け付けました。':'指値注文を受け付けました。初回の売買成立を待っています。'):'成行注文が約定しました。';
+ el.style.color='var(--sub)';const execution=result.marketExecution;el.textContent=lim?(Number(result.state?.cos?.find(x=>x.s===c.s)?.p)>0?'指値注文を受け付けました。':'指値注文を受け付けました。初回の売買成立を待っています。'):execution?('約定 '+f(execution.filledQuantity,0)+'株／平均 '+f(execution.averagePrice)+' KCO'):'成行注文が約定しました。';
  refresh();
 }
 async function cancelOrd(id){
