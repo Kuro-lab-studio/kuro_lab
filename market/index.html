@@ -380,7 +380,7 @@ async function marketTradeAction(payload){
   buildTape();
  }
  save();
- return{account:data.account,state:data.state||null};
+ return{account:data.account,state:data.state||null,marketExecution:data.marketExecution||null};
 }
 
 let exchangeDirection='kc_to_kco',exchangeBusy=false,exchangeRequestId=null,exchangeLoadSequence=0;
@@ -1060,10 +1060,38 @@ async function go(side){
  if(!lim&&(!(Number(c?.p)>0)||!(Number(c?.o)>0))){el.style.color='var(--up)';el.textContent='初値未成立です。買い・売りの指値注文を出すと、最初の約定価格が初値になります。';return}
  if(!(q>0)){el.style.color='var(--up)';el.textContent='数量を1以上の整数で入力してください';return}
  if(lim&&!(lp>0)){el.style.color='var(--up)';el.textContent='指値価格を入力してください';return}
+ if(side==='sell'){
+  const held=Math.max(0,Math.floor(Number(S.hold?.[c.s]?.q)||0));
+  const reserved=(Array.isArray(S.ord)?S.ord:[]).reduce((sum,order)=>{
+   return String(order?.sym||'').toUpperCase()===c.s&&String(order?.side||'').toLowerCase()==='sell'
+    ?sum+Math.max(0,Math.floor(Number(order?.q)||0)):sum;
+  },0);
+  const available=Math.max(0,held-reserved);
+  if(q>available){el.style.color='var(--up)';el.textContent='売却可能株数を超えています。保有 '+f(held,0)+' 株／注文予約 '+f(reserved,0)+' 株／今回売却可能 '+f(available,0)+' 株です。';return}
+ }
  el.style.color='var(--sub)';el.textContent='サーバーに注文を送信しています…';
- const result=await marketTradeAction({action:lim?'place_limit_order':'stock_trade',side,symbol:c.s,quantity:q,limitPrice:lim?lp:null,tradeType:'secondary'});
+ let result;
+ try{
+  result=await marketTradeAction({action:lim?'place_limit_order':'stock_trade',side,symbol:c.s,quantity:q,limitPrice:lim?lp:null,tradeType:'secondary'});
+ }catch(error){
+  el.style.color='var(--up)';el.textContent=error?.message||'取引を送信できませんでした。';return;
+ }
  if(result.error){el.style.color='var(--up)';el.textContent=result.error;return}
- el.style.color='var(--sub)';const execution=result.marketExecution;el.textContent=lim?(Number(result.state?.cos?.find(x=>x.s===c.s)?.p)>0?'指値注文を受け付けました。':'指値注文を受け付けました。初回の売買成立を待っています。'):execution?('約定 '+f(execution.filledQuantity,0)+'株／平均 '+f(execution.averagePrice)+' KCO'):'成行注文が約定しました。';
+ el.style.color='var(--sub)';
+ const execution=result.marketExecution;
+ if(lim){
+  el.textContent=side==='sell'
+   ?'指値売り注文を処理しました。約定・未約定の結果は売買履歴と注文中一覧に反映されています。'
+   :'指値買い注文を処理しました。約定・未約定の結果は売買履歴と注文中一覧に反映されています。';
+ }else if(execution){
+  const filled=Math.max(0,Math.floor(Number(execution.filledQuantity)||0));
+  const remaining=Math.max(0,Math.floor(Number(execution.remainingQuantity)||0));
+  const label=side==='sell'?'売却':'購入';
+  el.textContent=label+'約定 '+f(filled,0)+'株／平均 '+f(execution.averagePrice)+' KCO'+
+   (remaining>0?'／未約定 '+f(remaining,0)+' 株（成行注文の残りは失効）':'');
+ }else{
+  el.textContent='成行注文を処理しました。売買履歴を確認してください。';
+ }
  refresh();
 }
 async function editOrd(id){
