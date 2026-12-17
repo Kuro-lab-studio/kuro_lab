@@ -292,11 +292,11 @@ let exchangeDirection='kc_to_kco',exchangeBusy=false,exchangeRequestId=null;
 function setExchangeDirection(value){exchangeDirection=value;exchangeRequestId=null;updateExchangePreview()}
 function updateExchangePreview(){
  const amount=Math.floor(Number($('ex_amount')?.value)||0),out=$('ex_receive');
- if(out)out.textContent=amount>0?(exchangeDirection==='kc_to_kco'?f(amount*100,0)+' KCO':f(amount,0)+' KC'):'—';
+ if(out)out.textContent=amount>0?(exchangeDirection==='kc_to_kco'?f(amount*100,0)+' KCO':f(amount,0)+' ポイント'):'—';
 }
 function exchangeRows(items){
  if(!Array.isArray(items)||!items.length)return '<tr><td colspan="4" class="note">交換履歴はありません。</td></tr>';
- return items.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString('ja-JP'))+'</td><td>'+ (x.direction==='kc_to_kco'?'KC → KCO':'KCO → KC')+'</td><td class="num">'+f(x.kc_amount,0)+' KC / '+f(x.kco_amount,0)+' KCO</td><td>'+(x.status==='completed'?'完了':x.status==='failed'?'失敗':'処理中')+'</td></tr>').join('');
+ return items.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString('ja-JP'))+'</td><td>'+ (x.direction==='kc_to_kco'?'ポイント → KCO':'KCO → ポイント')+'</td><td class="num">'+f(x.kc_amount,0)+' ポイント / '+f(x.kco_amount,0)+' KCO</td><td>'+(x.status==='completed'?'完了':x.status==='failed'?'失敗':'処理中')+'</td></tr>').join('');
 }
 async function loadExchangeView(){
  const token=await marketAccessToken();
@@ -305,8 +305,10 @@ async function loadExchangeView(){
   const response=await fetch('/api/kuro-market/exchange',{headers:{Accept:'application/json',Authorization:'Bearer '+token},cache:'no-store'});
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data?.ok)throw new Error(data?.error||'交換情報を読み込めませんでした。');
+  const pointBalance=Number(data.pointBalance??data.kcBalance);
+  if(!Number.isSafeInteger(pointBalance)||pointBalance<0)throw new Error('Supabaseポイント残高を確認できませんでした。');
   if(tab!=='exchange')return;
-  $('ex_kc_balance').textContent=f(data.kcBalance,0)+' KC';
+  $('ex_kc_balance').textContent=f(pointBalance,0)+' ポイント';
   $('ex_kco_balance').textContent=f(data.kcoBalance,0)+' KCO';
   $('ex_history').innerHTML=exchangeRows(data.history);
   updateExchangePreview();
@@ -315,7 +317,7 @@ async function loadExchangeView(){
 async function executeExchange(){
  if(exchangeBusy)return;
  const amount=Math.floor(Number($('ex_amount')?.value)||0),message=$('ex_message'),button=$('ex_submit');
- if(!Number.isSafeInteger(amount)||amount<1||amount>100000){message.textContent='1〜100,000 KCの範囲で入力してください。';return}
+ if(!Number.isSafeInteger(amount)||amount<1||amount>100000){message.textContent='1〜100,000ポイント換算の範囲で入力してください。';return}
  const token=await marketAccessToken();
  if(!token){message.textContent='交換にはKURO共通アカウントへのログインが必要です。';return}
  if(!exchangeRequestId)exchangeRequestId=crypto.randomUUID();
@@ -323,13 +325,14 @@ async function executeExchange(){
  try{
   const response=await fetch('/api/kuro-market/exchange',{method:'POST',credentials:'same-origin',cache:'no-store',
    headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
-   body:JSON.stringify({exchangeId:exchangeRequestId,direction:exchangeDirection,kcAmount:amount})});
+   body:JSON.stringify({exchangeId:exchangeRequestId,direction:exchangeDirection,pointsAmount:amount})});
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data?.ok){if(response.status>=400&&response.status<500)exchangeRequestId=null;throw new Error(data?.error||'交換を完了できませんでした。');}
   exchangeRequestId=null;
   applyMarketAccount(data.account);
   $('cash').textContent=f(S.cash)+' KCO';
-  message.textContent=f(data.kcAmount,0)+' KC と '+f(data.kcoAmount,0)+' KCO の交換が完了しました。';
+  const points=Number(data.pointsAmount??data.kcAmount??amount);
+  message.textContent=f(points,0)+' ポイント換算で '+f(data.kcoAmount,0)+' KCO の交換が完了しました。';
   await loadExchangeView();
  }catch(error){message.textContent=(error?.message||'交換処理に失敗しました。')+' 未完了の場合は再読み込み時に確認されます。'}
  finally{exchangeBusy=false;if(button)button.disabled=false}
@@ -645,7 +648,7 @@ home(){return`<div class="grid g3" id="hk">${homeKpi()}</div>
  <div class="card"><h2>騰落ランキング</h2><div id="hm">${homeMov()}</div></div></div>
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>市場一覧</h2><div class="scroll"><table>${mhead}<tbody id="hl">${mrows(S.cos)}</tbody></table></div></div>
  <div class="card news"><h2><span>経済ニュース</span><a class="market-news-more" href="/market/news.html">すべて見る →</a></h2><div id="marketNewsList" class="market-news-list"><div class="market-news-empty">ニュースを読み込んでいます…</div></div></div></div>
- <p class="note">KURO COIN（KC）とKCOは「ポイント交換」から交換できます。レート：1 KC = 100 KCO。</p>`},
+ <p class="note">KURO COIN（KC）とKCOは「ポイント交換」から交換できます。レート：1 ポイント = 100 KCO。</p>`},
 market(){const c=cur();if(!c)return'<div class="card body">銘柄がありません。現在、表示できる銘柄はありません。</div>';
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
  return`<div class="grid g2"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
@@ -704,17 +707,17 @@ hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td 
 Object.assign(views,{
 exchange(){return `<div class="grid g2">
  <div class="card"><h2>KUROポイント交換</h2><div class="body">
-  <p class="note">KURO COIN（KC）とKURO MARKET（KCO）を交換できます。</p>
+  <p class="note">KUROLABポイント（KC）とKURO MARKETコイン（KCO）を交換できます。</p>
   <div class="grid g2">
-   <div class="card kpi body"><small>KURO COIN</small><div class="big num" id="ex_kc_balance">読み込み中…</div><small>共通ポイント</small></div>
-   <div class="card kpi body"><small>KURO MARKET</small><div class="big num" id="ex_kco_balance">${f(S.cash,0)}</div><small>KCO 現金残高</small></div>
+   <div class="card kpi body"><small>KUROLABポイント</small><div class="big num" id="ex_kc_balance">読み込み中…</div><small>Supabase管理</small></div>
+   <div class="card kpi body"><small>KURO MARKETコイン</small><div class="big num" id="ex_kco_balance">${f(S.cash,0)}</div><small>KCO・Turso管理</small></div>
   </div>
   <label for="ex_direction">交換方向</label>
   <select id="ex_direction" onchange="setExchangeDirection(this.value)">
-   <option value="kc_to_kco" ${exchangeDirection==='kc_to_kco'?'selected':''}>KC → KCO（ポイントをKCOへ）</option>
-   <option value="kco_to_kc" ${exchangeDirection==='kco_to_kc'?'selected':''}>KCO → KC（KCOをポイントへ）</option>
+   <option value="kc_to_kco" ${exchangeDirection==='kc_to_kco'?'selected':''}>ポイント → KCO（ポイントをコインへ）</option>
+   <option value="kco_to_kc" ${exchangeDirection==='kco_to_kc'?'selected':''}>KCO → ポイント（コインをポイントへ）</option>
   </select>
-  <label for="ex_amount">交換数量（KC換算）</label>
+  <label for="ex_amount">交換数量（ポイント換算）</label>
   <input id="ex_amount" type="number" min="1" max="100000" step="1" value="1" oninput="updateExchangePreview()">
   <div class="est"><span>交換レート</span><span class="num">1 KC = 100 KCO</span></div>
   <div class="est"><span>交換後の受取額</span><span class="num" id="ex_receive">100 KCO</span></div>

@@ -1281,25 +1281,28 @@ async function handle(req: Request) {
   }
   // KURO COIN is account-wide and does not depend on a particular game ID or ranking flag.
   if (action === "coin_summary") {
-    await getUser(req);
-    const authorization = req.headers.get("Authorization") || "";
-    let upstream: Response;
-    try {
-      upstream = await fetch("https://kurolab.cc.cd/api/kuro-d1/coin-summary", {
-        headers: { "Authorization": authorization, "Accept": "application/json" },
-        signal: AbortSignal.timeout(10000)
-      });
-    } catch (_) {
-      throw new HttpError(503, "CloudflareからKURO COIN情報を取得できませんでした。");
+    const user = await getUser(req);
+    const [balanceResult, ledgerResult] = await Promise.all([
+      admin.from("kurolab_point_balances")
+        .select("balance,updated_at")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+      admin.from("kurolab_point_ledger")
+        .select("id,amount,balance_after,transaction_type,description,created_at")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(20)
+    ]);
+    if (balanceResult.error || ledgerResult.error) {
+      console.error("[kurogames-online] Supabase point summary failed", balanceResult.error, ledgerResult.error);
+      throw new HttpError(503, "KUROLABポイント情報を取得できませんでした。");
     }
-    const result = await upstream.json().catch(() => ({}));
-    if (!upstream.ok) throw new HttpError(upstream.status >= 500 ? 503 : upstream.status, result?.error || "KURO COINの残高を取得できませんでした。");
     return reply(200, {
       currency: "KC",
-      balance: Number(result.balance) || 0,
-      updatedAt: result.updatedAt || null,
-      transactions: Array.isArray(result.transactions) ? result.transactions : [],
-      source: "cloudflare-d1"
+      balance: Number(balanceResult.data?.balance ?? 0),
+      updatedAt: balanceResult.data?.updated_at ?? null,
+      transactions: ledgerResult.data ?? [],
+      source: "supabase"
     });
   }
 

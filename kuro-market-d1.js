@@ -2435,6 +2435,7 @@ export async function handleKuroMarketScheduledNews(env, { periodic = false } = 
 
 
 const MARKET_EXCHANGE_RATE = 100;
+
 async function ensureMarketExchangeSchema(db) {
   await db.prepare(`
     CREATE TABLE IF NOT EXISTS market_currency_exchanges (
@@ -2449,62 +2450,79 @@ async function ensureMarketExchangeSchema(db) {
     )
   `).run();
 }
-async function ensureKcExchangeWriteAccess(db, token, userId) {
-  const control = await db.prepare(
-    "SELECT d1_write_authority FROM __kuro_economy_mirror_control WHERE id=1"
-  ).first();
-  if (Number(control?.d1_write_authority || 0) !== 1) {
-    throw Object.assign(new Error("KURO COINの書き込み準備中です。時間をおいて再度お試しください。"), { status: 503 });
+
+function requireMarketTursoDb(db) {
+  if (!db?.marketAccounts?.get || !db?.marketAccounts?.prepareUpdate) {
+    throw Object.assign(
+      new Error("KURO MARKETのTurso接続が確認できません。交換は安全のため停止しました。"),
+      { status: 503 }
+    );
   }
-  const suspension = await readOwnAccountSuspension(token, userId);
-  if (suspension) throw Object.assign(new Error("このアカウントは一時停止中のため、ポイント交換を利用できません。"), { status: 403 });
 }
-async function readExchangeLedger(db, exchangeId, userId, expectedAmount) {
-  const row = await db.prepare(
-    "SELECT id,user_id,amount,transaction_type FROM kuro_coin_ledger WHERE id=? LIMIT 1"
-  ).bind(exchangeId).first();
-  if (!row) return false;
-  if (row.user_id !== userId || Number(row.amount) !== expectedAmount || row.transaction_type !== "market_exchange") {
-    throw Object.assign(new Error("交換履歴IDが既存の取引と重複しています。"), { status: 409 });
-  }
-  return true;
-}
-async function writeExchangeCoinLedger(db, exchange, userId, amount) {
-  if (await readExchangeLedger(db, exchange.id, userId, amount)) return;
-  const now = new Date().toISOString();
-  const description = exchange.direction === "kc_to_kco"
-    ? "KURO MARKET交換（KCからKCO）"
-    : "KURO MARKET交換（KCOからKC）";
+
+async function callKuroMarketPoints(token, body) {
+  let response;
   try {
-    const results = await db.batch([
-      db.prepare("INSERT OR IGNORE INTO kuro_coin_balances(user_id,balance,updated_at) VALUES(?,0,?)").bind(userId, now),
-      db.prepare("UPDATE kuro_coin_balances SET balance=balance+?,updated_at=? WHERE user_id=? AND balance+? >= 0")
-        .bind(amount, now, userId, amount),
-      db.prepare(
-        "INSERT INTO kuro_coin_ledger(id,user_id,amount,balance_after,transaction_type,description,metadata,created_at) " +
-        "SELECT ?,user_id,?,balance,'market_exchange',?,?,? FROM kuro_coin_balances WHERE user_id=? AND changes()=1"
-      ).bind(exchange.id, amount, description, JSON.stringify({
-        source: "kuro_market", exchangeId: exchange.id, direction: exchange.direction,
-        kcAmount: exchange.kc_amount, kcoAmount: exchange.kco_amount, rate: MARKET_EXCHANGE_RATE
-      }), now, userId)
-    ]);
-    if (Number(results?.[1]?.meta?.changes || 0) !== 1) {
-      throw Object.assign(new Error(amount < 0 ? "KURO COIN残高が不足しています。" : "KURO COIN残高を更新できませんでした。"), { status: amount < 0 ? 400 : 503 });
-    }
-  } catch (error) {
-    if (await readExchangeLedger(db, exchange.id, userId, amount)) return;
-    throw error;
+    response = await fetch(SUPABASE_URL + "/functions/v1/kuro-market-points", {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Origin: "https://kurolab.cc.cd"
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12000)
+    });
+  } catch (_) {
+    throw Object.assign(new Error("Supabaseポイントサービスに接続できません。"), { status: 503 });
   }
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result || result.ok !== true) {
+    const status = response.status >= 400 && response.status < 500 ? response.status : 503;
+    throw Object.assign(
+      new Error(String(result?.error || "KUROLABポイントを処理できませんでした。")),
+      { status, code: String(result?.code || "") }
+    );
+  }
+  return result;
 }
-async function processMarketExchange(db, kcDb, exchange) {
+
+async function getKuroMarketPointsSummary(token) {
+  return await callKuroMarketPoints(token, { action: "summary" });
+}
+
+async function applyKuroMarketPointExchange(token, exchange) {
+  const direction = String(exchange.direction || "");
+  const amount = Number(exchange.kc_amount);
+  return await callKuroMarketPoints(token, {
+    action: "apply_exchange",
+    exchangeId: String(exchange.id),
+    direction,
+    pointsAmount: amount
+  });
+}
+
+async function processMarketExchange(db, token, exchange) {
   const userId = exchange.user_id;
   if (exchange.status === "completed") return exchange;
-  if (exchange.status === "failed") throw Object.assign(new Error("この交換は失敗済みです。新しい交換IDを使用してください。"), { status: 409 });
+  if (exchange.status === "failed") {
+    throw Object.assign(new Error("この交換は失敗済みです。新しい交換IDで再度お試しください。"), { status: 409 });
+  }
+
   if (exchange.direction === "kc_to_kco") {
-    await writeExchangeCoinLedger(kcDb, exchange, userId, -Number(exchange.kc_amount));
+    // Supabase applies the point debit atomically and deduplicates by exchange ID.
+    // If the Turso write fails after this step, a retry safely reuses the same point ledger row.
+    await applyKuroMarketPointExchange(token, exchange);
+
     const now = new Date().toISOString();
     const account = await ensureUserAccount(db, userId);
-    const nextAccount = { ...account, cash: Number(account.cash) + Number(exchange.kco_amount), updated_at: now };
+    const nextAccount = {
+      ...account,
+      cash: Number(account.cash) + Number(exchange.kco_amount),
+      updated_at: now
+    };
     const accountUpdate = await marketAccountPrepareUpdate(db, nextAccount, Number(account.version));
     const result = await guardedBatch(db, [
       db.prepare(
@@ -2512,9 +2530,12 @@ async function processMarketExchange(db, kcDb, exchange) {
       ).bind(now, exchange.id),
       accountUpdate
     ]);
-    if (Number(result?.[0]?.meta?.changes || 0) !== 1 || Number(result?.[1]?.meta?.changes || 0) !== 1) {
+    if (Number(result?.[0]?.meta?.changes || 0) !== 1 ||
+        Number(result?.[1]?.meta?.changes || 0) !== 1) {
       const latest = await db.prepare("SELECT * FROM market_currency_exchanges WHERE id=?").bind(exchange.id).first();
-      if (latest?.status !== "completed") throw Object.assign(new Error("交換の反映が保留されています。画面を再読み込みすると自動で再開します。"), { status: 503 });
+      if (latest?.status !== "completed") {
+        throw Object.assign(new Error("ポイント引き落とし後のKCO反映が保留されています。再読み込みで安全に再開します。"), { status: 503 });
+      }
       return latest;
     }
   } else {
@@ -2524,7 +2545,11 @@ async function processMarketExchange(db, kcDb, exchange) {
         throw Object.assign(new Error("KCO残高が不足しています。"), { status: 400 });
       }
       const now = new Date().toISOString();
-      const nextAccount = { ...account, cash: Number(account.cash) - Number(exchange.kco_amount), updated_at: now };
+      const nextAccount = {
+        ...account,
+        cash: Number(account.cash) - Number(exchange.kco_amount),
+        updated_at: now
+      };
       const accountUpdate = await marketAccountPrepareUpdate(db, nextAccount, Number(account.version));
       const result = await guardedBatch(db, [
         db.prepare(
@@ -2532,88 +2557,147 @@ async function processMarketExchange(db, kcDb, exchange) {
         ).bind(now, exchange.id),
         accountUpdate
       ]);
-      if (Number(result?.[0]?.meta?.changes || 0) !== 1 || Number(result?.[1]?.meta?.changes || 0) !== 1) {
+      if (Number(result?.[0]?.meta?.changes || 0) !== 1 ||
+          Number(result?.[1]?.meta?.changes || 0) !== 1) {
         const latest = await db.prepare("SELECT * FROM market_currency_exchanges WHERE id=?").bind(exchange.id).first();
-        if (latest?.status === "pending") throw Object.assign(new Error("KCO残高が同時に更新されました。再読み込みして再試行してください。"), { status: 409 });
+        if (latest?.status === "pending") {
+          throw Object.assign(new Error("KCO残高が同時に更新されました。再読み込みして再試行してください。"), { status: 409 });
+        }
         exchange = latest || exchange;
       } else {
         exchange = { ...exchange, status: "kco_debited" };
       }
     }
-    await writeExchangeCoinLedger(kcDb, exchange, userId, Number(exchange.kc_amount));
+
+    // The Turso debit is committed before Supabase credits points. This status
+    // is recoverable, and the Supabase exchange ID prevents duplicate credits.
+    await applyKuroMarketPointExchange(token, exchange);
     await db.prepare(
       "UPDATE market_currency_exchanges SET status='completed',updated_at=? WHERE id=? AND status='kco_debited'"
     ).bind(new Date().toISOString(), exchange.id).run();
   }
-  return await db.prepare("SELECT * FROM market_currency_exchanges WHERE id=? LIMIT 1").bind(exchange.id).first();
+
+  return await db.prepare(
+    "SELECT * FROM market_currency_exchanges WHERE id=? LIMIT 1"
+  ).bind(exchange.id).first();
 }
+
 async function handleMarketExchangeRequest(request, env, db, origin) {
   const auth = await authenticate(request, env);
-  const kcDb = env?.KURO_STORE_DB;
-  if (!kcDb) throw Object.assign(new Error("KURO COINデータベースに接続できません。"), { status: 503 });
+  requireMarketTursoDb(db);
   await ensureMarketExchangeSchema(db);
-  await ensureKcExchangeWriteAccess(kcDb, auth.token, auth.user.id);
+
   if (request.method === "GET") {
     const pending = await getAll(db.prepare(
       "SELECT * FROM market_currency_exchanges WHERE user_id=? AND status IN ('pending','kco_debited') ORDER BY created_at ASC LIMIT 20"
     ).bind(auth.user.id));
     for (const item of pending) {
-      try { await processMarketExchange(db, kcDb, item); }
-      catch (error) {
-        if (Number(error?.status) === 400) await db.prepare("UPDATE market_currency_exchanges SET status='failed',updated_at=? WHERE id=? AND status IN ('pending','kco_debited')").bind(new Date().toISOString(), item.id).run();
-        else throw error;
+      try {
+        await processMarketExchange(db, auth.token, item);
+      } catch (error) {
+        if (Number(error?.status) === 400 && item.status === "pending") {
+          await db.prepare(
+            "UPDATE market_currency_exchanges SET status='failed',updated_at=? WHERE id=? AND status='pending'"
+          ).bind(new Date().toISOString(), item.id).run();
+        } else {
+          throw error;
+        }
       }
     }
-    const [balance, history, account] = await Promise.all([
-      kcDb.prepare("SELECT balance FROM kuro_coin_balances WHERE user_id=? LIMIT 1").bind(auth.user.id).first(),
-      getAll(db.prepare("SELECT id,direction,kc_amount,kco_amount,status,created_at,updated_at FROM market_currency_exchanges WHERE user_id=? ORDER BY created_at DESC LIMIT 30").bind(auth.user.id)),
+
+    const [points, history, account] = await Promise.all([
+      getKuroMarketPointsSummary(auth.token),
+      getAll(db.prepare(
+        "SELECT id,direction,kc_amount,kco_amount,status,created_at,updated_at FROM market_currency_exchanges WHERE user_id=? ORDER BY created_at DESC LIMIT 30"
+      ).bind(auth.user.id)),
       marketAccountGet(db, auth.user.id)
     ]);
-    return json({ ok: true, rate: MARKET_EXCHANGE_RATE, kcBalance: Number(balance?.balance || 0), kcoBalance: Number(account?.cash || 0), history }, 200, origin);
+    const pointBalance = Number(points.balance);
+    if (!Number.isSafeInteger(pointBalance) || pointBalance < 0) {
+      throw Object.assign(new Error("Supabaseポイント残高の形式が正しくありません。"), { status: 503 });
+    }
+    return json({
+      ok: true,
+      rate: MARKET_EXCHANGE_RATE,
+      pointBalance,
+      kcBalance: pointBalance,
+      kcoBalance: Number(account?.cash || 0),
+      history,
+      source: "supabase+turso"
+    }, 200, origin);
   }
+
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
   const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > 4000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
+  if (new TextEncoder().encode(raw).byteLength > 4000) {
+    throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
+  }
   let body;
-  try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
+  try {
+    body = raw ? JSON.parse(raw) : {};
+  } catch (_) {
+    throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 });
+  }
+
   const id = String(body.exchangeId || "");
   const direction = String(body.direction || "");
-  const amount = Number(body.kcAmount);
-  if (!UUID_RE.test(id) || !["kc_to_kco","kco_to_kc"].includes(direction) ||
+  const amount = Number(body.pointsAmount ?? body.kcAmount);
+  if (!UUID_RE.test(id) || !["kc_to_kco", "kco_to_kc"].includes(direction) ||
       !Number.isSafeInteger(amount) || amount < 1 || amount > 100000) {
-    throw Object.assign(new Error("交換方向またはKC数量を確認してください（1〜100,000 KC）。"), { status: 400 });
+    throw Object.assign(new Error("交換方向またはポイント数量を確認してください（1〜100,000ポイント）。"), { status: 400 });
   }
+
   const kcoAmount = amount * MARKET_EXCHANGE_RATE;
   const now = new Date().toISOString();
   await db.prepare(
     "INSERT OR IGNORE INTO market_currency_exchanges(id,user_id,direction,kc_amount,kco_amount,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending',?,?)"
   ).bind(id, auth.user.id, direction, amount, kcoAmount, now, now).run();
-  let exchange = await db.prepare("SELECT * FROM market_currency_exchanges WHERE id=? LIMIT 1").bind(id).first();
+
+  let exchange = await db.prepare(
+    "SELECT * FROM market_currency_exchanges WHERE id=? LIMIT 1"
+  ).bind(id).first();
   if (!exchange || exchange.user_id !== auth.user.id || exchange.direction !== direction ||
       Number(exchange.kc_amount) !== amount || Number(exchange.kco_amount) !== kcoAmount) {
     throw Object.assign(new Error("交換IDが別の取引に使用されています。"), { status: 409 });
   }
   if (exchange.status === "failed") {
-    throw Object.assign(new Error("この交換は残高不足で失敗しました。数量を確認して新しい交換として実行してください。"), { status: 409 });
+    throw Object.assign(new Error("この交換は失敗済みです。数量と残高を確認して新しい交換として実行してください。"), { status: 409 });
   }
+
   try {
-    exchange = await processMarketExchange(db, kcDb, exchange);
+    exchange = await processMarketExchange(db, auth.token, exchange);
   } catch (error) {
-    if (Number(error?.status) === 400) {
-      await db.prepare("UPDATE market_currency_exchanges SET status='failed',updated_at=? WHERE id=? AND status IN ('pending','kco_debited')").bind(new Date().toISOString(), id).run();
+    if (Number(error?.status) === 400 && exchange.status === "pending") {
+      await db.prepare(
+        "UPDATE market_currency_exchanges SET status='failed',updated_at=? WHERE id=? AND status='pending'"
+      ).bind(new Date().toISOString(), id).run();
     }
     throw error;
   }
-  const [balance, account] = await Promise.all([
-    kcDb.prepare("SELECT balance FROM kuro_coin_balances WHERE user_id=? LIMIT 1").bind(auth.user.id).first(),
+
+  const [points, account] = await Promise.all([
+    getKuroMarketPointsSummary(auth.token),
     marketAccountGet(db, auth.user.id)
   ]);
+  const pointBalance = Number(points.balance);
+  if (!Number.isSafeInteger(pointBalance) || pointBalance < 0) {
+    throw Object.assign(new Error("Supabaseポイント残高の形式が正しくありません。"), { status: 503 });
+  }
+
   return json({
-    ok: exchange?.status === "completed", exchangeId: id, status: exchange?.status,
-    direction, kcAmount: amount, kcoAmount,
-    kcBalance: Number(balance?.balance || 0),
+    ok: exchange?.status === "completed",
+    exchangeId: id,
+    status: exchange?.status,
+    direction,
+    kcAmount: amount,
+    pointsAmount: amount,
+    kcoAmount,
+    pointBalance,
+    kcBalance: pointBalance,
+    kcoBalance: Number(account?.cash || 0),
     account: account ? safeAccountForClient(account) : null,
-    rate: MARKET_EXCHANGE_RATE, source: "cloudflare-d1"
+    rate: MARKET_EXCHANGE_RATE,
+    source: "supabase+turso"
   }, exchange?.status === "completed" ? 200 : 503, origin);
 }
 

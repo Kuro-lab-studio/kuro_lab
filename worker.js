@@ -245,6 +245,7 @@ const ALLOWED_PREFIXES = ["/rest/v1/", "/auth/v1/", "/storage/v1/"];
 const ALLOWED_FUNCTIONS = new Set([
   "/functions/v1/admin-console",
   "/functions/v1/kurogames-online",
+  "/functions/v1/kuro-market-points",
   "/functions/v1/username-auth",
   "/functions/v1/kurogames-activity",
   "/functions/v1/kurogames-store",

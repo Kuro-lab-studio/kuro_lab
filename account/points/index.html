@@ -13,18 +13,70 @@ function empty(msg){history.replaceChildren();const n=document.createElement("di
 function setStatus(msg){status.textContent=msg||"";}
 if(!window.supabase||typeof window.supabase.createClient!=="function"){balance.textContent="—";empty("認証システムを読み込めませんでした。");setStatus("再読み込みしてください。");return;}
 const db=window.supabase.createClient(SUPABASE_URL,KEY,{global:{fetch:relay},auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:true}});
-async function load(){balance.textContent="読み込み中…";empty("履歴を読み込んでいます…");login.hidden=true;try{const auth=await db.auth.getSession();const user=auth.data?.session?.user;if(auth.error||!user||user.is_anonymous){balance.textContent="—";empty("ログインするとポイント履歴を確認できます。");login.hidden=false;setStatus("ログインしてください。");return;}const sessionResult=await db.auth.getSession();const session=sessionResult.data?.session;if(!session?.access_token)throw new Error("ログインセッションを取得できませんでした。再ログインしてください。");let data=null;try{
-const d1=await fetch("/api/kuro-d1/coin-summary",{method:"GET",credentials:"same-origin",cache:"no-store",headers:{accept:"application/json",Authorization:"Bearer "+session.access_token}});
-const payload=await d1.json().catch(()=>null);
-if(!d1.ok||!payload||!Array.isArray(payload.transactions)||typeof payload.balance!=="number")throw new Error(payload&&payload.error||"D1からポイント情報を取得できませんでした。");
-data=payload;
-}catch(d1Error){
-console.warn("KURO D1 coin summary fallback:",d1Error);
-const result=await db.functions.invoke("kurogames-online",{body:{action:"coin_summary"},headers:{Authorization:"Bearer "+session.access_token}});
-if(result.error){let detail=result.error.message||"ポイント情報の取得に失敗しました。";let response=result.error.context;let responseStatus=response&&response.status;try{if(response&&typeof response.clone==="function"){const copy=response.clone();const payload=await copy.json();detail=payload?.error||payload?.message||detail;console.error("KURO points coin_summary Edge Function response",{status:responseStatus,payload});}else console.error("KURO points coin_summary Edge Function failed",result.error);}catch(parseError){try{const copy=response.clone();const text=await copy.text();console.error("KURO points coin_summary Edge Function response",{status:responseStatus,text});if(text)detail=text;}catch(_){console.error("KURO points coin_summary Edge Function failed",result.error);}}throw new Error((responseStatus?"HTTP "+responseStatus+" — ":"")+detail);}
-data=result.data;
+async function load(){
+ balance.textContent="読み込み中…";
+ empty("履歴を読み込んでいます…");
+ login.hidden=true;
+ try{
+  const auth=await db.auth.getSession();
+  const user=auth.data?.session?.user;
+  if(auth.error||!user||user.is_anonymous){
+   balance.textContent="—";
+   empty("ログインするとポイント履歴を確認できます。");
+   login.hidden=false;
+   setStatus("ログインしてください。");
+   return;
+  }
+  const session=auth.data?.session;
+  if(!session?.access_token)throw new Error("ログインセッションを取得できませんでした。再ログインしてください。");
+  const result=await db.functions.invoke("kuro-market-points",{
+   body:{action:"summary"},
+   headers:{Authorization:"Bearer "+session.access_token}
+  });
+  if(result.error){
+   let detail=result.error.message||"ポイント情報の取得に失敗しました。";
+   const response=result.error.context;
+   try{
+    if(response&&typeof response.clone==="function"){
+     const payload=await response.clone().json();
+     detail=payload?.error||payload?.message||detail;
+    }
+   }catch(_){}
+   throw new Error(detail);
+  }
+  const data=result.data;
+  if(!data||data.ok!==true||!Number.isSafeInteger(Number(data.balance))||Number(data.balance)<0||!Array.isArray(data.transactions)){
+   throw new Error(data?.error||"Supabaseポイント情報を取得できませんでした。");
+  }
+  balance.textContent=Number(data.balance).toLocaleString("ja-JP")+" ポイント";
+  const transactions=data.transactions;
+  history.replaceChildren();
+  if(!transactions.length){
+   empty("ポイントの獲得・使用履歴はまだありません。");
+  }else{
+   transactions.forEach(item=>{
+    const row=document.createElement("div");
+    row.className="row";
+    const copy=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("small");
+    title.textContent=String(item.description||"ポイント");
+    const date=item.created_at?new Date(item.created_at):null;
+    meta.textContent=date&&!Number.isNaN(date.getTime())?new Intl.DateTimeFormat("ja-JP",{dateStyle:"medium",timeStyle:"short"}).format(date):"日時不明";
+    copy.append(title,meta);
+    const amount=document.createElement("span"),value=Number(item.amount)||0;
+    amount.className="amount "+(value>=0?"positive":"negative");
+    amount.textContent=(value>0?"+":"")+value.toLocaleString("ja-JP")+" ポイント";
+    row.append(copy,amount);
+    history.appendChild(row);
+   });
+  }
+  setStatus("Supabaseのポイント残高と履歴を表示しています。");
+ }catch(error){
+  console.error("KURO points history load failed",error);
+  balance.textContent="—";
+  empty(error&&error.message||"ポイント履歴を読み込めませんでした。");
+  setStatus("取得できませんでした。再読み込みしてください。");
+ }
 }
-if(!data||data.error)throw new Error(data&&data.error||"ポイント情報を取得できませんでした。");balance.textContent=Math.max(0,Number(data.balance)||0).toLocaleString("ja-JP")+" KC";const transactions=Array.isArray(data.transactions)?data.transactions:[];history.replaceChildren();if(!transactions.length){empty("まだポイントの獲得・使用履歴がありません。ゲームをプレイすると記録されます。");}else transactions.forEach(item=>{const row=document.createElement("div");row.className="row";const copy=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("small");title.textContent=String(item.description||"ポイント");const date=item.created_at?new Date(item.created_at):null;meta.textContent=(date&&!Number.isNaN(date.getTime())?new Intl.DateTimeFormat("ja-JP",{dateStyle:"medium",timeStyle:"short"}).format(date):"日時不明")+(item.source_mode?" · "+String(item.source_mode):"");copy.append(title,meta);const amount=document.createElement("span"),value=Number(item.amount)||0;amount.className="amount "+(value>=0?"positive":"negative");amount.textContent=(value>0?"+":"")+value.toLocaleString("ja-JP")+" KC";row.append(copy,amount);history.appendChild(row);});setStatus("ポイント残高と履歴を表示しています。");}catch(error){console.error("KURO points history load failed",error);balance.textContent="—";empty(error&&error.message||"ポイント履歴を読み込めませんでした。");setStatus("取得できませんでした。再読み込みしてください。");}}
 db.auth.onAuthStateChange(()=>setTimeout(load,0));load();
 })();
 </script></body></html>
