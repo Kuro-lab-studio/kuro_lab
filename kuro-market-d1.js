@@ -15,6 +15,114 @@ const DEFAULT_FX = [];
 const REMOVED_COMPANY_SYMBOLS = new Set(["KREN", "KRMT"]);
 const DEFAULT_COMPANIES = [];
 
+const MARKET_PRICE_BAR_RETENTION = Object.freeze({
+  1000: 60 * 60 * 1000,
+  5000: 6 * 60 * 60 * 1000,
+  15000: 24 * 60 * 60 * 1000,
+  60000: 24 * 60 * 60 * 1000,
+  300000: 5 * 24 * 60 * 60 * 1000,
+  900000: 7 * 24 * 60 * 60 * 1000,
+  3600000: 30 * 24 * 60 * 60 * 1000,
+  14400000: 90 * 24 * 60 * 60 * 1000,
+  86400000: 365 * 24 * 60 * 60 * 1000,
+  604800000: 365 * 24 * 60 * 60 * 1000
+});
+function marketPriceBarBucket(timestamp, interval) {
+  const time = Number(timestamp), size = Number(interval);
+  if (!(time > 0 && size > 0 && Number.isFinite(time) && Number.isFinite(size))) return NaN;
+  const day = 24 * 60 * 60 * 1000, offset = 9 * 60 * 60 * 1000;
+  if (size === day) return Math.floor((time + offset) / day) * day - offset;
+  if (size === 7 * day) {
+    const date = new Date(time + offset);
+    const mondayOffset = (date.getUTCDay() + 6) % 7;
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCDate(date.getUTCDate() - mondayOffset);
+    return date.getTime() - offset;
+  }
+  return Math.floor(time / size) * size;
+}
+function upsertMarketPriceBar(symbolBars, interval, timestamp, price, volume) {
+  const size = Number(interval), time = Number(timestamp), quote = Number(price);
+  if (!(size > 0 && time > 0 && quote > 0) ||
+      ![size, time, quote].every(Number.isFinite)) return;
+  const key = String(size), bucket = marketPriceBarBucket(time, size);
+  if (!Number.isFinite(bucket)) return;
+  const rows = Array.isArray(symbolBars[key]) ? symbolBars[key] : (symbolBars[key] = []);
+  const quantity = Math.max(0, Number(volume) || 0);
+  let bar = rows.find(item => Array.isArray(item) && Number(item[0]) === bucket);
+  if (bar) {
+    bar[2] = Math.max(Number(bar[2]) || quote, quote);
+    bar[3] = Math.min(Number(bar[3]) || quote, quote);
+    bar[4] = quote;
+    bar[5] = Math.max(0, Number(bar[5]) || 0) + quantity;
+  } else {
+    rows.push([bucket, quote, quote, quote, quote, quantity]);
+  }
+  rows.sort((a, b) => Number(a[0]) - Number(b[0]));
+  const retention = MARKET_PRICE_BAR_RETENTION[key] || size;
+  const cutoff = time - retention - size;
+  while (rows.length && Number(rows[0][0]) < cutoff) rows.shift();
+}
+function recordMarketPriceBars(state, symbol, timestamp, price, volume) {
+  state.priceBars = state.priceBars && typeof state.priceBars === "object" ? state.priceBars : {};
+  const key = String(symbol || "").trim().toUpperCase();
+  if (!key) return;
+  const symbolBars = state.priceBars[key] && typeof state.priceBars[key] === "object"
+    ? state.priceBars[key] : (state.priceBars[key] = {});
+  for (const interval of Object.keys(MARKET_PRICE_BAR_RETENTION)) {
+    upsertMarketPriceBar(symbolBars, interval, timestamp, price, volume);
+  }
+}
+function normalizeMarketPriceBars(value, priceHistory) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const history = priceHistory && typeof priceHistory === "object" ? priceHistory : {};
+  const result = {};
+  const symbols = new Set([...Object.keys(source), ...Object.keys(history)]);
+  for (const rawSymbol of [...symbols].slice(0, 500)) {
+    const symbol = String(rawSymbol).trim().toUpperCase().slice(0, 6);
+    if (!symbol || REMOVED_COMPANY_SYMBOLS.has(symbol)) continue;
+    const existing = source[rawSymbol] && typeof source[rawSymbol] === "object" &&
+      !Array.isArray(source[rawSymbol]) ? source[rawSymbol] : {};
+    const symbolBars = {};
+    for (const [interval, retention] of Object.entries(MARKET_PRICE_BAR_RETENTION)) {
+      const rawRows = Array.isArray(existing[interval]) ? existing[interval] : [];
+      const rows = rawRows.map(row => {
+        if (!Array.isArray(row) || row.length < 6) return null;
+        const [t, o, h, l, c, v] = row.map(Number);
+        if (!(t > 0 && o > 0 && h > 0 && l > 0 && c > 0) ||
+            ![t, o, h, l, c].every(Number.isFinite)) return null;
+        return [t, o, h, l, c, Math.max(0, Number.isFinite(v) ? v : 0)];
+      }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+      if (rows.length) {
+        const cutoff = Date.now() - retention - Number(interval);
+        symbolBars[interval] = rows.filter(row => row[0] >= cutoff).slice(-Math.ceil(retention / Number(interval)) - 2);
+      } else {
+        const trades = Array.isArray(history[rawSymbol]) ? history[rawSymbol].slice().sort((a, b) => Number(a?.[0]) - Number(b?.[0])) : [];
+        const seeded = {};
+        for (const point of trades) {
+          if (!Array.isArray(point) || !(Number(point[0]) > 0 && Number(point[1]) > 0)) continue;
+          upsertMarketPriceBar(seeded, interval, Number(point[0]), Number(point[1]), Number(point[2]) || 0);
+        }
+        symbolBars[interval] = seeded[interval] || [];
+      }
+    }
+    if (Object.values(symbolBars).some(rows => rows.length)) result[symbol] = symbolBars;
+  }
+  return result;
+}
+function adjustMarketPriceBarsForSplit(state, symbol, multiplier) {
+  const bars = state?.priceBars?.[symbol];
+  if (!bars || typeof bars !== "object" || !(Number(multiplier) > 1)) return;
+  for (const rows of Object.values(bars)) {
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length < 6) continue;
+      for (const index of [1, 2, 3, 4]) row[index] = Number(row[index]) / multiplier;
+      row[5] = Math.max(0, Number(row[5]) || 0) * multiplier;
+    }
+  }
+}
+
 function json(body, status = 200, origin = null) {
   const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Vary": "Origin" };
   if (origin && ALLOWED_ORIGINS.has(origin)) {
@@ -88,7 +196,9 @@ function defaultMarketState() {
     halt: false,
     peg: { c: "USD", n: 1 },
     corp: {},
-    fxUpdatedAt: 0
+    fxUpdatedAt: 0,
+    priceHistory: {},
+    priceBars: {}
   };
 }
 function normalizeMarketState(value) {
@@ -152,6 +262,17 @@ function normalizeMarketState(value) {
     lastStatus: String(rawSettings.lastStatus || "未生成").slice(0, 40),
     lastError: String(rawSettings.lastError || "").slice(0, 200)
   };
+  const priceHistory = source.priceHistory && typeof source.priceHistory === "object"
+    ? Object.fromEntries(Object.entries(source.priceHistory)
+      .filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))
+      .slice(0, 500)
+      .map(([sym, rows]) => [String(sym).slice(0, 6), Array.isArray(rows)
+        ? rows.slice(-500).filter(point => Array.isArray(point) &&
+          Number.isFinite(Number(point[0])) && Number(point[1]) > 0)
+          .map(point => [Number(point[0]), Number(point[1]), Math.max(0, Number(point[2]) || 0)])
+        : []]))
+    : {};
+  const priceBars = normalizeMarketPriceBars(source.priceBars, priceHistory);
   return {
     cos, fx, news, newsArticles, newsSettings, notice, halt: Boolean(source.halt),
     peg: { c: pegCurrency, n: Number.isFinite(pegNumber) && pegNumber > 0 && pegNumber < 1e9 ? pegNumber : 1 },
@@ -159,7 +280,8 @@ function normalizeMarketState(value) {
     fxUpdatedAt: Number(source.fxUpdatedAt) || 0,
     orderPolicyVersion: Math.max(0, Math.floor(Number(source.orderPolicyVersion) || 0)),
     chartEpoch: Math.max(0, Number(source.chartEpoch) || 0),
-    priceHistory: source.priceHistory && typeof source.priceHistory === "object" ? Object.fromEntries(Object.entries(source.priceHistory).filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase())).slice(0,500).map(([sym, rows]) => [String(sym).slice(0,6), Array.isArray(rows) ? rows.slice(-500).filter(p => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number(p[1]) > 0).map(p => [Number(p[0]), Number(p[1]), Math.max(0, Number(p[2]) || 0)]) : []])) : {}
+    priceHistory,
+    priceBars
   };
 }
 function accountFromRow(row) {
@@ -893,6 +1015,7 @@ function recordStockExecution(state, symbol, quantity, price, timestamp = Date.n
   const points = Array.isArray(state.priceHistory[symbol]) ? state.priceHistory[symbol] : [];
   points.push([Number(timestamp) || Date.now(), executedPrice, q]);
   state.priceHistory[symbol] = points.slice(-500);
+  recordMarketPriceBars(state, symbol, Number(timestamp) || Date.now(), executedPrice, q);
   return executedPrice;
 }
 function applyStockTrade(account, state, side, symbol, quantity, price, availableShares = Infinity, tradeType = "secondary", issueLotId = "") {
@@ -994,6 +1117,7 @@ function applyStockTrade(account, state, side, symbol, quantity, price, availabl
     const points = Array.isArray(state.priceHistory[symbol]) ? state.priceHistory[symbol] : [];
     points.push([Date.now(), company.p, q]);
     state.priceHistory[symbol] = points.slice(-500);
+    recordMarketPriceBars(state, symbol, Date.now(), company.p, q);
   }
   account.hist.unshift({
     t: new Date().toLocaleString("ja-JP"), side, sym: symbol, n: company.n, q, p: price, fee,
@@ -1117,7 +1241,7 @@ export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, o
   const publicState = {
     cos: state.cos, fx: state.fx, news: state.news, notice: state.notice,
     halt: state.halt, peg: state.peg, corp: state.corp, fxUpdatedAt: state.fxUpdatedAt,
-    chartEpoch: state.chartEpoch, priceHistory: state.priceHistory, newsArticles: articles
+    chartEpoch: state.chartEpoch, priceHistory: state.priceHistory, priceBars: state.priceBars, newsArticles: articles
   };
   const quotedCompanies = state.cos.filter(item => Number(item.p) > 0 && Number(item.o) > 0);
   const summary = {
@@ -1700,6 +1824,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
         [Number(point[0]), Number(point[1]) / multiplier, Number(point[2] || 0) * multiplier]
       );
     }
+    adjustMarketPriceBarsForSplit(current, symbol, multiplier);
     if (splitCorp) {
       splitCorp.treasury = Number(splitCorp.treasury || 0) * multiplier;
       splitCorp.auth = Number(splitCorp.auth || company.sh / multiplier) * multiplier;
@@ -3499,6 +3624,7 @@ export async function handleKuroMarketRequest(request, env) {
         const now = new Date().toISOString();
         state.chartEpoch = Date.now();
         state.priceHistory = {};
+        state.priceBars = {};
         for (const company of state.cos) {
           company.p = null;
           company.o = null;
@@ -3585,6 +3711,7 @@ export async function handleKuroMarketRequest(request, env) {
               [Number(point[0]), Number(point[1]) / multiplier, Number(point[2] || 0) * multiplier]
             );
           }
+          adjustMarketPriceBarsForSplit(state, symbol, multiplier);
           if (splitCorp) {
             if (Number.isFinite(Number(splitCorp.treasury))) splitCorp.treasury *= multiplier;
             if (Number.isFinite(Number(splitCorp.auth))) splitCorp.auth *= multiplier;
