@@ -48,18 +48,72 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-
   .article h3 { font-size: 14px; }
 }
 </style>
+
+<style id="market-news-editorial">
+.lead-section{margin:20px 0 28px}
+.editorial-lead-head{margin:0 0 10px;align-items:baseline}
+.editorial-lead-head h2{display:flex;align-items:baseline;gap:10px}
+.editorial-kicker{font:700 10px/1.2 "IBM Plex Mono",monospace;letter-spacing:.16em;color:var(--gold)}
+.editorial-article{min-width:0}
+.editorial-article .article-content{min-width:0}
+.editorial-article .article-top{gap:9px}
+.editorial-article .edition{font-size:9px;letter-spacing:.08em;font-weight:700;color:var(--sub)}
+.editorial-article .article-top time{margin-left:auto;font-variant-numeric:tabular-nums}
+.editorial-article h3{font-size:17px;line-height:1.55;letter-spacing:.005em;margin:9px 0 5px}
+.editorial-article .article-summary{font-size:13px;line-height:1.9;color:var(--sub)}
+.editorial-article .article-hero{margin:0;border-radius:5px;aspect-ratio:16/10}
+.editorial-article .article-full summary{font-size:12px}
+#lead-story>.editorial-article{padding:clamp(15px,2.3vw,26px);background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow)}
+#lead-story>.editorial-article:not(.is-no-image){display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:clamp(16px,2.7vw,30px)}
+#lead-story>.editorial-article>.article-hero{grid-column:1;grid-row:1;aspect-ratio:16/10}
+#lead-story>.editorial-article>.article-content{grid-column:2;grid-row:1}
+#lead-story>.editorial-article.is-no-image .article-content{max-width:900px}
+#lead-story .editorial-article h3{font-size:clamp(21px,2.6vw,30px);line-height:1.45;margin:12px 0 9px}
+#lead-story .editorial-article .article-summary{font-size:14px;line-height:1.95}
+#articles>.editorial-article{display:grid;grid-template-columns:minmax(125px,.34fr) minmax(0,1fr);gap:17px;align-items:start;padding:18px;border-bottom:1px solid var(--line)}
+#articles>.editorial-article:last-child{border-bottom:0}
+#articles>.editorial-article>.article-hero{grid-column:1;grid-row:1;aspect-ratio:4/3}
+#articles>.editorial-article>.article-content{grid-column:2;grid-row:1}
+#articles>.editorial-article.is-no-image{display:block}
+#articles>.editorial-article h3{font-size:16px;margin-top:7px}
+#articles>.editorial-article .article-summary{font-size:12px}
+#articles>.editorial-article .article-market{max-width:620px}
+#articles>.editorial-article .article-body{font-size:12px}
+#articles>.editorial-article .article-sources{margin-bottom:0}
+@media(max-width:820px){
+ #lead-story>.editorial-article:not(.is-no-image){grid-template-columns:minmax(0,1fr) minmax(0,.95fr)}
+}
+@media(max-width:560px){
+ .lead-section{margin:15px 0 22px}
+ .editorial-lead-head{align-items:flex-start;flex-direction:column;gap:3px}
+ #lead-story>.editorial-article:not(.is-no-image){display:flex;flex-direction:column;align-items:stretch;gap:13px}
+ #lead-story>.editorial-article>.article-hero{width:100%;aspect-ratio:16/9}
+ #lead-story>.editorial-article>.article-content{width:100%}
+ #lead-story .editorial-article h3{font-size:21px}
+ #articles>.editorial-article{grid-template-columns:minmax(92px,29%) minmax(0,1fr);gap:12px;padding:14px 12px}
+ #articles>.editorial-article>.article-hero{aspect-ratio:1/1}
+ #articles>.editorial-article h3{font-size:14px;line-height:1.5}
+ #articles>.editorial-article .article-summary{font-size:11px;line-height:1.7}
+ #articles>.editorial-article .article-market{padding:9px;margin-top:8px}
+ #articles>.editorial-article .article-full{margin-top:8px}
+}
+</style>
 </head>
 <body>
 <header><div class="top"><a class="brand" href="/market/">KURO <b>MARKET</b></a><nav class="topnav"><a href="/market/">市場トップ</a><a class="earnings-link" href="/market/earnings.html">企業業績を見る</a><a href="/market/admin.html">管理コンソール</a></nav></div></header>
 <main>
-<section class="hero"><div><div class="kicker">KURO ECONOMY / NEWS DESK</div><h1>マーケットニュース</h1><p>企業・取引・価格データをもとに、KURO経済の動きを読みやすく整理します。数値は市場データ、記事の重要度は編集部の分類です。</p></div><div class="hero-meta" id="updated">市場データを確認しています…</div></section>
+<section class="hero"><div><div class="kicker">KURO ECONOMY / NEWS DESK</div><h1>マーケットニュース</h1><p>KURO経済で記録された企業活動と市場の変化を、確認できるデータに基づいて掲載します。速報から企業動向、マーケット分析まで、重要な情報を編集してお届けします。</p></div><div class="hero-meta" id="updated">市場データを確認しています…</div></section>
 <section class="market-pulse panel" aria-label="市場概況">
  <div class="pulse-item"><small>登録企業・銘柄</small><div class="pulse-value" id="stat-companies">—</div><div class="pulse-note">市場に登録された企業数</div></div>
  <div class="pulse-item"><small>上昇 / 下落</small><div class="pulse-value" id="stat-movers">—</div><div class="pulse-note" id="stat-movers-note">基準価格との比較</div></div>
  <div class="pulse-item"><small>為替ペア</small><div class="pulse-value" id="stat-fx">—</div><div class="pulse-note">登録済みの為替レート</div></div>
  <div class="pulse-item"><small>市場ステータス</small><div class="pulse-value" id="stat-status">—</div><div class="pulse-note" id="stat-asof">D1市場データ</div></div>
 </section>
-<div class="section-head"><h2>最新ニュース</h2><small id="article-count">—</small></div>
+<section class="lead-section" id="lead-section" hidden aria-label="注目ニュース">
+ <div class="section-head editorial-lead-head"><h2><span class="editorial-kicker">TOP STORY</span>注目ニュース</h2><small>市場の重要な動きをピックアップ</small></div>
+ <div id="lead-story"></div>
+</section>
+<div class="section-head"><h2>記事一覧</h2><small id="article-count">—</small></div>
 <div class="layout">
  <section class="panel">
   <div class="panel-head"><div class="left"><span class="live-dot"></span><span>最新記事・速報</span></div><button class="refresh" id="reload" type="button">更新</button></div>
@@ -77,7 +131,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-
   <section class="panel"><div class="panel-head">注目の値動き <span class="source-label">基準価格比</span></div><div class="panel-body" id="movers"><div class="status">読み込み中…</div></div></section>
   <section class="panel"><div class="panel-head">為替レート</div><div class="panel-body" id="fx-rates"><div class="status">読み込み中…</div></div></section>
   <div class="note"><strong>編集方針</strong><br>ニュースはKURO経済内で確認できるデータを根拠にします。確定した事実とAIによる分析は区別し、根拠のない企業活動や取引を記事にしません。</div>
-  <div class="note"><strong>AI編集部について</strong><br>記事は既存のAI編集部が作成し、公開状態の記事だけを表示します。この画面のグラフ・指標は保存済み市場データを描画し、追加のAI生成は行いません。</div>
+  <div class="note"><strong>記事とデータについて</strong><br>一部の記事本文は編集支援システムで自動編集されています。掲載内容はKURO MARKETに記録されたデータを根拠とし、確認できない事実は補いません。市場指標・グラフは保存済みデータを表示します。</div>
  </aside>
 </div>
 </main>
@@ -126,17 +180,17 @@ function fxForArticle(article){
  if(pairFact)return pairFact;
  return null;
 }
-function renderArticle(article){
+function renderArticle(article,variant){
  const category=String(article.category||"経済分析");
  const importance=String(article.importance||"normal");
- const importanceLabel=importance==="high"?"重要":importance==="low"?"参考":"通常";
+ const importanceLabel=importance==="high"?"重要":importance==="low"?"参考":"";
  const published=article.publishedAt||article.createdAt;
- const body=String(article.body||"").split(/\n{2,}|\n/).map(part=>part.trim()).filter(Boolean).map(part=>'<p class="article-body">'+esc(part)+'</p>').join("");
+ const body=String(article.body||"").split(/\\n{2,}|\\n/).map(part=>part.trim()).filter(Boolean).map(part=>'<p class="article-body">'+esc(part)+'</p>').join("");
  const sources=Array.isArray(article.sourceFacts)?article.sourceFacts.map(source=>{
   const label=source.company||source.pair||source.headline||source.type||source.id||"市場データ";
   return esc(label+(source.symbol?" ("+source.symbol+")":""));
  }).join(" / "):"";
- const imageUrl=/^https:\/\/res\.cloudinary\.com\/[a-zA-Z0-9_-]+\/image\/upload\//.test(String(article.imageUrl||""))?String(article.imageUrl):"";
+ const imageUrl=/^https:\\/\\/res\\.cloudinary\\.com\\/[a-zA-Z0-9_-]+\\/image\\/upload\\//.test(String(article.imageUrl||""))?String(article.imageUrl):"";
  const image=imageUrl?'<figure class="article-hero"><img src="'+esc(imageUrl)+'" alt="'+esc(article.title||"KURO MARKETニュース画像")+'" loading="lazy" decoding="async"></figure>':"";
  const quotes=quoteForArticle(article);
  let related=quotes.map(quoteChart).join("");
@@ -147,12 +201,27 @@ function renderArticle(article){
    related='<div class="article-market fx-article"><div><div class="related-title">関連為替データ</div><div class="related-company">'+esc(fx.pair)+'</div><div class="related-numbers"><span class="related-price">'+formatNum(fx.value||fx.currentRate)+'</span><span class="source-label">現在レート</span></div></div><span class="change '+tone+'">'+formatPct(fx.changePercent)+'</span></div>';
   }
  }
- return '<article class="article '+(importance==="high"?"is-high":"")+'" data-category="'+esc(category)+'">'+image+'<div class="article-top"><span class="tag market">'+esc(category)+'</span><span class="tag '+esc(importance)+'">'+importanceLabel+'</span><span>KURO AI編集部</span><time>'+esc(signedDate(published))+'</time></div><h3>'+esc(article.title||"")+'</h3><p class="article-summary">'+esc(article.summary||"")+'</p>'+related+(body?'<div class="article-full"><details><summary>記事本文を読む</summary>'+body+'</details></div>':"")+(sources?'<p class="article-sources">根拠データ：'+sources+'</p>':"")+'</article>';
+ const edition=category==="市場速報"?"MARKET FLASH":category==="特集"?"SPECIAL REPORT":category==="企業動向"?"BUSINESS":category==="価格分析"?"MARKET DATA":"ECONOMY";
+ const meta='<div class="article-top"><span class="tag market">'+esc(category)+'</span>'+(importanceLabel?'<span class="tag '+esc(importance)+'">'+importanceLabel+'</span>':"")+'<span class="edition">KURO MARKET / '+edition+'</span><time>'+esc(signedDate(published))+'</time></div>';
+ const full=body?'<div class="article-full"><details><summary>記事全文を読む</summary>'+body+'</details></div>':"";
+ const source=sources?'<p class="article-sources">確認データ：'+sources+'</p>':"";
+ const variantClass=variant==="lead"?"editorial-lead":"editorial-row";
+ return '<article class="article editorial-article '+variantClass+(imageUrl?"":" is-no-image")+'" data-category="'+esc(category)+'">'+image+'<div class="article-content">'+meta+'<h3>'+esc(article.title||"")+'</h3><p class="article-summary">'+esc(article.summary||"")+'</p>'+related+full+source+'</div></article>';
 }
 function applyFilter(){
  const visible=currentArticles.filter(article=>activeFilter==="all"||String(article.category||"経済分析")===activeFilter);
- $("articles").innerHTML=visible.length?visible.map(renderArticle).join(""):'<div class="empty"><strong>該当するニュースはありません</strong>別の分類を選択してください。</div>';
- $("article-count").textContent=visible.length+" 件表示 ／ 全"+currentArticles.length+"件";
+ const leadSection=$("lead-section");
+ if(visible.length){
+  leadSection.hidden=false;
+  $("lead-story").innerHTML=renderArticle(visible[0],"lead");
+  const rest=visible.slice(1);
+  $("articles").innerHTML=rest.length?rest.map(article=>renderArticle(article,"row")).join(""):'<div class="empty"><strong>現在、ほかの記事はありません</strong>新しいニュースが公開されると、ここに追加されます。</div>';
+ }else{
+  leadSection.hidden=true;
+  $("lead-story").innerHTML="";
+  $("articles").innerHTML='<div class="empty"><strong>該当するニュースはありません</strong>別の分類を選択してください。</div>';
+ }
+ $("article-count").textContent=visible.length+" 件";
 }
 function renderMovers(){
  const items=Array.isArray(marketData.topMovers)?marketData.topMovers:[];
@@ -167,7 +236,7 @@ function renderFx(){
  $("fx-rates").innerHTML=rates.length?'<div class="fx-list">'+rates.map(rate=>'<div class="fx-row"><span class="fx-name">'+esc(rate.pair)+'</span><span class="fx-rate">'+formatNum(rate.value)+'<span class="fx-change '+moveClass(rate.changePercent)+'">'+formatPct(rate.changePercent)+'</span></span></div>').join("")+'</div>':'<div class="status">為替レートは登録されていません。</div>';
 }
 function render(articles,summary,data){
- currentArticles=Array.isArray(articles)?articles:[];
+ currentArticles=(Array.isArray(articles)?articles:[]).slice().sort((a,b)=>(Date.parse(b.publishedAt||b.createdAt||"")||0)-(Date.parse(a.publishedAt||a.createdAt||"")||0));
  marketSummary=summary||{};
  marketData=data||{};
  $("stat-companies").textContent=formatNum(marketSummary.companyCount);
@@ -177,7 +246,7 @@ function render(articles,summary,data){
  $("stat-status").textContent=marketSummary.marketHalted?"取引停止":"稼働中";
  $("stat-status").style.fontSize=marketSummary.marketHalted?"18px":"22px";
  $("stat-asof").textContent=marketData.asOf?"取得 "+signedDate(marketData.asOf):"D1市場データ";
- $("updated").textContent="最終更新 "+new Date().toLocaleString("ja-JP");
+ $("updated").textContent=marketData.asOf?"市場データ "+signedDate(marketData.asOf):"市場データを確認済み";
  renderMovers();renderFx();applyFilter();
 }
 async function load(){
