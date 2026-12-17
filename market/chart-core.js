@@ -37,14 +37,17 @@
   function bucketStart(timestamp, range) {
     const time = Number(timestamp);
     if (!(time > 0) || !Number.isFinite(time)) return NaN;
-    if (range === "1年") {
-      const date = new Date(time);
+    const interval = getCandleInterval(range);
+    // Daily and weekly candles are aligned to Japan Standard Time (UTC+9).
+    if (interval === DAY) return Math.floor((time + 9 * HOUR) / DAY) * DAY - 9 * HOUR;
+    if (interval === WEEK) {
+      const date = new Date(time + 9 * HOUR);
       const mondayOffset = (date.getUTCDay() + 6) % 7;
       date.setUTCHours(0, 0, 0, 0);
       date.setUTCDate(date.getUTCDate() - mondayOffset);
-      return date.getTime();
+      return date.getTime() - 9 * HOUR;
     }
-    return Math.floor(time / getCandleInterval(range)) * getCandleInterval(range);
+    return Math.floor(time / interval) * interval;
   }
 
   function toOHLC(points, range) {
@@ -156,6 +159,92 @@
     return { start: end - visible, end, visible, offset };
   }
 
+  function fillGaps(bars, range, now = Date.now()) {
+    const interval = getCandleInterval(range);
+    const cutoff = Number(now) - getChartSpan(range);
+    const firstBucket = bucketStart(cutoff, range);
+    const lastBucket = bucketStart(now, range);
+    const sorted = (Array.isArray(bars) ? bars : [])
+      .filter(bar => bar && Number.isFinite(Number(bar.t)) &&
+        [bar.o, bar.h, bar.l, bar.c].every(value => Number.isFinite(Number(value)) && Number(value) > 0))
+      .map(bar => ({ t: Number(bar.t), o: Number(bar.o), h: Number(bar.h), l: Number(bar.l),
+        c: Number(bar.c), v: Math.max(0, Number(bar.v) || 0) }))
+      .sort((a, b) => a.t - b.t);
+    if (!sorted.length) return [];
+    const previous = sorted.filter(bar => bar.t < firstBucket).at(-1);
+    const visible = new Map(sorted.filter(bar => bar.t >= firstBucket && bar.t <= lastBucket)
+      .map(bar => [bar.t, bar]));
+    let lastClose = previous?.c || null;
+    let start = firstBucket;
+    if (!(lastClose > 0)) {
+      const firstVisible = sorted.find(bar => bar.t >= firstBucket && bar.t <= lastBucket);
+      if (!firstVisible) return [];
+      start = firstVisible.t;
+    }
+    const result = [];
+    for (let t = start; t <= lastBucket; t += interval) {
+      const actual = visible.get(t);
+      if (actual) {
+        result.push(actual);
+        lastClose = actual.c;
+      } else if (lastClose > 0) {
+        result.push({ t, o: lastClose, h: lastClose, l: lastClose, c: lastClose, v: 0 });
+      }
+    }
+    return result;
+  }
+
+  function buildIndexBars(companies, priceBars, range, now = Date.now()) {
+    const interval = getCandleInterval(range);
+    const cutoff = Number(now) - getChartSpan(range);
+    const firstBucket = bucketStart(cutoff, range);
+    const lastBucket = bucketStart(now, range);
+    const source = priceBars && typeof priceBars === "object" ? priceBars : {};
+    const active = [];
+    for (const company of Array.isArray(companies) ? companies : []) {
+      const symbol = String(company?.s || "").trim().toUpperCase();
+      const rows = source[symbol]?.[String(interval)];
+      if (!symbol || !Array.isArray(rows) || !rows.length) continue;
+      const map = new Map();
+      let previous = null;
+      for (const row of rows) {
+        if (!Array.isArray(row) || row.length < 6) continue;
+        const t = Number(row[0]), o = Number(row[1]), h = Number(row[2]);
+        const l = Number(row[3]), c = Number(row[4]), v = Math.max(0, Number(row[5]) || 0);
+        if (!(t > 0 && o > 0 && h > 0 && l > 0 && c > 0) ||
+            ![t, o, h, l, c].every(Number.isFinite)) continue;
+        const bar = { t, o, h, l, c, v };
+        if (t < firstBucket) previous = bar;
+        else if (t <= lastBucket) map.set(t, bar);
+      }
+      const baseline = previous?.c || Number(company?.o) || null;
+      if (baseline > 0 || map.size) active.push({ symbol, map, baseline });
+    }
+    if (!active.length) return [];
+    const result = [];
+    const latest = new Map(active.map(item => [item.symbol, item.baseline]));
+    for (let t = firstBucket; t <= lastBucket; t += interval) {
+      let open = 0, high = 0, low = 0, close = 0, volume = 0, count = 0;
+      for (const item of active) {
+        const bar = item.map.get(t);
+        const prior = latest.get(item.symbol);
+        const o = bar?.o || prior;
+        const h = bar?.h || prior;
+        const l = bar?.l || prior;
+        const c = bar?.c || prior;
+        if (!(o > 0 && h > 0 && l > 0 && c > 0)) continue;
+        open += o; high += h; low += l; close += c; count++;
+        if (bar) {
+          volume += bar.v;
+          latest.set(item.symbol, bar.c);
+        }
+      }
+      if (count) result.push({ t, o: open / count, h: high / count, l: low / count,
+        c: close / count, v: volume });
+    }
+    return result;
+  }
+
   function buildIndexSamples(companies, priceHistory, range, now = Date.now()) {
     const cutoff = Number(now) - getChartSpan(range);
     const latest = new Map();
@@ -220,6 +309,8 @@
     mergeTradeHistory,
     aggregateBars,
     visibleWindow,
+    fillGaps,
+    buildIndexBars,
     buildIndexSamples
   });
 });
