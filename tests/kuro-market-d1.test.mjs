@@ -132,7 +132,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           }
           if (sql.includes("SET cash=?,holdings_json=?,wallets_json=")) {
             const targetUserId = String(values[7] || "");
-            const target = [accountRow, ...accounts].find(row => String(row?.user_id || "") === targetUserId);
+            const target = [...(accountExists ? [accountRow] : []), ...accounts].find(row => String(row?.user_id || "") === targetUserId);
             if (target && Number(target.version || 1) === Number(values[8])) {
               target.cash = Number(values[0]);
               target.holdings_json = values[1];
