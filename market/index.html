@@ -995,7 +995,7 @@ home(){return`<div class="grid g3" id="hk">${homeKpi()}</div>
  <p class="note">KURO COIN（KC）とKCOは「ポイント交換」から交換できます。レート：1 ポイント = 100 KCO。</p>`},
 market(){if(marketScreen!=='detail')return marketOverview();const c=cur();if(!c)return'<div class="card body">銘柄がありません。現在、表示できる銘柄はありません。</div>';
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
- return`<div class="market-detail-toolbar"><button type="button" onclick="showMarketOverview()">← 銘柄一覧へ戻る</button><span>市場 ／ 銘柄詳細</span>${S.corp?.[c.s]?.site?.published===true?`<a class="market-company-site-link" href="/market/company-site.html?symbol=${encodeURIComponent(c.s)}">企業公式サイト ↗</a>`:""}</div><div class="grid g2"><div class="grid" style="align-content:start;min-width:0"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
+ return`<div class="market-detail-toolbar"><button type="button" onclick="showMarketOverview()">← 銘柄一覧へ戻る</button><span>市場 ／ 銘柄詳細</span><a class="market-company-site-link" href="/market/company-site.html?symbol=${encodeURIComponent(c.s)}">企業公式サイト ↗</a></div><div class="grid g2"><div class="grid" style="align-content:start;min-width:0"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
  <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas></div>
  ${hintTxt}</div>
  <div class="chart-orderbook card"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
