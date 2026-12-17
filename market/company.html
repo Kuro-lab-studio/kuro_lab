@@ -611,10 +611,19 @@ function raise(){const c=cur(),k=K(),q=Math.floor(inp('r_q')),pp=txt('r_p'),pr=p
    }catch(error){toast(error?.message||'新株発行に失敗しました',1)}
    finally{issueInProgress=false}
   })()})}
-function buyback(){const c=cur(),k=K(),q=Math.floor(inp('b_q')),pp=txt('b_p'),pr=pp?+pp:c.p;if(!(q>0)||!(pr>0))return toast('取得株数と取得価格を正しく入力してください',1);
- const cost=q*pr;if(cost>k.cash)return toast('会社資金が不足しています',1);if(k.treasury+q>c.sh)return toast('自己株式が発行済株式数を超えます',1);
- go({title:'自社株買いを行います',danger:cost>=k.cash*.5,ok:'取得する',lines:[`${f(q,0)}株を1株 ${f(pr)} KCO で取得（支払い ${f(cost)} KCO）`,`会社資金：${f(k.cash)} → ${f(k.cash-cost)} KCO`,`自己株式：${f(k.treasury,0)} → ${f(k.treasury+q,0)} 株`]},
-  ()=>mut((s,kk,cc)=>{if(cost>kk.cash)return{e:'会社資金が不足しています'};if(kk.treasury+q>cc.sh)return{e:'自己株式が発行済株式数を超えます'};kk.cash-=cost;kk.treasury+=q;return{m:`自社株買い：${f(q,0)}株 × ${f(pr)} KCO ＝ ${f(cost)} KCO`}}))}
+function buyback(){const c=cur(),k=K(),q=Math.floor(inp('b_q')),pp=txt('b_p'),pr=pp?+pp:c.p;if(!(q>0)||!(pr>0))return toast('取得株数と取得上限価格を正しく入力してください',1);
+ const estimated=q*pr;if(estimated>k.cash)return toast('会社資金が不足しています',1);if(k.treasury+q>c.sh)return toast('自己株式が発行済株式数を超えます',1);
+ go({title:'市場から自社株を買い戻します',danger:estimated>=k.cash*.5,ok:'取得する',lines:[\`\${f(q,0)}株まで、1株 \${f(pr)} KCO 以下の売り注文から取得します。\`,\`最大予算：\${f(estimated)} KCO（実際の支払いは成立数量・価格によって変わります）\`,'会社自身の保有株や売り注文がない株式は買い戻しません。','約定した株式は自己株式になり、売り手の保有数・KCO残高と売買履歴にも反映されます。']},()=>{void(async()=>{
+  try{
+   const result=await window.kuroMarketCompanyApi('POST',{action:'buyback',symbol:SYM,quantity:q,price:pr,configVersion:marketSharedVersion});
+   marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
+   const account=S?{cash:S.cash,hold:S.hold,wal:S.wal,ord:S.ord,hist:S.hist,fxh:S.fxh}:{};
+   S={...(result.state||{}),...account};
+   render();
+   const b=result.buyback||{};
+   toast(\`自社株買い：約定 \${f(b.executedQuantity||0,0)}株／平均 \${f(b.averagePrice||0)} KCO／支払 \${f(b.totalCost||0)} KCO\`);
+  }catch(error){toast(error?.message||'自社株買いに失敗しました',1)}
+ })()})}
 function retire(){const c=cur(),k=K(),q=Math.floor(inp('x_q'));if(!(q>0))return toast('消却株数を入力してください',1);if(q>k.treasury)return toast('自己株式を超える消却はできません',1);if(c.sh-q<1)return toast('発行済株式数が1未満になります',1);
  go({title:'自己株式を消却します',danger:1,ok:'消却する',lines:[`${f(q,0)}株を消却`,`発行済株式数：${f(c.sh,0)} → ${f(c.sh-q,0)}`,`自己株式：${f(k.treasury,0)} → ${f(k.treasury-q,0)}`,'消却した株式は元に戻せません。']},
   ()=>mut((s,kk,cc)=>{if(q>kk.treasury)return{e:'自己株式を超える消却はできません'};if(cc.sh-q<1)return{e:'発行済株式数が1未満になります'};cc.sh-=q;kk.treasury-=q;return{m:`自己株式を消却：${f(q,0)}株`}}))}
