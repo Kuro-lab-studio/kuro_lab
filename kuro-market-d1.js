@@ -1403,78 +1403,59 @@ async function saveAccount(db, userId, account, expectedVersion) {
   return Number(result?.[0]?.meta?.changes || 0) > 0;
 }
 async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
+  const root = "$.\"" + String(symbol).replace(/\"/g, "") + "\"";
+  const quantityPath = root + ".q";
+  const averagePath = root + ".a";
+  const updates = [];
+
   if (db?.marketAccounts?.prepareUpdate) {
     const rows = await marketAccountAll(db);
-    const updates = [];
     for (const row of rows) {
       const account = accountFromRow(row);
       const holding = account.hold?.[symbol];
-      const hasPosition = Number(holding?.q || 0) > 0;
-      const hasOrder = Array.isArray(account.ord) && account.ord.some(order => order?.sym === symbol);
-      if (!hasPosition && !hasOrder) continue;
-      if (hasPosition) {
-        holding.q = Number(holding.q) * multiplier;
-        if (Number(holding.a) > 0) holding.a = Number(holding.a) / multiplier;
-      }
-      if (hasOrder) {
-        account.ord = account.ord.map(order => order?.sym === symbol
-          ? { ...order, q: Math.floor(Number(order.q) * multiplier), lp: Number(order.lp) / multiplier }
-          : order);
-      }
+      if (!(Number(holding?.q || 0) > 0)) continue;
+      holding.q = Number(holding.q) * multiplier;
+      if (Number(holding.a) > 0) holding.a = Number(holding.a) / multiplier;
       const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
       updates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
     }
-    const botUpdate = db.prepare(
-      "UPDATE market_bot_accounts SET holdings_json=CASE WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 " +
-      "THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?) ELSE holdings_json END," +
-      "version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
-    ).bind('$."'+symbol+'".q','$."'+symbol+'".q','$."'+symbol+'".q',multiplier,
-      '$."'+symbol+'".a','$.'+symbol+'.a',multiplier,now,'$."'+symbol+'".q');
-    updates.push(botUpdate);
-    return updates;
+  } else {
+    updates.push(db.prepare(`
+      UPDATE market_user_accounts
+      SET holdings_json = json_set(holdings_json,?,json_extract(holdings_json,?)*?,
+        ?,json_extract(holdings_json,?)/?),
+        version=version+1,updated_at=?
+      WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
+    `).bind(
+      quantityPath, quantityPath, multiplier, averagePath, averagePath, multiplier,
+      now, quantityPath
+    ));
   }
-  const root = "$." + symbol;
-  const quantityPath = root + ".q";
-  const averagePath = root + ".a";
-  const userUpdate = db.prepare(`
-    UPDATE market_user_accounts
-    SET holdings_json = CASE
-      WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?)
-      ELSE holdings_json
-    END,
-    orders_json = COALESCE((
-      SELECT json_group_array(json(
-        CASE WHEN json_extract(value,'$.sym')=?
-          THEN json_set(value,'$.q',CAST(json_extract(value,'$.q') AS INTEGER)*?,
-            '$.lp',CAST(json_extract(value,'$.lp') AS REAL)/?)
-          ELSE value END
-      ))
-      FROM json_each(market_user_accounts.orders_json)
-    ),'[]'),
-    version=version+1,updated_at=?
-    WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      OR EXISTS (SELECT 1 FROM json_each(orders_json) WHERE json_extract(value,'$.sym')=?)
-  `).bind(
-    quantityPath, quantityPath, quantityPath, multiplier,
-    averagePath, averagePath, multiplier,
-    symbol, multiplier, multiplier, now,
-    quantityPath, symbol
-  );
-  const botUpdate = db.prepare(`
-    UPDATE market_bot_accounts
-    SET holdings_json = CASE
-      WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?)
-      ELSE holdings_json
-    END,
-    version=version+1,updated_at=?
-    WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-  `).bind(
-    quantityPath, quantityPath, quantityPath, multiplier,
-    averagePath, averagePath, multiplier, now, quantityPath
-  );
-  return [userUpdate, botUpdate];
+
+  // Adjust open orders in the canonical book, then refresh the account JSON read
+  // mirror from the normalized table. No order mutation is written to JSON.
+  updates.push(db.prepare(
+    "UPDATE market_exchange_orders SET quantity=CAST(quantity*? AS INTEGER)," +
+    "limit_price=limit_price/?,updated_at=? WHERE symbol=?"
+  ).bind(multiplier, multiplier, now, symbol));
+  updates.push(db.prepare(
+    "UPDATE market_user_accounts SET orders_json=COALESCE((" +
+    "SELECT json_group_array(json_object(" +
+    "'id',order_id,'side',side,'sym',symbol,'q',quantity,'lp',limit_price,'createdAtMs',created_at_ms)) " +
+    "FROM (SELECT order_id,side,symbol,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders WHERE user_id=market_user_accounts.user_id " +
+    "ORDER BY created_at_ms ASC,order_id ASC)" +
+    "),'[]') WHERE user_id IN (SELECT DISTINCT user_id FROM market_exchange_orders WHERE symbol=?)"
+  ).bind(symbol));
+
+  const botUpdate = db.prepare(
+    "UPDATE market_bot_accounts SET holdings_json=CASE WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 " +
+    "THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?) " +
+    "ELSE holdings_json END,version=version+1,updated_at=? " +
+    "WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
+  ).bind(quantityPath,quantityPath,quantityPath,multiplier,averagePath,averagePath,multiplier,now,quantityPath);
+  updates.push(botUpdate);
+  return updates;
 }
 async function adminAudit(db, actor, action, target, metadata) {
   await db.prepare(
@@ -2020,6 +2001,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       item.account.ord = item.account.ord.filter(order => Math.floor(Number(order?.q)) > 0);
       const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, nowIso);
       accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
+      accountUpdates.push(...marketAccountOrderOperations(db, item.row.user_id, item.account.ord, nowIso));
     }
     const update = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
