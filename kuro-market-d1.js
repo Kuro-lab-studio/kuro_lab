@@ -544,7 +544,9 @@ async function executePendingOrders(db, sharedRow) {
   const symbols = [...new Set(entries.map(item => item.symbol))];
   for (const symbol of symbols) {
     const company = state.cos.find(item => item.s === symbol);
-    if (!company || !(Number(company.sh) > 0)) continue;
+    // Unquoted IPOs must discover their first price through a call auction,
+    // never through a maker-price continuous match.
+    if (!company || !(Number(company.sh) > 0) || !(Number(company.p) > 0) || !(Number(company.o) > 0)) continue;
     const bids = entries.filter(item => item.symbol === symbol && item.side === "buy")
       .sort((a, b) => b.price - a.price || a.time - b.time || a.index - b.index);
     const asks = entries.filter(item => item.symbol === symbol && item.side === "sell")
