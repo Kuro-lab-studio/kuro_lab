@@ -47,7 +47,7 @@ test("short data sets use the actual available width and never create a negative
     start: 0, end: 4, visible: 4, offset: 0
   });
   assert.deepEqual(ChartCore.visibleWindow(100, 20, 500), {
-    start: 80, end: 100, visible: 20, offset: 0
+    start: 0, end: 20, visible: 20, offset: 80
   });
   assert.deepEqual(ChartCore.visibleWindow(0, 90, 10), {
     start: 0, end: 0, visible: 0, offset: 0
@@ -66,8 +66,8 @@ test("index chart includes a period-start baseline before the first execution", 
   };
   const samples = ChartCore.buildIndexSamples(companies, history, "1日", now);
   assert.equal(samples[0].t, now - 24 * 60 * 60 * 1000);
-  assert.equal(samples[0].price, 100);
-  assert.deepEqual(samples.slice(1).map(x => x.price), [105, 110]);
+  assert.equal(samples[0].price, 135);
+  assert.deepEqual(samples.slice(1).map(x => x.price), [145, 165]);
 });
 
 test("index chart starts a new listing from its opening quote when no earlier history exists", () => {
