@@ -54,3 +54,18 @@ test("KuroGames my page loads the shared points from Supabase, not the D1 coin m
   assert.match(page, /kuro-market-points/);
   assert.equal(page.includes("/api/kuro-d1/coin-summary"), false);
 });
+
+test("market exchange UI catches session failures and prevents duplicate submissions", () => {
+  const page = read("market/index.html");
+  const loadStart = page.indexOf("async function loadExchangeView(){");
+  const executeStart = page.indexOf("async function executeExchange(){", loadStart);
+  const end = page.indexOf("\n\nconst f=", executeStart);
+  assert.ok(loadStart >= 0 && executeStart > loadStart && end > executeStart);
+  const load = page.slice(loadStart, executeStart);
+  const execute = page.slice(executeStart, end);
+  assert.match(load, /try\s*\{\s*const token=await marketAccessToken\(\)/);
+  assert.match(execute, /exchangeBusy=true;[\s\S]*?try\s*\{\s*const token=await marketAccessToken\(\)/);
+  assert.match(execute, /finally\s*\{[\s\S]*?exchangeBusy=false/);
+  assert.match(execute, /console\.error\('KURO MARKET exchange request failed:'/);
+  assert.match(page, /exchangeLoadSequence=0/);
+});
