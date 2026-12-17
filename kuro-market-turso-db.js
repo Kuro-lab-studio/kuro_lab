@@ -297,13 +297,12 @@ class KuroMarketTursoDatabase {
   }
   async preparePrivateAccountUpdate(row, expectedVersion) {
     return this.prepare(
-      "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?," +
+      "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,history_json=?,fx_history_json=?," +
       "version=version+1,updated_at=? WHERE user_id=? AND version=?"
     ).bind(
       Number(row.cash) || 0, String(row.holdings_json || "{}"), String(row.wallets_json || "{}"),
-      String(row.orders_json || "[]"), String(row.history_json || "[]"),
-      String(row.fx_history_json || "[]"), String(row.updated_at || new Date().toISOString()),
-      String(row.user_id), Number(expectedVersion) || 1
+      String(row.history_json || "[]"), String(row.fx_history_json || "[]"),
+      String(row.updated_at || new Date().toISOString()), String(row.user_id), Number(expectedVersion) || 1
     );
   }
   async preparePrivateAccountUpsert(row, expectedVersion) {

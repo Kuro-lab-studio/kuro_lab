@@ -576,13 +576,14 @@ dash(){const s=S,cap=capOf(s),hv=holdVal(s),fv=fxVal(s),secs={};
  <div class="grid g2 mt"><div class="card"><h2>業種別サマリー</h2><div class="scroll"><table><thead><tr><th>業種</th><th>社数</th><th>時価総額 (百万KCO)</th><th>平均騰落率</th></tr></thead><tbody>${trow(Object.entries(secs).map(([n,g])=>`<tr><td>${esc(n)}</td><td class="num">${g.n}</td><td class="num">${g.quoted?f(g.cap/1e6,1):'—'}</td><td class="num ${g.quoted?cls(g.w):''}">${g.quoted?sg(g.w/g.quoted)+'%':'—'}</td></tr>`).join(''),4,'企業がありません')}</tbody></table></div></div>
  <div class="card"><h2>騰落率ランキング</h2><div class="scroll"><table><thead><tr><th>銘柄</th><th>現在値</th><th>騰落率</th></tr></thead><tbody>${trow(L.map(mv).join(''),3,'企業がありません')}</tbody></table></div></div></div>`},
 co(){const s=S;
- return`<div class="card"><h2>企業一覧<span class="hint">株価は「＋/−の数値」か「％」で動かします（値幅制限：前日終値の±${LIMIT*100}%）</span></h2><div class="scroll"><table><thead><tr><th class="l">企業名</th><th>コード</th><th class="l">業種</th><th>株価</th><th>前日比</th><th>発行済株式数</th><th>株価を動かす（＋/−）</th><th></th></tr></thead><tbody>${trow(s.cos.map((c,i)=>`<tr><td class="l">${esc(c.n)}</td><td class="num">${esc(c.s)}</td><td class="l">${esc(c.sec)}</td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${pct(c)===null?'—':sg(pct(c))+'%'}</td><td class="num">${Number(c.sh)>0?f(c.sh,0):'—'}</td><td style="white-space:nowrap"><input id="dv${i}" type="number" step="any" placeholder="例 +5 / -3" style="width:100px" aria-label="${esc(c.n)}の変動量"> <select id="du${i}" style="width:72px" aria-label="単位"><option value="%">％</option><option value="a">KCO</option></select></td><td style="white-space:nowrap"><button class="btn sm" onclick="movePrice(${i})">変更</button> <button class="btn sm r" onclick="delCo(${i})">上場廃止</button></td></tr>`).join(''),8,'企業がありません。下のフォームから設立してください。')}</tbody></table></div></div>
- <div class="card mt"><h2>新しい企業を設立（新規上場）</h2><div class="body"><div class="frm">${field('企業名','<input id="an" placeholder="例：KURO AIR">')}${field('コード（英数字2〜6）','<input id="as" maxlength="6" placeholder="例：KRAR" style="text-transform:uppercase">')}${field('業種',window.KuroMarketIndustryOptions.select('ac','その他'))}${field('IPO募集価格 (KCO)','<input id="ap" type="number" min="0.01" step="0.01">')}${field('初期発行済株式数（0株可）','<input id="ah" type="number" min="0" step="1" value="0">')}<button class="btn" onclick="addCo()">確認へ進む</button></div></div></div>
- ${s.cos.length?`<details class="card mt"><summary class="dt">詳細編集（数値の直接入力）<span class="hint"> ※ 通常は使いません。上の「＋/−」での変更を使ってください</span></summary><div class="body"><div class="frm">${field('企業','<select id="dr_t" onchange="fillDirect()">'+coOpts()+'</select>')}${field('企業名','<input id="dr_n">')}${field('業種',window.KuroMarketIndustryOptions.select('dr_c',S.cos[0]?.sec||'その他'))}${field('株価 (KCO)','<input id="dr_p" type="number" step="0.01" min="0.01">')}${field('前日終値 (KCO)','<input id="dr_o" type="number" step="0.01" min="0.01">')}${field('発行済株式数','<input id="dr_h" type="number" step="1" min="1">')}<button class="btn r" onclick="saveDirect()">確認へ進む</button></div></div></details>`:''}`},
+ return`<div class="card"><h2>企業一覧<span class="hint">株価は「＋/−の数値」か「％」で動かします（値幅制限：前日終値ごとの価格帯別）</span></h2><div class="scroll"><table><thead><tr><th class="l">企業名</th><th>コード</th><th class="l">業種</th><th>株価</th><th>前日比</th><th>発行済株式数</th><th>株価を動かす（＋/−）</th><th></th></tr></thead><tbody>${trow(s.cos.map((c,i)=>`<tr><td class="l">${esc(c.n)}</td><td class="num">${esc(c.s)}</td><td class="l">${esc(c.sec)}</td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${pct(c)===null?'—':sg(pct(c))+'%'}</td><td class="num">${Number(c.sh)>0?f(c.sh,0):'—'}</td><td style="white-space:nowrap"><input id="dv${i}" type="number" step="any" placeholder="例 +5 / -3" style="width:100px" aria-label="${esc(c.n)}の変動量"> <select id="du${i}" style="width:72px" aria-label="単位"><option value="%">％</option><option value="a">KCO</option></select></td><td style="white-space:nowrap"><button class="btn sm" onclick="movePrice(${i})">変更</button> <button class="btn sm r" onclick="delCo(${i})">上場廃止</button></td></tr>`).join(''),8,'企業がありません。下のフォームから設立してください。')}</tbody></table></div></div>
+ <div class="card mt"><h2>新しい企業を設立（新規上場）</h2><div class="body"><div class="frm">${field('企業名','<input id="an" placeholder="例：KURO AIR">')}${field('コード（英数字2〜6）','<input id="as" maxlength="6" placeholder="例：KRAR" style="text-transform:uppercase">')}${field('業種',window.KuroMarketIndustryOptions.select('ac','その他'))}${field('呼値区分','<select id="at"><option value="topix500">TOPIX500構成銘柄</option><option value="other">その他銘柄</option></select>')}${field('IPO募集価格 (KCO)','<input id="ap" type="number" min="0.01" step="0.01">')}${field('初期発行済株式数（0株可）','<input id="ah" type="number" min="0" step="1" value="0">')}<button class="btn" onclick="addCo()">確認へ進む</button></div></div></div>
+ ${s.cos.length?`<details class="card mt"><summary class="dt">詳細編集（数値の直接入力）<span class="hint"> ※ 通常は使いません。上の「＋/−」での変更を使ってください</span></summary><div class="body"><div class="frm">${field('企業','<select id="dr_t" onchange="fillDirect()">'+coOpts()+'</select>')}${field('企業名','<input id="dr_n">')}${field('業種',window.KuroMarketIndustryOptions.select('dr_c',S.cos[0]?.sec||'その他'))}${field('呼値区分','<select id="dr_tk"><option value="topix500">TOPIX500構成銘柄</option><option value="other">その他銘柄</option></select>')}${field('株価 (KCO)','<input id="dr_p" type="number" step="0.01" min="0.01">')}${field('前日終値 (KCO)','<input id="dr_o" type="number" step="0.01" min="0.01">')}${field('発行済株式数','<input id="dr_h" type="number" step="1" min="1">')}<button class="btn r" onclick="saveDirect()">確認へ進む</button></div></div></details>`:''}`},
 ops(){return`<div class="grid g2"><div class="card"><h2>株価ショック（一括変動）</h2><div class="body"><div class="frm">${field('対象','<select id="sk_t">'+coOpts(1)+'</select>')}${field('変動量（＋/−）','<input id="sk_p" type="number" step="any" placeholder="例 +5 / -3">')}${field('単位','<select id="sk_u"><option value="%">％</option><option value="a">KCO</option></select>')}</div>
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="sk_o">前日終値も同じ比率で動かす（値幅制限を回避）</label>
- <button class="btn mt" onclick="shock()">確認へ進む</button><p class="note">チェックなしの場合、前日終値±${LIMIT*100}%の範囲に収まるよう制限されます。</p></div></div>
+ <button class="btn mt" onclick="shock()">確認へ進む</button><p class="note">チェックなしの場合、各銘柄の前日終値に応じた価格帯別の値幅制限が適用されます。</p></div></div>
  <div class="card"><h2>日次リセット（寄り付き）</h2><div class="body"><div class="frm">${field('対象','<select id="rs_t">'+coOpts(1)+'</select>')}</div><button class="btn mt" onclick="resetDay()">確認へ進む</button><p class="note">現在の株価を新しい前日終値にし、騰落率を0%に戻します。高値・安値・出来高もリセットされます。</p></div></div>
+ <div class="card"><h2>始値・終値の板寄せ（オークション）</h2><div class="body"><div class="frm">${field('対象銘柄','<select id="ca_t"><option value="">全銘柄</option>'+coOpts()+'</select>')}</div><button class="btn b mt" onclick="runCallAuction()">板寄せを実行</button><div class="tabs mt"><button class="btn r" onclick="haltSelectedCompany()">選択銘柄を売買停止</button><button class="btn o" onclick="resumeSelectedCompany()">再開板寄せ</button></div><p class="note">停止中の銘柄は通常売買を受け付けず、再開板寄せが成立するまで停止を維持します。買い・売り注文を集約して単一価格で約定します。</p></div></div>
  <div class="card"><h2>株価の値動きデータを初期化</h2><div class="body"><p class="note" style="margin:0 0 12px">全銘柄の株価・始値・前日終値・高値・安値と値動き履歴を消去します。出来高を0にし、発行済株式数も未設定に戻します。銘柄名・コード・業種・企業情報・市場設定・実レートの為替データは保持されます。</p><button class="btn r" onclick="resetStockPrices()">全銘柄の値動きをリセット</button></div></div>
  <div class="card"><h2>株式分割</h2><div class="body"><div class="frm">${field('銘柄','<select id="sp_t">'+coOpts()+'</select>')}${field('分割倍率（2＝1株を2株に）','<input id="sp_n" type="number" min="2" step="1" placeholder="例 2">')}</div><button class="btn mt" onclick="split()">確認へ進む</button><p class="note">株価・前日終値は1/倍率、発行済株式数・保有数量・注文数量は倍率倍になります。時価総額と評価額は変わりません。</p></div></div>
  <div class="card"><h2>増資（新株の発行）</h2><div class="body"><div class="frm">${field('銘柄','<select id="cp_t">'+coOpts()+'</select>')}${field('新規発行株数','<input id="cp_v" type="number" min="1" step="1" placeholder="例 100000">')}${field('新株の募集価格 (KCO)','<input id="cp_p" type="number" min="0.01" step="0.01" placeholder="未入力なら現在値">')}</div><button class="btn mt" onclick="capital()">確認へ進む</button><p class="note">新株は募集価格で販売され、買い手が購入した時点で会社資金に入金されます。発行しただけでは株価は変わりません。既存株主の持分割合は希薄化します。</p></div></div>
@@ -769,7 +770,7 @@ async function toggleEdit(){if(edit)return endEdit('介入モードを終了し�
 /* ===== 共通計算 ===== */
 const dlt=(b,v,u)=>u==='%'?b*(1+v/100):b+v;
 const unitTxt=(v,u)=>sg(v)+(u==='%'?'%':' KCO');
-const clampP=(c,p)=>Math.min(c.o*(1+LIMIT),Math.max(c.o*(1-LIMIT),Math.max(.01,p)));
+const clampP=(c,p)=>{const band=c.priceLimit&&Number.isFinite(Number(c.priceLimit.lower))&&Number.isFinite(Number(c.priceLimit.upper))?c.priceLimit:{lower:c.o*(1-LIMIT),upper:c.o*(1+LIMIT)};return Math.min(Number(band.upper),Math.max(Number(band.lower),Math.max(.01,p)))};
 const inp=id=>$(id).value.trim()===''?NaN:+$(id).value;
 const tName=t=>t==='ALL'?'全銘柄':t.startsWith('sec:')?'業種 '+t.slice(4):t;
 /* ===== 操作：市場 ===== */
@@ -777,23 +778,23 @@ function toggleHalt(){const h=!!S.halt;go({title:h?'取引を再開します':'�
 function movePrice(i){const c=S.cos[i],v=inp('dv'+i),u=val('du'+i);if(!(Number(c?.p)>0)||!(Number(c?.o)>0))return toast('初値が未設定です。先に「数値を直接編集」から初値・発行済株式数を設定してください。',1);if(!isFinite(v)||!v)return toast('変動量を入れてください（例：+5 または -3）',1);
  if(u==='%'&&v<=-95)return toast('％は -95 より大きい値にしてください',1);
  const raw=Math.max(.01,dlt(c.p,v,u)),np=clampP(c,raw),lim=Math.abs(np-raw)>1e-9;
- go({title:'株価を変更します',danger:Math.abs(np/c.p-1)>=.1,ok:'変更する',lines:[`${c.n}（${c.s}）`,`株価：${f(c.p)} → ${f(np)} KCO（${sg(np-c.p)} ／ ${sg((np/c.p-1)*100)}%）`,...(lim?[`値幅制限（前日終値の±${LIMIT*100}%）により、入力より小さい変動に制限されます。`]:[])]},
+ go({title:'株価を変更します',danger:Math.abs(np/c.p-1)>=.1,ok:'変更する',lines:[`${c.n}（${c.s}）`,`株価：${f(c.p)} → ${f(np)} KCO（${sg(np-c.p)} ／ ${sg((np/c.p-1)*100)}%）`,...(lim?[`前日終値に応じた値幅制限により、入力より小さい変動に制限されます。`]:[])]},
   ()=>mut(s=>{const k=s.cos.find(x=>x.s===c.s);if(!k)return{e:'企業が見つかりません'};const b=k.p,p=clampP(k,dlt(k.p,v,u));k.p=p;k.h=Math.max(k.h,p);k.l=Math.min(k.l,p);return{m:`株価変更：${k.n}（${k.s}）${f(b)} → ${f(p)}（${unitTxt(v,u)}）`}}))}
-function fillDirect(){const c=S.cos.find(x=>x.s===(($('dr_t')||{}).value));if(!c)return;$('dr_n').value=c.n;const sector=$('dr_c'),currentSector=String(c.sec||'その他');if(sector&&!Array.from(sector.options).some(option=>option.value===currentSector)){const legacy=document.createElement('option');legacy.value=currentSector;legacy.textContent='現在の業種：'+currentSector;sector.insertBefore(legacy,sector.firstChild)}if(sector)sector.value=currentSector;$('dr_p').value=Number(c.p)>0?Number(c.p).toFixed(2):'';$('dr_o').value=Number(c.o)>0?Number(c.o).toFixed(2):'';$('dr_h').value=Number(c.sh)>0?c.sh:''}
+function fillDirect(){const c=S.cos.find(x=>x.s===(($('dr_t')||{}).value));if(!c)return;$('dr_n').value=c.n;const sector=$('dr_c'),currentSector=String(c.sec||'その他');if(sector&&!Array.from(sector.options).some(option=>option.value===currentSector)){const legacy=document.createElement('option');legacy.value=currentSector;legacy.textContent='現在の業種：'+currentSector;sector.insertBefore(legacy,sector.firstChild)}if(sector)sector.value=currentSector;const tick=$('dr_tk');if(tick)tick.value=c.tickClass==='other'?'other':'topix500';$('dr_p').value=Number(c.p)>0?Number(c.p).toFixed(2):'';$('dr_o').value=Number(c.o)>0?Number(c.o).toFixed(2):'';$('dr_h').value=Number(c.sh)>0?c.sh:''}
 function saveDirect(){const code=val('dr_t'),c=S.cos.find(x=>x.s===code);if(!c)return toast('企業を選んでください',1);
- const n=txt('dr_n'),sec=txt('dr_c')||'その他',p=inp('dr_p'),o=inp('dr_o'),sh=Math.floor(inp('dr_h'));
+ const n=txt('dr_n'),sec=txt('dr_c')||'その他',tickClass=val('dr_tk')==='other'?'other':'topix500',p=inp('dr_p'),o=inp('dr_o'),sh=Math.floor(inp('dr_h'));
  if(!n||!(p>0)||!(o>0)||!(sh>=1))return toast('すべての項目を正しく入力してください',1);
- const L=[];if(n!==c.n)L.push(`企業名：${c.n} → ${n}`);if(sec!==c.sec)L.push(`業種：${c.sec} → ${sec}`);if(Math.abs(p-c.p)>1e-9)L.push(`株価：${f(c.p)} → ${f(p)}`);if(Math.abs(o-c.o)>1e-9)L.push(`前日終値：${f(c.o)} → ${f(o)}`);if(sh!==c.sh)L.push(`発行済株式数：${f(c.sh,0)} → ${f(sh,0)}`);
+ const L=[];if(n!==c.n)L.push(`企業名：${c.n} → ${n}`);if(sec!==c.sec)L.push(`業種：${c.sec} → ${sec}`);if(Math.abs(p-c.p)>1e-9)L.push(`株価：${f(c.p)} → ${f(p)}`);if(Math.abs(o-c.o)>1e-9)L.push(`前日終値：${f(c.o)} → ${f(o)}`);if(sh!==c.sh)L.push(`発行済株式数：${f(c.sh,0)} → ${f(sh,0)}`);if(tickClass!==(c.tickClass==='other'?'other':'topix500'))L.push('呼値区分：'+(tickClass==='other'?'その他銘柄':'TOPIX500構成銘柄'));
  if(!L.length)return toast('変更がありません',1);
  go({title:'数値を直接書き換えます',danger:1,ok:'書き換える',lines:[`${c.n}（${code}）`,...L,'通常は「＋/−」での変更を使ってください。']},
-  ()=>mut(s=>{const k=s.cos.find(x=>x.s===code);if(!k)return{e:'企業が見つかりません'};let m=`直接編集：${code} `+L.join('／');k.n=n;k.sec=sec;k.sh=sh;k.p=p;k.o=o;if(p>o*(1+LIMIT)||p<o*(1-LIMIT)){k.o=p;m+='（値幅制限のため前日終値も株価に合わせました）'}k.h=Math.max(k.h,p);k.l=Math.min(k.l,p);return{m}}))}
-function addCo(){const n=txt('an'),code=txt('as').toUpperCase(),sec=txt('ac')||'その他',p=inp('ap'),sh=Math.floor(inp('ah'));
+  ()=>mut(s=>{const k=s.cos.find(x=>x.s===code);if(!k)return{e:'企業が見つかりません'};const band=k.priceLimit&&Number.isFinite(Number(k.priceLimit.lower))&&Number.isFinite(Number(k.priceLimit.upper))?k.priceLimit:{lower:o*(1-LIMIT),upper:o*(1+LIMIT)};if(p<Number(band.lower)||p>Number(band.upper))return{e:'入力した株価が価格帯別の値幅制限を超えています。'};let m=`直接編集：${code} `+L.join('／');k.n=n;k.sec=sec;k.tickClass=tickClass;k.sh=sh;k.p=p;k.o=o;k.h=Math.max(k.h,p);k.l=Math.min(k.l,p);return{m}}))}
+function addCo(){const n=txt('an'),code=txt('as').toUpperCase(),sec=txt('ac')||'その他',tickClass=val('at')==='other'?'other':'topix500',p=inp('ap'),sh=Math.floor(inp('ah'));
  if(!n||!(p>0)||!Number.isSafeInteger(sh)||sh<0)return toast('企業名・IPO募集価格・発行済株式数（0株以上）を入力してください',1);
  if(!/^[A-Z0-9]{2,6}$/.test(code))return toast('コードは英数字2〜6文字で入力してください',1);
  if(S.cos.some(c=>c.s===code))return toast('そのコードは既に使われています',1);
  const offerId=crypto.randomUUID(),createdAt=new Date().toISOString();
- go({title:'新しい企業を上場します',ok:'上場する',lines:[`${n}（${code}）／ ${sec}`,`IPO募集価格：${f(p)} KCO ／ 発行済株式数：${f(sh,0)}株`,'この募集価格は初値ではありません。最初に成立した売買価格が初値になります。']},
-  ()=>mut(s=>{if(s.cos.some(c=>c.s===code))return{e:'そのコードは既に使われています'};s.cos.push({s:code,n,sec,p:null,o:null,op:null,h:null,l:null,vol:0,sh});s.corp=s.corp||{};s.corp[code]={info:{legal:n+' 株式会社',ceo:'',founded:new Date().toISOString().slice(0,10),hq:'',biz:'',emp:1,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:Math.max(sh*4,1000000),fin:[],ir:[],primaryAvailableShares:sh,secondaryAvailableShares:0,primaryIssuePrice:p,primaryIssueLots:sh>0?[{id:offerId,quantity:sh,price:p,createdAt}]:[],log:[{t:new Date().toLocaleString('ja-JP'),a:'新規上場準備：IPO募集価格 '+f(p)+' KCO。初値は初回約定で決定。'}]};return{m:`新規上場：${n}（${code}）IPO募集価格 ${f(p)} KCO`}}))}
+ go({title:'新しい企業を上場します',ok:'上場する',lines:[`${n}（${code}）／ ${sec}`,`呼値区分：${tickClass==='other'?'その他銘柄':'TOPIX500構成銘柄'}`,`IPO募集価格：${f(p)} KCO ／ 発行済株式数：${f(sh,0)}株`,'この募集価格は初値ではありません。最初に成立した売買価格が初値になります。']},
+  ()=>mut(s=>{if(s.cos.some(c=>c.s===code))return{e:'そのコードは既に使われています'};s.cos.push({s:code,n,sec,tickClass,p:null,o:null,op:null,h:null,l:null,vol:0,sh});s.corp=s.corp||{};s.corp[code]={info:{legal:n+' 株式会社',ceo:'',founded:new Date().toISOString().slice(0,10),hq:'',biz:'',emp:1,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:Math.max(sh*4,1000000),fin:[],ir:[],primaryAvailableShares:sh,secondaryAvailableShares:0,primaryIssuePrice:p,primaryIssueLots:sh>0?[{id:offerId,quantity:sh,price:p,createdAt}]:[],log:[{t:new Date().toLocaleString('ja-JP'),a:'新規上場準備：IPO募集価格 '+f(p)+' KCO。初値は初回約定で決定。'}]};return{m:`新規上場：${n}（${code}）IPO募集価格 ${f(p)} KCO`}}))}
 async function runMarketAdminAction(action,payload,message){
  try{
   await window.marketAdminApi('POST',{action,...payload,configVersion:marketStateVersion});
@@ -821,7 +822,11 @@ function shock(){const t=val('sk_t'),v=inp('sk_p'),u=val('sk_u'),mo=$('sk_o').ch
    return{m:`株価一括変更 ${unitTxt(v,u)}：${tName(t)}（${M.length}銘柄）${mo?'・前日終値も変動':''}`}}))}
 function resetDay(){const t=val('rs_t'),L=pick(S,t);if(!L.length)return toast('対象の銘柄がありません',1);
  go({title:'日次リセットを行います',danger:1,ok:'リセットする',lines:[`対象：${tName(t)}（${L.length}銘柄）`,'前日終値を現在の株価に置き換え、始値・高値・安値・出来高をリセットします。','現在の騰落率はすべて0%になります。']},
-  ()=>mut(s=>{const M=pick(s,t);if(!M.length)return{e:'対象の銘柄がありません'};M.forEach(c=>{c.o=c.p;c.op=c.p;c.h=c.p;c.l=c.p;c.vol=0});return{m:`日次リセット：${tName(t)}（${M.length}銘柄）`}}))}
+  ()=>mut(s=>{const M=pick(s,t);if(!M.length)return{e:'対象の銘柄がありません'};M.forEach(c=>{
+    c.prevClose=c.p;
+    c.o=c.p;c.op=c.p;c.h=c.p;c.l=c.p;
+    c.vol=0;c.turnover=0;c.vwap=null;c.lastTradeAt=null;
+   });return{m:`日次リセット：${tName(t)}（${M.length}銘柄）`}}))}
 function resetStockPrices(){
  const count=S.cos.length;
  if(!count)return toast('対象の銘柄がありません',1);
@@ -832,6 +837,47 @@ function resetStockPrices(){
   '銘柄名・コード・業種・会社情報・市場設定・実レートの為替データは残します。',
   'リセット後に自動で株価は生成されません。管理者が初値と発行済株式数を設定するまで売買できません。'
  ]},()=>{void runMarketAdminAction('reset_stock_prices',{},'全銘柄の株価変動データを初期化しました')});
+}
+function haltSelectedCompany(){
+ const symbol=val('ca_t')||'';
+ if(!symbol)return toast('売買停止する銘柄を選択してください',1);
+ const company=S.cos.find(item=>item.s===symbol);
+ if(!company)return toast('企業が見つかりません',1);
+ if(company.tradingHalt)return toast('この銘柄は既に売買停止中です',1);
+ go({title:'銘柄の売買を停止します',danger:1,ok:'売買停止する',lines:[
+  company.n+'（'+symbol+'）',
+  'この銘柄の連続売買を停止し、注文は板に残します。',
+  '再開するときは再開板寄せの成立が必要です。'
+ ]},()=>{void runMarketAdminAction('halt_company',{symbol,reason:'管理者による売買停止'},'銘柄 '+symbol+' の売買を停止しました')});
+}
+function resumeSelectedCompany(){
+ const symbol=val('ca_t')||'';
+ if(!symbol)return toast('再開する銘柄を選択してください',1);
+ const company=S.cos.find(item=>item.s===symbol);
+ if(!company)return toast('企業が見つかりません',1);
+ if(!company.tradingHalt)return toast('この銘柄は売買停止中ではありません',1);
+ go({title:'再開板寄せを実行します',ok:'再開板寄せを実行',lines:[
+  company.n+'（'+symbol+'）',
+  '現在の未約定注文を板寄せし、約定が成立した場合だけ売買を再開します。',
+  '約定がない場合は売買停止を維持します。'
+ ]},()=>{void runMarketAdminAction('resume_company',{symbol},'再開板寄せが成立し、'+symbol+' の売買を再開しました')});
+}
+function runCallAuction(){
+ const symbol=val('ca_t')||'';
+ const target=symbol?S.cos.filter(company=>company.s===symbol):S.cos;
+ if(!target.length)return toast('対象の銘柄がありません',1);
+ const label=symbol?target[0].n+'（'+symbol+'）':'全銘柄 '+target.length+'社';
+ go({
+  title:'板寄せ方式で価格を決定します',
+  ok:'板寄せを実行',
+  lines:[
+   '対象：'+label,
+   '現在の買い注文・売り注文を集約し、約定可能数量が最大となる価格を計算します。',
+   '価格優先・時間優先を適用し、同一ユーザー同士の約定を防止します。',
+   '初値未成立の銘柄は、この約定価格が初値になります。',
+   '既存注文・残高・保有株式を確認して、全件をまとめて保存します。'
+  ]
+ },()=>{void runMarketAdminAction('run_call_auction',symbol?{symbol}:{},'板寄せ処理を実行しました')});
 }
 function split(){
  const t=val('sp_t'),n=Math.floor(inp('sp_n')),c=S.cos.find(x=>x.s===t);

@@ -3,6 +3,7 @@ import {
   marketExecutePendingOrders, marketApplyStockTrade, marketGetHeldStockShares,
   marketEnsureCompanyShareInventory, marketGuardedBatch, marketAdminAudit, marketNormalizeState
 } from "./kuro-market-d1.js";
+import { getMarketExchangeSession } from "./market-exchange-session.js";
 
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 
@@ -301,6 +302,11 @@ export async function handleKuroMarketBotsRequest(request, env) {
 }
 
 export async function handleKuroMarketScheduledBots(env, options = {}) {
+  const scheduledAt = Number(options?.scheduledTime) > 0 ? Number(options.scheduledTime) : Date.now();
+  const session = getMarketExchangeSession(scheduledAt);
+  if (!session.continuousTrading) {
+    return { skipped: true, reason: "stock_exchange_not_in_continuous_session", phase: session.phase };
+  }
   const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
 
@@ -326,7 +332,6 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     if (!runtime) return { skipped: true, reason: "market_bot_runtime_not_ready" };
     if (!triggerState) return { skipped: true, reason: "market_bot_trigger_state_not_ready" };
 
-    const scheduledAt = Number(options?.scheduledTime) > 0 ? Number(options.scheduledTime) : Date.now();
     const triggerType = String(options?.triggerType || "scheduled");
     const scheduleBucket = Math.floor(scheduledAt / BOT_SCHEDULE_INTERVAL_MS);
     const randomSchedule = triggerType === "random" ? getKuroMarketRandomBotSchedule(scheduledAt) : null;

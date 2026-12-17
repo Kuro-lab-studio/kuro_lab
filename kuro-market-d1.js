@@ -4,7 +4,7 @@ const MARKET_FEE = 0.001;
 const MARKET_INITIAL_CASH = 10000;
 const FX_SPREAD = 0.0004;
 const MARKET_TICK_MS = 3000;
-const MARKET_LIMIT = 0.2;
+const marketExchangeSchemaReady = new WeakSet();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { verifyKuroMarketAdmin, verifyKuroMarketCompanyAccess } from "./kuro-market-admin-auth.js";
@@ -29,6 +29,12 @@ function parseJson(value, fallback) {
 }
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
+import {
+  calculateCallAuction, isValidTickPrice, normalizePriceToTick, tickSizeForPrice,
+  dailyPriceLimitBand, specialQuoteUpdateWidth
+} from "./market-exchange-engine.js";
+import { getMarketExchangeSession, getScheduledMarketAuctionEvent } from "./market-exchange-session.js";
+import { MARKET_TURSO_SYSTEM_SCHEMA } from "./market-turso-schema.js";
 
 async function marketAccountGet(db, userId) {
   if (db?.marketAccounts?.get) return db.marketAccounts.get(userId);
@@ -54,16 +60,51 @@ function marketAccountRowFromModel(existing, userId, account, now) {
   };
 }
 async function marketAccountPrepareInsert(db, row) {
-  if (db?.marketAccounts?.prepareInsert) return db.marketAccounts.prepareInsert(row);
+  const canonicalRow = { ...row, orders_json: "[]" };
+  if (db?.marketAccounts?.prepareInsert) return db.marketAccounts.prepareInsert(canonicalRow);
   return db.prepare(
     "INSERT OR IGNORE INTO market_user_accounts(user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
-  ).bind(row.user_id,row.cash,row.holdings_json,row.wallets_json,row.orders_json,row.history_json,row.fx_history_json,row.version,row.created_at,row.updated_at);
+  ).bind(row.user_id,row.cash,row.holdings_json,row.wallets_json,"[]",row.history_json,row.fx_history_json,row.version,row.created_at,row.updated_at);
 }
 async function marketAccountPrepareUpdate(db, row, expectedVersion) {
   if (db?.marketAccounts?.prepareUpdate) return db.marketAccounts.prepareUpdate(row, expectedVersion);
   return db.prepare(
-    "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
-  ).bind(row.cash,row.holdings_json,row.wallets_json,row.orders_json,row.history_json,row.fx_history_json,row.updated_at,row.user_id,expectedVersion);
+    "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
+  ).bind(row.cash,row.holdings_json,row.wallets_json,row.history_json,row.fx_history_json,row.updated_at,row.user_id,expectedVersion);
+}
+function marketAccountOrderOperations(db, userId, orders, now = new Date().toISOString()) {
+  const owner = String(userId || "");
+  if (!owner) throw new Error("Order owner is required");
+  const valid = (Array.isArray(orders) ? orders : []).slice(0, 100).map(order => ({
+    id: String(order?.id || ""),
+    symbol: String(order?.sym || "").trim().toUpperCase(),
+    side: String(order?.side || "").trim().toLowerCase(),
+    quantity: Math.floor(Number(order?.q)),
+    price: Number(order?.lp),
+    createdAtMs: Math.max(0, Number(order?.createdAtMs) || 0)
+  })).filter(order =>
+    order.id && /^[A-Z0-9]{2,6}$/.test(order.symbol) &&
+    ["buy","sell"].includes(order.side) && Number.isSafeInteger(order.quantity) &&
+    order.quantity > 0 && Number.isFinite(order.price) && order.price > 0
+  );
+  const operations = [
+    db.prepare("DELETE FROM market_exchange_orders WHERE user_id=?").bind(owner)
+  ];
+  for (const order of valid) {
+    operations.push(db.prepare(
+      "INSERT INTO market_exchange_orders(order_id,user_id,symbol,side,quantity,limit_price,created_at_ms,updated_at) " +
+      "VALUES(?,?,?,?,?,?,?,?)"
+    ).bind(order.id, owner, order.symbol, order.side, order.quantity, order.price, order.createdAtMs, now));
+  }
+  operations.push(db.prepare(
+    "UPDATE market_user_accounts SET orders_json=COALESCE((" +
+    "SELECT json_group_array(json_object(" +
+    "'id',order_id,'side',side,'sym',symbol,'q',quantity,'lp',limit_price,'createdAtMs',created_at_ms)) " +
+    "FROM (SELECT order_id,side,symbol,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders WHERE user_id=? ORDER BY created_at_ms ASC,order_id ASC)" +
+    "),'[]') WHERE user_id=?"
+  ).bind(owner, owner));
+  return operations;
 }
 function initCompany(company) {
   const c = { ...company };
@@ -77,6 +118,36 @@ function initCompany(company) {
   c.l = positive(c.l) || positive(c.p);
   c.sh = positive(c.sh) || 0;
   c.vol = Number.isFinite(Number(c.vol)) && Number(c.vol) >= 0 ? Number(c.vol) : 0;
+  c.turnover = Number.isFinite(Number(c.turnover)) && Number(c.turnover) >= 0 ? Number(c.turnover) : 0;
+  c.vwap = Number.isFinite(Number(c.vwap)) && Number(c.vwap) > 0 ? Number(c.vwap) : (c.vol > 0 && c.turnover > 0 ? c.turnover / c.vol : null);
+  c.prevClose = positive(c.prevClose);
+  c.tickClass = c.tickClass === "other" ? "other" : "topix500";
+  const referencePrice = c.prevClose || positive(c.o);
+  c.priceLimit = dailyPriceLimitBand(referencePrice);
+  c.tickSize = tickSizeForPrice(positive(c.p) || referencePrice || 1, c.tickClass);
+  c.specialQuoteUpdateWidth = specialQuoteUpdateWidth(positive(c.p) || referencePrice || 1);
+  c.tradingHalt = Boolean(c.tradingHalt);
+  c.haltReason = String(c.haltReason || "").slice(0, 160);
+  c.haltedAt = Number.isFinite(Number(c.haltedAt)) && Number(c.haltedAt) > 0 ? Number(c.haltedAt) : null;
+  c.dailySessionDate = /^\d{4}-\d{2}-\d{2}$/.test(String(c.dailySessionDate || ""))
+    ? String(c.dailySessionDate)
+    : (c.lastTradeAt && Number.isFinite(Date.parse(c.lastTradeAt))
+      ? getMarketExchangeSession(Date.parse(c.lastTradeAt)).businessDate : null);
+  c.dailyOpenEstablished = typeof c.dailyOpenEstablished === "boolean"
+    ? c.dailyOpenEstablished
+    : Boolean(c.dailySessionDate);
+  c.specialQuote = c.specialQuote && typeof c.specialQuote === "object" && !Array.isArray(c.specialQuote)
+    ? {
+        side: c.specialQuote.side === "sell" ? "sell" : "buy",
+        price: positive(c.specialQuote.price),
+        startedAt: Math.max(0, Number(c.specialQuote.startedAt) || 0),
+        updatedAt: Math.max(0, Number(c.specialQuote.updatedAt) || 0),
+        nextUpdateAt: Math.max(0, Number(c.specialQuote.nextUpdateAt) || 0),
+        updateCount: Math.max(0, Math.floor(Number(c.specialQuote.updateCount) || 0))
+      }
+    : null;
+  if (!c.specialQuote?.price) c.specialQuote = null;
+  c.lastTradeAt = typeof c.lastTradeAt === "string" ? c.lastTradeAt.slice(0, 40) : null;
   return c;
 }
 function defaultMarketState() {
@@ -176,12 +247,143 @@ function accountFromRow(row) {
 function accountColumns(account) {
   return [
     Number(account.cash), JSON.stringify(account.hold || {}), JSON.stringify(account.wal || {}),
-    JSON.stringify(account.ord || []), JSON.stringify(account.hist || []), JSON.stringify(account.fxh || [])
+    JSON.stringify(account.hist || []), JSON.stringify(account.fxh || [])
   ];
+}
+function getOrderReservations(account, symbol = null) {
+  let cash = 0;
+  const shares = {};
+  for (const order of Array.isArray(account?.ord) ? account.ord : []) {
+    const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+    const price = Number(order?.lp);
+    const side = String(order?.side || "").toLowerCase();
+    const orderSymbol = String(order?.sym || "").toUpperCase();
+    if (!quantity || !Number.isFinite(price) || price <= 0) continue;
+    if (side === "buy") cash += quantity * price * (1 + MARKET_FEE);
+    else if (side === "sell" && orderSymbol) {
+      shares[orderSymbol] = (shares[orderSymbol] || 0) + quantity;
+    }
+  }
+  return { cash, shares, reservedShares: symbol ? Number(shares[String(symbol).toUpperCase()] || 0) : 0 };
 }
 async function getAll(statement) {
   const result = await statement.all();
   return Array.isArray(result?.results) ? result.results : [];
+}
+async function ensureMarketTradeLedgerSchema(db) {
+  if (!db || (typeof db !== "object" && typeof db !== "function")) return;
+  if (marketExchangeSchemaReady.has(db)) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_trades (" +
+    "trade_id TEXT PRIMARY KEY,symbol TEXT NOT NULL,buyer_user_id TEXT NOT NULL,seller_user_id TEXT NOT NULL," +
+    "buy_order_id TEXT,sell_order_id TEXT,quantity INTEGER NOT NULL CHECK(quantity>0),price REAL NOT NULL CHECK(price>0)," +
+    "notional REAL NOT NULL,buyer_fee REAL NOT NULL DEFAULT 0,seller_fee REAL NOT NULL DEFAULT 0," +
+    "mechanism TEXT NOT NULL CHECK(mechanism IN ('continuous','market','auction')),executed_at TEXT NOT NULL)"
+    ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_trades_symbol_time ON market_exchange_trades(symbol,executed_at DESC)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_trades_time ON market_exchange_trades(executed_at DESC)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_auction_runs (" +
+    "event_key TEXT PRIMARY KEY,business_date TEXT NOT NULL," +
+    "auction_type TEXT NOT NULL CHECK(auction_type IN ('daily_reset','morning_open','afternoon_open','afternoon_close'))," +
+    "status TEXT NOT NULL CHECK(status IN ('running','completed','failed'))," +
+    "lease_until_ms INTEGER NOT NULL DEFAULT 0,executed_at TEXT,result_json TEXT,last_error TEXT)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_auction_runs_date " +
+    "ON market_exchange_auction_runs(business_date,auction_type)"
+  ).run();
+
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_orders (" +
+    "order_id TEXT PRIMARY KEY,user_id TEXT NOT NULL,symbol TEXT NOT NULL," +
+    "side TEXT NOT NULL CHECK(side IN ('buy','sell')),quantity INTEGER NOT NULL CHECK(quantity>0)," +
+    "limit_price REAL NOT NULL CHECK(limit_price>0),created_at_ms INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_orders_symbol_side_price_time " +
+    "ON market_exchange_orders(symbol,side,limit_price,created_at_ms,order_id)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_orders_user_symbol " +
+    "ON market_exchange_orders(user_id,symbol)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_exchange_orders_migrations (" +
+    "version TEXT PRIMARY KEY,applied_at TEXT NOT NULL)"
+  ).run();
+  // Version 1 mirrored account JSON into the order book. Remove those
+  // projection triggers before switching the source of truth to the normalized
+  // order table; keep account deletion cleanup only.
+  await db.prepare("DROP TRIGGER IF EXISTS market_exchange_orders_account_insert").run();
+  await db.prepare("DROP TRIGGER IF EXISTS market_exchange_orders_account_update").run();
+  for (const triggerSql of MARKET_TURSO_SYSTEM_SCHEMA.find(table => table.name === "market_exchange_orders")?.triggers || []) {
+    await db.prepare(triggerSql).run();
+  }
+
+  // One-time migration of the previous orders_json write model. From this point
+  // the normalized order table is authoritative; orders_json is a read mirror.
+  const canonicalVersion = "orders-canonical-v2";
+  const canonical = await db.prepare(
+    "SELECT version FROM market_exchange_orders_migrations WHERE version=? LIMIT 1"
+  ).bind(canonicalVersion).first();
+  if (!canonical) {
+    const now = new Date().toISOString();
+    const backfill = db.prepare(
+      "INSERT OR IGNORE INTO market_exchange_orders(" +
+      "order_id,user_id,symbol,side,quantity,limit_price,created_at_ms,updated_at) " +
+      "SELECT CAST(json_extract(item.value,'$.id') AS TEXT),account.user_id," +
+      "UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT)))," +
+      "LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT)))," +
+      "CAST(json_extract(item.value,'$.q') AS INTEGER)," +
+      "CAST(json_extract(item.value,'$.lp') AS REAL)," +
+      "CAST(COALESCE(json_extract(item.value,'$.createdAtMs'),0) AS INTEGER),account.updated_at " +
+      "FROM market_user_accounts AS account," +
+      "json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS item " +
+      "WHERE COALESCE(CAST(json_extract(item.value,'$.id') AS TEXT),'')<>'' " +
+      "AND UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT)))<>'' " +
+      "AND LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT))) IN ('buy','sell') " +
+      "AND CAST(COALESCE(json_extract(item.value,'$.q'),0) AS INTEGER)>0 " +
+      "AND CAST(COALESCE(json_extract(item.value,'$.lp'),0) AS REAL)>0"
+    );
+    const markCanonical = db.prepare(
+      "INSERT OR IGNORE INTO market_exchange_orders_migrations(version,applied_at) VALUES(?,?)"
+    ).bind(canonicalVersion, now);
+    await db.batch([backfill, markCanonical]);
+  }
+  await db.prepare(
+    "UPDATE market_user_accounts SET orders_json=COALESCE((" +
+    "SELECT json_group_array(json_object(" +
+    "'id',order_id,'side',side,'sym',symbol,'q',quantity,'lp',limit_price,'createdAtMs',created_at_ms)) " +
+    "FROM (SELECT order_id,side,symbol,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders WHERE user_id=market_user_accounts.user_id " +
+    "ORDER BY created_at_ms ASC,order_id ASC)" +
+    "),'[]')"
+  ).run();
+  marketExchangeSchemaReady.add(db);
+}
+function prepareMarketExchangeTrade(db, trade) {
+  const quantity = Math.floor(Number(trade.quantity));
+  const price = Number(trade.price);
+  const notional = quantity * price;
+  if (!Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isFinite(price) || price <= 0 ||
+      !Number.isFinite(notional) || notional <= 0) {
+    throw Object.assign(new Error("約定履歴の数値が正しくありません。"), { status: 409 });
+  }
+  return db.prepare(
+    "INSERT INTO market_exchange_trades(" +
+    "trade_id,symbol,buyer_user_id,seller_user_id,buy_order_id,sell_order_id,quantity,price,notional," +
+    "buyer_fee,seller_fee,mechanism,executed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+  ).bind(
+    crypto.randomUUID(), String(trade.symbol), String(trade.buyerId), String(trade.sellerId),
+    trade.buyOrderId ? String(trade.buyOrderId) : null, trade.sellOrderId ? String(trade.sellOrderId) : null,
+    quantity, price, notional, notional * MARKET_FEE, notional * MARKET_FEE,
+    String(trade.mechanism), String(trade.executedAt || new Date().toISOString())
+  );
 }
 async function authenticate(request, env, { optional = false } = {}) {
   const token = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
@@ -266,7 +468,15 @@ async function ensureUserAccount(db, userId) {
   return row;
 }
 function clampPrice(company, price) {
-  return Math.min(company.o * (1 + MARKET_LIMIT), Math.max(company.o * (1 - MARKET_LIMIT), Math.max(0.01, price)));
+  const value = Math.max(0.01, Number(price) || 0.01);
+  const reference = Number(company?.prevClose) > 0
+    ? Number(company.prevClose)
+    : Number(company?.o) > 0 ? Number(company.o) : 0;
+  const band = dailyPriceLimitBand(reference);
+  if (!band) return value;
+  const lower = Math.max(0.01, band.lower);
+  const upper = Math.max(lower, band.upper);
+  return Math.min(upper, Math.max(lower, value));
 }
 async function maybeRefreshFx(db, row) {
   if (!row) return row;
@@ -330,10 +540,15 @@ async function maybeTick(db, row) {
 }
 async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, side, symbol, quantity) {
   const company = state.cos.find(item => item.s === symbol);
+  if (company?.tradingHalt) throw Object.assign(new Error("この銘柄は売買停止中です。再開板寄せの成立後に取引できます。"), { status: 423 });
   if (!company || !(Number(company.p) > 0) || !(Number(company.o) > 0)) {
     throw Object.assign(new Error("初値が未成立のため成行注文は利用できません。指値注文を利用してください。"), { status: 409 });
   }
-  const rows = await marketAccountAll(db);
+  const rows = await getAll(db.prepare(
+    "SELECT account.* FROM market_user_accounts AS account " +
+    "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+    "WHERE active_order.user_id=account.user_id)"
+  ));
   const participants = new Map();
   const orders = [];
   for (const row of rows) {
@@ -346,6 +561,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
       if (order?.sym !== symbol || order?.side !== (side === "buy" ? "sell" : "buy") ||
           !(Number(order?.lp) > 0) || !(Number(order?.q) > 0)) continue;
       const limitPrice = Number(order.lp);
+      if (!isValidTickPrice(limitPrice, company.tickClass)) continue;
       const permittedPrice = clampPrice(company, limitPrice);
       if (Math.abs(permittedPrice - limitPrice) > 0.0100001) continue;
       participants.set(id, participant);
@@ -359,10 +575,12 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     ? a.price - b.price || a.time - b.time || a.index - b.index
     : b.price - a.price || a.time - b.time || a.index - b.index);
 
+  const ownReservations = getOrderReservations(buyerOrSeller);
   let remaining = Math.floor(Number(quantity));
   const requestedQuantity = remaining;
   let filledQuantity = 0;
   let totalValue = 0;
+  const tradeLedgerOperations = [];
   for (const entry of orders) {
     if (remaining <= 0) break;
     const counterparty = entry.participant.account;
@@ -376,18 +594,19 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
         entry.participant.modified = true;
         continue;
       }
-      const affordable = Math.floor(
-        Math.max(0, Number(buyerOrSeller.cash) || 0) / (price * (1 + MARKET_FEE))
-      );
+      const freeCash = Math.max(0, (Number(buyerOrSeller.cash) || 0) - ownReservations.cash);
+      const affordable = Math.floor(freeCash / (price * (1 + MARKET_FEE)));
       available = Math.min(available, affordable, Math.floor(Number(entry.order.q)));
     } else {
       const buyerCash = Math.max(0, Number(counterparty.cash) || 0);
       const affordable = Math.floor(buyerCash / (price * (1 + MARKET_FEE)));
       available = Math.min(affordable, Math.floor(Number(entry.order.q)));
       const ownHolding = buyerOrSeller.hold?.[symbol];
-      if (Number(ownHolding?.q || 0) <= 0) {
-        throw Object.assign(new Error("売却できる保有株がありません。"), { status: 400 });
+      const freeShares = Math.max(0, Math.floor(Number(ownHolding?.q || 0) - ownReservations.reservedShares));
+      if (freeShares <= 0) {
+        throw Object.assign(new Error("売却可能な未注文の保有株がありません。"), { status: 400 });
       }
+      available = Math.min(available, freeShares);
     }
     const fillQuantity = Math.min(remaining, available);
     if (!(fillQuantity > 0)) continue;
@@ -410,6 +629,16 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     filledQuantity += fillQuantity;
     totalValue += price * fillQuantity;
     recordStockExecution(state, symbol, fillQuantity, price);
+    tradeLedgerOperations.push(await prepareMarketExchangeTrade(db, {
+      symbol,
+      buyerId: side === "buy" ? userId : entry.participant.row.user_id,
+      sellerId: side === "sell" ? userId : entry.participant.row.user_id,
+      buyOrderId: side === "sell" ? entry.order.id : null,
+      sellOrderId: side === "buy" ? entry.order.id : null,
+      quantity: fillQuantity,
+      price,
+      mechanism: "market"
+    }));
   }
 
   if (!(filledQuantity > 0)) {
@@ -426,23 +655,30 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     counterpartyUpdates.push(await marketAccountPrepareUpdate(
       db, nextRow, Number(participant.row.version)
     ));
+    counterpartyUpdates.push(...marketAccountOrderOperations(
+      db, participant.row.user_id, participant.account.ord, now
+    ));
   }
   return {
     requestedQuantity, filledQuantity, remainingQuantity: remaining,
-    averagePrice: totalValue / filledQuantity, totalValue, counterpartyUpdates
+    averagePrice: totalValue / filledQuantity, totalValue, counterpartyUpdates, tradeLedgerOperations
   };
 }
 
 async function executePendingOrders(db, sharedRow) {
   if (!sharedRow) return sharedRow;
+  const session = getMarketExchangeSession(Date.now());
+  if (!session.continuousTrading || getScheduledMarketAuctionEvent(Date.now())) return sharedRow;
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) return sharedRow;
 
   // Read the single shared pool of user orders. Matching is price-time priority:
   // best bid/highest first, best ask/lowest first, then oldest order.
-  const rows = (await marketAccountAll(db))
-    .filter(row => Array.isArray(parseJson(row.orders_json, [])) && parseJson(row.orders_json, []).length)
-    .slice(0, 200);
+  const rows = await getAll(db.prepare(
+    "SELECT account.* FROM market_user_accounts AS account " +
+    "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+    "WHERE active_order.user_id=account.user_id)"
+  ));
   if (!rows.length) return sharedRow;
 
   const participants = rows.map(row => ({
@@ -450,32 +686,55 @@ async function executePendingOrders(db, sharedRow) {
     account: accountFromRow(row),
     changed: false
   }));
+  const participantByUserId = new Map(participants.map(item => [String(item.row.user_id || ""), item]));
+  const orderRows = await getAll(db.prepare(
+    "SELECT order_id,user_id,symbol,side,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders " +
+    "ORDER BY symbol ASC,side ASC,limit_price ASC,created_at_ms ASC,order_id ASC"
+  ));
+  if (!orderRows.length) return sharedRow;
+
+  // The indexed central order table supplies the active book. Account JSON is
+  // retained as a compatibility payload and is updated atomically by triggers.
   const entries = [];
-  for (const participant of participants) {
-    const orders = Array.isArray(participant.account.ord) ? participant.account.ord : [];
-    orders.forEach((order, index) => {
-      const symbol = String(order?.sym || "").trim().toUpperCase();
-      const side = String(order?.side || "").trim().toLowerCase();
-      const quantity = Math.floor(Number(order?.q));
-      const price = Number(order?.lp);
-      if (!symbol || !["buy", "sell"].includes(side) || !(quantity > 0) ||
-          !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price)) return;
-      const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
-      entries.push({
-        participant, order, index, symbol, side, quantity, remaining: quantity,
-        price, userId: String(participant.row.user_id || ""),
-        time: Math.max(0, Number(order.createdAtMs) || fallbackTime || index),
-        changed: false
-      });
+  for (const orderRow of orderRows) {
+    const userId = String(orderRow?.user_id || "");
+    const participant = participantByUserId.get(userId);
+    if (!participant) continue;
+    const orderId = String(orderRow?.order_id || "");
+    const order = participant.account.ord.find(item => String(item?.id || "") === orderId);
+    if (!order) continue;
+    const symbol = String(orderRow?.symbol || "").trim().toUpperCase();
+    const side = String(orderRow?.side || "").trim().toLowerCase();
+    const quantity = Math.min(
+      Math.floor(Number(orderRow?.quantity)),
+      Math.floor(Number(order?.q))
+    );
+    const price = Number(orderRow?.limit_price);
+    const company = state.cos.find(item => item.s === symbol);
+    if (!company || !["buy", "sell"].includes(side) || !(quantity > 0) ||
+        !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price) ||
+        !isValidTickPrice(price, company.tickClass)) continue;
+    const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
+    entries.push({
+      participant, order, index: 0, symbol, side, quantity, remaining: quantity,
+      price, userId,
+      time: Math.max(0, Number(orderRow.created_at_ms) || fallbackTime),
+      changed: false
     });
   }
   if (!entries.length) return sharedRow;
 
   let executed = false;
+  let marketStateChanged = false;
+  const tradeLedgerOperations = [];
   const symbols = [...new Set(entries.map(item => item.symbol))];
   for (const symbol of symbols) {
     const company = state.cos.find(item => item.s === symbol);
-    if (!company || !(Number(company.sh) > 0)) continue;
+    // Unquoted IPOs must discover their first price through a call auction,
+    // never through a maker-price continuous match.
+    if (!company || company.tradingHalt || !(Number(company.sh) > 0) ||
+        !(Number(company.p) > 0) || !(Number(company.o) > 0)) continue;
     const bids = entries.filter(item => item.symbol === symbol && item.side === "buy")
       .sort((a, b) => b.price - a.price || a.time - b.time || a.index - b.index);
     const asks = entries.filter(item => item.symbol === symbol && item.side === "sell")
@@ -506,14 +765,26 @@ async function executePendingOrders(db, sharedRow) {
         // Legacy orders outside today's price band are not executed at a different
         // price from their limit. They remain visible until cancelled or amended.
         if (!(fillPrice > 0) || fillPrice > bid.price + 1e-8 || fillPrice < ask.price - 1e-8) break;
-
+        const bidAccount = bid.participant.account;
+        const reservedOtherCash = (Array.isArray(bidAccount.ord) ? bidAccount.ord : []).reduce((sum, order) => {
+          if (String(order?.side || "").toLowerCase() !== "buy" || String(order?.id || "") === String(bid.order.id || "")) return sum;
+          const otherQuantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+          const otherPrice = Number(order?.lp);
+          return otherQuantity > 0 && otherPrice > 0
+            ? sum + otherQuantity * otherPrice * (1 + MARKET_FEE)
+            : sum;
+        }, 0);
         const affordable = Math.floor(
-          Math.max(0, Number(bid.participant.account.cash) || 0) /
+          Math.max(0, (Number(bidAccount.cash) || 0) - reservedOtherCash) /
           (fillPrice * (1 + MARKET_FEE))
         );
         if (!(affordable > 0)) break;
         const quantity = Math.min(bid.remaining, ask.remaining, sellerOwned, affordable);
         if (!(quantity > 0)) break;
+        if (setContinuousSpecialQuote(company, fillPrice, Date.now())) {
+          marketStateChanged = true;
+          break;
+        }
 
         const buyer = bid.participant.account;
         const seller = ask.participant.account;
@@ -542,6 +813,20 @@ async function executePendingOrders(db, sharedRow) {
         bid.order.q = bid.remaining;
         ask.order.q = ask.remaining;
         recordStockExecution(state, symbol, quantity, fillPrice);
+        if (company.specialQuote) {
+          company.specialQuote = null;
+          marketStateChanged = true;
+        }
+        tradeLedgerOperations.push(await prepareMarketExchangeTrade(db, {
+          symbol,
+          buyerId: bid.userId,
+          sellerId: ask.userId,
+          buyOrderId: bid.order.id,
+          sellOrderId: ask.order.id,
+          quantity,
+          price: fillPrice,
+          mechanism: "continuous"
+        }));
         executed = true;
 
         // A seller cannot keep an order for more shares than they still own.
@@ -559,7 +844,7 @@ async function executePendingOrders(db, sharedRow) {
   }
 
   const changedParticipants = participants.filter(item => item.changed);
-  if (!changedParticipants.length) return sharedRow;
+  if (!changedParticipants.length && !marketStateChanged) return sharedRow;
   const now = new Date().toISOString();
   const accountUpdates = [];
   for (const item of changedParticipants) {
@@ -567,20 +852,346 @@ async function executePendingOrders(db, sharedRow) {
       .filter(order => Math.floor(Number(order?.q)) > 0);
     const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, now);
     accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
+    accountUpdates.push(...marketAccountOrderOperations(db, item.row.user_id, item.account.ord, now));
   }
 
   // Order removals caused by fills and the resulting quote/volume print are committed
   // with the account balances in one transaction.
-  if (executed) {
+  if (executed || marketStateChanged) {
     const sharedUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
     ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
-    await guardedBatch(db, [sharedUpdate, ...accountUpdates]);
-  } else {
-    await guardedBatch(db, accountUpdates);
+    await guardedBatch(db, [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations]);
+    return await getSharedRow(db);
   }
-  return executed ? await getSharedRow(db) : sharedRow;
+  if (accountUpdates.length) await guardedBatch(db, accountUpdates);
+  return sharedRow;
 }
+function setContinuousSpecialQuote(company, targetPrice, nowMs = Date.now()) {
+  const currentPrice = Number(company?.p);
+  const target = Number(targetPrice);
+  if (!(currentPrice > 0) || !(target > 0) || !Number.isFinite(target)) return false;
+  const existing = company.specialQuote;
+  if (existing && Number(existing.price) > 0) {
+    const beyond = existing.side === "buy"
+      ? target > Number(existing.price) + 1e-8
+      : target < Number(existing.price) - 1e-8;
+    return beyond;
+  }
+  const width = specialQuoteUpdateWidth(currentPrice);
+  if (Math.abs(target - currentPrice) <= width + 1e-8) return false;
+  const side = target > currentPrice ? "buy" : "sell";
+  const rawQuotePrice = currentPrice + (side === "buy" ? width : -width);
+  const quotePrice = normalizePriceToTick(clampPrice(company, rawQuotePrice), company.tickClass);
+  if (!(quotePrice > 0) || Math.abs(quotePrice - currentPrice) < 1e-8) return false;
+  company.specialQuote = {
+    side,
+    price: quotePrice,
+    startedAt: nowMs,
+    updatedAt: nowMs,
+    nextUpdateAt: nowMs + 3 * 60 * 1000,
+    updateCount: 0
+  };
+  return true;
+}
+
+async function refreshExpiredSpecialQuotes(db, scheduledAt = Date.now()) {
+  const session = getMarketExchangeSession(scheduledAt);
+  if (!session.continuousTrading) return { updated: 0 };
+  const sharedRow = await ensureSharedState(db);
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+  let updated = 0;
+  for (const company of state.cos) {
+    const quote = company.specialQuote;
+    if (!quote || !(Number(quote.nextUpdateAt) > 0) || scheduledAt < Number(quote.nextUpdateAt)) continue;
+    const width = specialQuoteUpdateWidth(Number(quote.price) || Number(company.p));
+    const direction = quote.side === "sell" ? -1 : 1;
+    const candidate = Number(quote.price) + direction * width;
+    const nextPrice = normalizePriceToTick(clampPrice(company, candidate), company.tickClass);
+    if (!(nextPrice > 0) || Math.abs(nextPrice - Number(quote.price)) < 1e-8) {
+      quote.nextUpdateAt = 0;
+      quote.atPriceLimit = true;
+    } else {
+      quote.price = nextPrice;
+      quote.updatedAt = scheduledAt;
+      quote.nextUpdateAt = scheduledAt + 3 * 60 * 1000;
+      quote.updateCount = Math.max(0, Number(quote.updateCount) || 0) + 1;
+    }
+    updated++;
+  }
+  if (!updated) return { updated: 0, sharedRow };
+  const now = new Date(scheduledAt).toISOString();
+  const save = await db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL " +
+    "WHERE id=1 AND version=?"
+  ).bind(JSON.stringify(state), scheduledAt, now, Number(sharedRow.version)).run();
+  if (Number(save?.meta?.changes || 0) !== 1) {
+    return { updated: 0, conflict: true, sharedRow: await getSharedRow(db) };
+  }
+  return { updated, sharedRow: await getSharedRow(db) };
+}
+
+function scheduledAuctionCompletionOperation(db, scheduledRun, result, completedAt) {
+  if (!scheduledRun?.eventKey) return null;
+  return db.prepare(
+    "UPDATE market_exchange_auction_runs SET status='completed',lease_until_ms=0," +
+    "executed_at=?,result_json=?,last_error=NULL WHERE event_key=? AND status='running'"
+  ).bind(completedAt, JSON.stringify({
+    auctions: result.auctions || [],
+    executions: result.executions || [],
+    changed: Boolean(result.changed)
+  }), scheduledRun.eventKey);
+}
+
+function auctionAllocationGroup(createdAtMs, auctionType) {
+  if (auctionType !== "afternoon_close") return 1;
+  const tokyo = new Date(Math.max(0, Number(createdAtMs) || 0) + 9 * 60 * 60 * 1000);
+  const minute = tokyo.getUTCHours() * 60 + tokyo.getUTCMinutes();
+  if (minute < 12 * 60 + 31) return 1; // Before/at afternoon open: simultaneous
+  if (minute < 15 * 60 + 25) return 2; // Afternoon continuous session: time priority
+  return 3; // Pre-closing: a separate simultaneous group
+}
+
+async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduledRun = null) {
+  if (!sharedRow) throw Object.assign(new Error("市場データがありません。"), { status: 503 });
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+  if (state.halt) throw Object.assign(new Error("市場停止中は板寄せを実行できません。"), { status: 423 });
+  const rows = await getAll(db.prepare(
+    "SELECT account.* FROM market_user_accounts AS account " +
+    "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+    "WHERE active_order.user_id=account.user_id)"
+  ));
+  const participants = new Map();
+  for (const row of rows) {
+    const userId = String(row.user_id || "");
+    if (!userId) continue;
+    participants.set(userId, {
+      row,
+      account: accountFromRow(row),
+      changed: false
+    });
+  }
+  const openOrderRows = await getAll(db.prepare(
+    "SELECT order_id,user_id,symbol,side,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders ORDER BY symbol ASC,side ASC,limit_price ASC,created_at_ms ASC,order_id ASC"
+  ));
+
+  const onlySymbol = String(requestedSymbol || "").trim().toUpperCase();
+  if (onlySymbol && !/^[A-Z0-9]{2,6}$/.test(onlySymbol)) {
+    throw Object.assign(new Error("銘柄コードが正しくありません。"), { status: 400 });
+  }
+  if (onlySymbol && !state.cos.some(company => String(company.s || "").toUpperCase() === onlySymbol)) {
+    throw Object.assign(new Error("対象銘柄が見つかりません。"), { status: 404 });
+  }
+  const symbols = onlySymbol
+    ? [onlySymbol]
+    : state.cos.map(company => String(company.s || "").toUpperCase()).filter(Boolean);
+  const auctions = [];
+  const executions = [];
+  const tradeLedgerOperations = [];
+  let hasChanges = false;
+
+  for (const symbol of symbols) {
+    const company = state.cos.find(item => String(item.s || "").toUpperCase() === symbol);
+    if (!company || !(Number(company.sh) > 0)) continue;
+    const isResumeAuction = String(scheduledRun?.resumeSymbol || "").toUpperCase() === symbol;
+    if (company.tradingHalt && !isResumeAuction) continue;
+    const allSymbolOrders = [];
+    const orderOwners = new Map();
+    for (const orderRow of openOrderRows) {
+      if (String(orderRow?.symbol || "").toUpperCase() !== symbol) continue;
+      const userId = String(orderRow?.user_id || "");
+      const participant = participants.get(userId);
+      if (!participant) continue;
+      const id = String(orderRow?.order_id || "");
+      const order = participant.account.ord.find(item => String(item?.id || "") === id);
+      if (!order) continue;
+      const side = String(orderRow?.side || "").toLowerCase();
+      const price = Number(orderRow?.limit_price);
+      const quantity = Math.min(
+        Math.floor(Number(orderRow?.quantity)),
+        Math.floor(Number(order?.q))
+      );
+      const hasQuote = Number(company.p) > 0 && Number(company.o) > 0;
+      if (!id || !["buy", "sell"].includes(side) || !(quantity > 0) ||
+          !(price > 0) || !Number.isFinite(price) || !isValidTickPrice(price, company.tickClass)) continue;
+      if (hasQuote && Math.abs(clampPrice(company, price) - price) > 0.0100001) continue;
+      const createdAtMs = Math.max(0,
+        Number(orderRow.created_at_ms) || Date.parse(participant.row.updated_at || "") || 0
+      );
+      allSymbolOrders.push({
+        id,
+        userId,
+        side,
+        price,
+        quantity,
+        createdAtMs,
+        allocationGroup: auctionAllocationGroup(createdAtMs, scheduledRun?.auctionType || "manual")
+      });
+      orderOwners.set(id, { participant, order });
+    }
+    if (!allSymbolOrders.length) continue;
+
+    const includedOrderIds = new Set(allSymbolOrders.map(order => order.id));
+    const accountLimits = {};
+    for (const [userId, participant] of participants) {
+      const account = participant.account;
+      const holding = account.hold?.[symbol];
+      const reservedOtherCash = (Array.isArray(account.ord) ? account.ord : []).reduce((sum, order) => {
+        const isExcludedBuy = String(order?.side || "").toLowerCase() === "buy" &&
+          !(includedOrderIds.has(String(order?.id || "")));
+        const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+        const price = Number(order?.lp);
+        return isExcludedBuy && price > 0 ? sum + quantity * price * (1 + MARKET_FEE) : sum;
+      }, 0);
+      const excludedSellShares = (Array.isArray(account.ord) ? account.ord : []).reduce((sum, order) => {
+        const isExcludedSell = String(order?.side || "").toLowerCase() === "sell" &&
+          String(order?.sym || "").toUpperCase() === symbol &&
+          !(includedOrderIds.has(String(order?.id || "")));
+        return isExcludedSell ? sum + Math.max(0, Math.floor(Number(order?.q) || 0)) : sum;
+      }, 0);
+      accountLimits[userId] = {
+        cash: Math.max(0, Number(account.cash || 0) - reservedOtherCash),
+        shares: Math.max(0, Math.floor(Number(holding?.q || 0)) - excludedSellShares)
+      };
+    }
+
+    const corp = state.corp?.[symbol] && typeof state.corp[symbol] === "object" ? state.corp[symbol] : {};
+    const referencePrice = Number(company.o) > 0
+      ? Number(company.o)
+      : Number(corp.primaryIssuePrice) > 0 ? Number(corp.primaryIssuePrice)
+      : Number(company.p) > 0 ? Number(company.p) : 0;
+    const auction = calculateCallAuction(allSymbolOrders, {
+      referencePrice,
+      feeRate: MARKET_FEE,
+      accountLimits,
+      simultaneousGroups: scheduledRun?.auctionType === "afternoon_close" ? [1, 3] : [1],
+      securityClass: company.tickClass
+    });
+    if (!(auction.quantity > 0) || !(auction.price > 0)) continue;
+
+    let actualQuantity = 0;
+    for (const fill of auction.fills) {
+      const buyerOwner = orderOwners.get(fill.buyOrderId);
+      const sellerOwner = orderOwners.get(fill.sellOrderId);
+      if (!buyerOwner || !sellerOwner || fill.buyerId === fill.sellerId) {
+        throw Object.assign(new Error("板寄せの注文対応関係を確認できません。"), { status: 409 });
+      }
+      const buyer = buyerOwner.participant.account;
+      const seller = sellerOwner.participant.account;
+      if (Math.floor(Number(buyerOwner.order.q)) < fill.quantity ||
+          Math.floor(Number(sellerOwner.order.q)) < fill.quantity) {
+        throw Object.assign(new Error("板寄せ中に注文数量が変更されました。再読み込みしてください。"), { status: 409 });
+      }
+      const sellerResult = applyStockTrade(seller, state, "sell", symbol, fill.quantity, auction.price, Infinity, "matched");
+      if (sellerResult.error) throw Object.assign(new Error(sellerResult.error), { status: 409 });
+      const buyerResult = applyStockTrade(buyer, state, "buy", symbol, fill.quantity, auction.price, Infinity, "matched");
+      if (buyerResult.error) throw Object.assign(new Error(buyerResult.error), { status: 409 });
+
+      buyerOwner.order.q = Math.max(0, Math.floor(Number(buyerOwner.order.q)) - fill.quantity);
+      sellerOwner.order.q = Math.max(0, Math.floor(Number(sellerOwner.order.q)) - fill.quantity);
+      buyerOwner.participant.changed = true;
+      sellerOwner.participant.changed = true;
+      recordStockExecution(state, symbol, fill.quantity, auction.price);
+      tradeLedgerOperations.push(await prepareMarketExchangeTrade(db, {
+        symbol,
+        buyerId: fill.buyerId,
+        sellerId: fill.sellerId,
+        buyOrderId: fill.buyOrderId,
+        sellOrderId: fill.sellOrderId,
+        quantity: fill.quantity,
+        price: auction.price,
+        mechanism: "auction"
+      }));
+      actualQuantity += fill.quantity;
+      executions.push({
+        symbol,
+        price: auction.price,
+        quantity: fill.quantity,
+        buyerId: fill.buyerId,
+        sellerId: fill.sellerId,
+        buyOrderId: fill.buyOrderId,
+        sellOrderId: fill.sellOrderId
+      });
+      hasChanges = true;
+    }
+    if (actualQuantity !== auction.quantity) {
+      throw Object.assign(new Error("板寄せの約定数量に不整合があります。安全のため保存を中止しました。"), { status: 409 });
+    }
+    if (isResumeAuction) {
+      company.tradingHalt = false;
+      company.haltReason = "";
+      company.haltedAt = null;
+      company.specialQuote = null;
+    }
+    auctions.push({
+      symbol,
+      price: auction.price,
+      quantity: actualQuantity,
+      imbalance: auction.imbalance,
+      demand: auction.demand,
+      supply: auction.supply,
+      executionCount: auction.fills.length
+    });
+  }
+
+  if (scheduledRun?.auctionType === "afternoon_close") {
+    for (const company of state.cos) {
+      if (Number(company.p) > 0 && Number(company.prevClose) !== Number(company.p)) {
+        company.prevClose = Number(company.p);
+        hasChanges = true;
+      }
+    }
+  }
+  if (!hasChanges) {
+    const result = { sharedRow, auctions, executions: [], changed: false };
+    if (scheduledRun?.eventKey) {
+      const completed = await scheduledAuctionCompletionOperation(
+        db, scheduledRun, result, new Date().toISOString()
+      ).run();
+      if (Number(completed?.meta?.changes || 0) !== 1) {
+        throw Object.assign(new Error("定時板寄せの完了記録を保存できませんでした。"), { status: 409 });
+      }
+    }
+    return result;
+  }
+  const now = new Date().toISOString();
+  const accountUpdates = [];
+  for (const participant of participants.values()) {
+    if (!participant.changed) continue;
+    participant.account.ord = (Array.isArray(participant.account.ord) ? participant.account.ord : [])
+      .filter(order => Math.floor(Number(order?.q)) > 0);
+    const nextRow = marketAccountRowFromModel(
+      participant.row, participant.row.user_id, participant.account, now
+    );
+    accountUpdates.push(await marketAccountPrepareUpdate(
+      db, nextRow, Number(participant.row.version)
+    ));
+    accountUpdates.push(...marketAccountOrderOperations(
+      db, participant.row.user_id, participant.account.ord, now
+    ));
+  }
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
+  ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
+  const auctionBatch = [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations];
+  if (scheduledRun?.eventKey) {
+    auctionBatch.push(scheduledAuctionCompletionOperation(
+      db,
+      scheduledRun,
+      { auctions, executions, changed: true },
+      now
+    ));
+  }
+  await guardedBatch(db, auctionBatch);
+  return {
+    sharedRow: await getSharedRow(db),
+    auctions,
+    executions,
+    changed: true
+  };
+}
+
 async function getHeldStockShares(db, symbol) {
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   const row = await db.prepare(
@@ -696,25 +1307,20 @@ async function getClientShareInventory(db, state) {
 }
 async function getClientOrderBook(db, state) {
   const sql =
-    "SELECT UPPER(TRIM(json_extract(order_item.value,'$.sym'))) AS symbol, " +
-    "LOWER(TRIM(json_extract(order_item.value,'$.side'))) AS side, " +
-    "CAST(json_extract(order_item.value,'$.lp') AS REAL) AS price, " +
-    "SUM(CAST(json_extract(order_item.value,'$.q') AS REAL)) AS quantity, " +
-    "COUNT(*) AS order_count " +
-    "FROM market_user_accounts AS account, " +
-    "json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS order_item " +
-    "WHERE UPPER(TRIM(COALESCE(json_extract(order_item.value,'$.sym'),'')))<>'' " +
-    "AND LOWER(TRIM(COALESCE(json_extract(order_item.value,'$.side'),''))) IN ('buy','sell') " +
-    "AND CAST(COALESCE(json_extract(order_item.value,'$.lp'),0) AS REAL)>0 " +
-    "AND CAST(COALESCE(json_extract(order_item.value,'$.q'),0) AS REAL)>0 " +
-    "GROUP BY UPPER(TRIM(json_extract(order_item.value,'$.sym'))), " +
-    "LOWER(TRIM(json_extract(order_item.value,'$.side'))), " +
-    "CAST(json_extract(order_item.value,'$.lp') AS REAL)";
+    "SELECT UPPER(TRIM(symbol)) AS symbol,LOWER(TRIM(side)) AS side," +
+    "CAST(limit_price AS REAL) AS price,SUM(CAST(quantity AS REAL)) AS quantity," +
+    "COUNT(*) AS order_count FROM market_exchange_orders " +
+    "WHERE symbol<>'' AND side IN ('buy','sell') AND limit_price>0 AND quantity>0 " +
+    "GROUP BY UPPER(TRIM(symbol)),LOWER(TRIM(side)),CAST(limit_price AS REAL)";
   const rows = await getAll(db.prepare(sql));
   const grouped = {};
+  const companyBySymbol = new Map();
   for (const company of Array.isArray(state?.cos) ? state.cos : []) {
     const symbol = String(company?.s || "").toUpperCase();
-    if (symbol) grouped[symbol] = { asks: [], bids: [] };
+    if (symbol) {
+      grouped[symbol] = { asks: [], bids: [] };
+      companyBySymbol.set(symbol, company);
+    }
   }
   for (const row of rows) {
     const symbol = String(row?.symbol || "").toUpperCase();
@@ -722,8 +1328,10 @@ async function getClientOrderBook(db, state) {
     const price = Number(row?.price);
     const quantity = Math.max(0, Math.floor(Number(row?.quantity) || 0));
     const orderCount = Math.max(0, Math.floor(Number(row?.order_count) || 0));
-    if (!grouped[symbol] || !["buy", "sell"].includes(side) ||
-        !Number.isFinite(price) || price <= 0 || quantity <= 0) continue;
+    const company = companyBySymbol.get(symbol);
+    if (!grouped[symbol] || !company || !["buy", "sell"].includes(side) ||
+        !Number.isFinite(price) || price <= 0 || quantity <= 0 ||
+        !isValidTickPrice(price, company.tickClass)) continue;
     grouped[symbol][side === "sell" ? "asks" : "bids"].push({
       price: Math.round(price * 100) / 100,
       quantity,
@@ -794,6 +1402,7 @@ function recordStockExecution(state, symbol, quantity, price, timestamp = Date.n
     ? Math.round(clampPrice(company, rawPrice) * 100) / 100
     : Math.round(rawPrice * 100) / 100;
   company.p = executedPrice;
+  company.specialQuote = null;
   if (!hadQuote) {
     // The first actual execution is the opening/reference price, not an admin input.
     company.o = executedPrice;
@@ -805,6 +1414,9 @@ function recordStockExecution(state, symbol, quantity, price, timestamp = Date.n
     company.l = Math.min(Number(company.l) || executedPrice, executedPrice);
   }
   company.vol = Math.max(0, Number(company.vol) || 0) + q;
+  company.turnover = Math.max(0, Number(company.turnover) || 0) + executedPrice * q;
+  company.vwap = company.vol > 0 ? company.turnover / company.vol : null;
+  company.lastTradeAt = new Date(Number(timestamp) || Date.now()).toISOString();
   state.priceHistory = state.priceHistory && typeof state.priceHistory === "object" ? state.priceHistory : {};
   const points = Array.isArray(state.priceHistory[symbol]) ? state.priceHistory[symbol] : [];
   points.push([Number(timestamp) || Date.now(), executedPrice, q]);
@@ -831,7 +1443,10 @@ function applyStockTrade(account, state, side, symbol, quantity, price, availabl
     if (tradeType !== "matched" && q > availableShares) {
       return { error: "発行済株式数の上限に達しています。売却されるまで追加購入できません。" };
     }
-    if (amount + fee > account.cash) return { error: "KCO残高が不足しています。" };
+    const reservedBuyCash = tradeType === "matched" ? 0 : getOrderReservations(account).cash;
+    if (amount + fee > Math.max(0, Number(account.cash) - reservedBuyCash) + 1e-8) {
+      return { error: "未約定の買い注文で確保済みのKCOを除くと残高が不足しています。" };
+    }
     if (corp && tradeType !== "matched") {
       const companyCash = Number(corp.cash ?? 0);
       if (!Number.isFinite(companyCash) || companyCash < 0 || companyCash > 1e15) {
@@ -922,92 +1537,84 @@ function applyStockTrade(account, state, side, symbol, quantity, price, availabl
 }
 async function saveAccount(db, userId, account, expectedVersion) {
   const now = new Date().toISOString();
+  let accountUpdate;
   if (db?.marketAccounts?.prepareUpdate) {
     const existing = await marketAccountGet(db, userId);
     if (!existing || Number(existing.version) !== Number(expectedVersion)) return false;
     const next = marketAccountRowFromModel(existing, userId, account, now);
-    const result = await db.batch([await marketAccountPrepareUpdate(db, next, expectedVersion)]);
-    return Number(result?.[0]?.meta?.changes || 0) > 0;
+    accountUpdate = await marketAccountPrepareUpdate(db, next, expectedVersion);
+  } else {
+    const values = accountColumns(account);
+    accountUpdate = db.prepare(
+      "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
+    ).bind(...values, now, userId, expectedVersion);
   }
-  const values = accountColumns(account);
-  const result = await db.prepare(
-    "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
-  ).bind(...values, now, userId, expectedVersion).run();
-  return Number(result?.meta?.changes || 0) > 0;
+  const shared = await ensureSharedState(db);
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL " +
+    "WHERE id=1 AND version=?"
+  ).bind(Date.now(), now, Number(shared.version));
+  const result = await guardedBatch(
+    db,
+    [sharedUpdate, accountUpdate],
+    marketAccountOrderOperations(db, userId, account.ord, now)
+  );
+  return Number(result?.[4]?.meta?.changes || 0) > 0;
 }
 async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
+  const root = "$.\"" + String(symbol).replace(/\"/g, "") + "\"";
+  const quantityPath = root + ".q";
+  const averagePath = root + ".a";
+  const updates = [];
+
   if (db?.marketAccounts?.prepareUpdate) {
     const rows = await marketAccountAll(db);
-    const updates = [];
     for (const row of rows) {
       const account = accountFromRow(row);
       const holding = account.hold?.[symbol];
-      const hasPosition = Number(holding?.q || 0) > 0;
-      const hasOrder = Array.isArray(account.ord) && account.ord.some(order => order?.sym === symbol);
-      if (!hasPosition && !hasOrder) continue;
-      if (hasPosition) {
-        holding.q = Number(holding.q) * multiplier;
-        if (Number(holding.a) > 0) holding.a = Number(holding.a) / multiplier;
-      }
-      if (hasOrder) {
-        account.ord = account.ord.map(order => order?.sym === symbol
-          ? { ...order, q: Math.floor(Number(order.q) * multiplier), lp: Number(order.lp) / multiplier }
-          : order);
-      }
+      if (!(Number(holding?.q || 0) > 0)) continue;
+      holding.q = Number(holding.q) * multiplier;
+      if (Number(holding.a) > 0) holding.a = Number(holding.a) / multiplier;
       const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
       updates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
     }
-    const botUpdate = db.prepare(
-      "UPDATE market_bot_accounts SET holdings_json=CASE WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 " +
-      "THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?) ELSE holdings_json END," +
-      "version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
-    ).bind('$."'+symbol+'".q','$."'+symbol+'".q','$."'+symbol+'".q',multiplier,
-      '$."'+symbol+'".a','$.'+symbol+'.a',multiplier,now,'$."'+symbol+'".q');
-    updates.push(botUpdate);
-    return updates;
+  } else {
+    updates.push(db.prepare(`
+      UPDATE market_user_accounts
+      SET holdings_json = json_set(holdings_json,?,json_extract(holdings_json,?)*?,
+        ?,json_extract(holdings_json,?)/?),
+        version=version+1,updated_at=?
+      WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
+    `).bind(
+      quantityPath, quantityPath, multiplier, averagePath, averagePath, multiplier,
+      now, quantityPath
+    ));
   }
-  const root = "$." + symbol;
-  const quantityPath = root + ".q";
-  const averagePath = root + ".a";
-  const userUpdate = db.prepare(`
-    UPDATE market_user_accounts
-    SET holdings_json = CASE
-      WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?)
-      ELSE holdings_json
-    END,
-    orders_json = COALESCE((
-      SELECT json_group_array(json(
-        CASE WHEN json_extract(value,'$.sym')=?
-          THEN json_set(value,'$.q',CAST(json_extract(value,'$.q') AS INTEGER)*?,
-            '$.lp',CAST(json_extract(value,'$.lp') AS REAL)/?)
-          ELSE value END
-      ))
-      FROM json_each(market_user_accounts.orders_json)
-    ),'[]'),
-    version=version+1,updated_at=?
-    WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      OR EXISTS (SELECT 1 FROM json_each(orders_json) WHERE json_extract(value,'$.sym')=?)
-  `).bind(
-    quantityPath, quantityPath, quantityPath, multiplier,
-    averagePath, averagePath, multiplier,
-    symbol, multiplier, multiplier, now,
-    quantityPath, symbol
-  );
-  const botUpdate = db.prepare(`
-    UPDATE market_bot_accounts
-    SET holdings_json = CASE
-      WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?)
-      ELSE holdings_json
-    END,
-    version=version+1,updated_at=?
-    WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-  `).bind(
-    quantityPath, quantityPath, quantityPath, multiplier,
-    averagePath, averagePath, multiplier, now, quantityPath
-  );
-  return [userUpdate, botUpdate];
+
+  // Adjust open orders in the canonical book, then refresh the account JSON read
+  // mirror from the normalized table. No order mutation is written to JSON.
+  updates.push(db.prepare(
+    "UPDATE market_exchange_orders SET quantity=CAST(quantity*? AS INTEGER)," +
+    "limit_price=limit_price/?,updated_at=? WHERE symbol=?"
+  ).bind(multiplier, multiplier, now, symbol));
+  updates.push(db.prepare(
+    "UPDATE market_user_accounts SET orders_json=COALESCE((" +
+    "SELECT json_group_array(json_object(" +
+    "'id',order_id,'side',side,'sym',symbol,'q',quantity,'lp',limit_price,'createdAtMs',created_at_ms)) " +
+    "FROM (SELECT order_id,side,symbol,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders WHERE user_id=market_user_accounts.user_id " +
+    "ORDER BY created_at_ms ASC,order_id ASC)" +
+    "),'[]') WHERE user_id IN (SELECT DISTINCT user_id FROM market_exchange_orders WHERE symbol=?)"
+  ).bind(symbol));
+
+  const botUpdate = db.prepare(
+    "UPDATE market_bot_accounts SET holdings_json=CASE WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 " +
+    "THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?) " +
+    "ELSE holdings_json END,version=version+1,updated_at=? " +
+    "WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
+  ).bind(quantityPath,quantityPath,quantityPath,multiplier,averagePath,averagePath,multiplier,now,quantityPath);
+  updates.push(botUpdate);
+  return updates;
 }
 async function adminAudit(db, actor, action, target, metadata) {
   await db.prepare(
@@ -1023,7 +1630,13 @@ function currentStatePegChanged(rawState, nextState) {
   return current.peg.c !== nextState.peg.c || Number(current.peg.n) !== Number(nextState.peg.n);
 }
 function sharedStateForClient(row) {
-  return { state: normalizeMarketState(parseJson(row?.state_json, {})), version: Number(row?.version || 1), configVersion: Number(row?.config_version || 1), updatedAt: row?.updated_at || null };
+  return {
+    state: normalizeMarketState(parseJson(row?.state_json, {})),
+    version: Number(row?.version || 1),
+    configVersion: Number(row?.config_version || 1),
+    updatedAt: row?.updated_at || null,
+    marketSession: getMarketExchangeSession(Date.now())
+  };
 }
 
 export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, orderBook = {}) {
@@ -1048,6 +1661,7 @@ export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, o
     state: publicState,
     shareInventory: shareInventory && typeof shareInventory === "object" ? shareInventory : {},
     orderBook: orderBook && typeof orderBook === "object" ? orderBook : {},
+    marketSession: getMarketExchangeSession(Date.now()),
     version: Number(row.version || 1),
     configVersion: Number(row.config_version || 1),
     updatedAt: row.updated_at || null,
@@ -1492,7 +2106,11 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       throw Object.assign(new Error("初回約定が成立していない銘柄は自社株買いできません。"), { status: 409 });
     }
     const companyCash = Math.max(0, Number(corp.cash) || 0);
-    const accounts = await marketAccountAll(db);
+    const accounts = await getAll(db.prepare(
+      "SELECT account.* FROM market_user_accounts AS account " +
+      "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+      "WHERE active_order.user_id=account.user_id AND active_order.symbol=? AND active_order.side='sell')"
+    ).bind(symbol));
     const sellers = [];
     for (const row of accounts) {
       if (String(row.user_id) === String(auth.user.id)) continue;
@@ -1553,6 +2171,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       item.account.ord = item.account.ord.filter(order => Math.floor(Number(order?.q)) > 0);
       const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, nowIso);
       accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
+      accountUpdates.push(...marketAccountOrderOperations(db, item.row.user_id, item.account.ord, nowIso));
     }
     const update = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
@@ -1608,7 +2227,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const accountUpdates = await prepareShareSplitAccountUpdate(db, symbol, multiplier, now);
     const splitCorp = current.corp?.[symbol];
     if (splitCorp) normalizePrimaryIssueLots(splitCorp, company, symbol);
-    for (const key of ["p", "o", "op", "h", "l"]) company[key] = Number(company[key]) / multiplier;
+    for (const key of ["p", "o", "op", "h", "l", "prevClose", "vwap"]) {
+      if (Number(company[key]) > 0) company[key] = Number(company[key]) / multiplier;
+    }
     company.sh *= multiplier;
     company.vol = Number(company.vol || 0) * multiplier;
     if (Array.isArray(current.priceHistory?.[symbol])) {
@@ -3060,6 +3681,24 @@ export async function handleKuroMarketRequest(request, env) {
   const db = await getKuroMarketDb(env);
   if (!db) return json({ error: "市場データベースに接続できません。" }, 503, origin);
   try {
+    await ensureMarketTradeLedgerSchema(db);
+    if (url.pathname === "/api/kuro-market/trades" && request.method === "GET") {
+      const symbol = String(url.searchParams.get("symbol") || "").trim().toUpperCase();
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(url.searchParams.get("limit")) || 50)));
+      if (symbol && !/^[A-Z0-9]{2,6}$/.test(symbol)) {
+        throw Object.assign(new Error("銘柄コードが正しくありません。"), { status: 400 });
+      }
+      const rows = symbol
+        ? await getAll(db.prepare(
+            "SELECT trade_id,symbol,quantity,price,notional,mechanism,executed_at " +
+            "FROM market_exchange_trades WHERE symbol=? ORDER BY executed_at DESC,trade_id DESC LIMIT ?"
+          ).bind(symbol, limit))
+        : await getAll(db.prepare(
+            "SELECT trade_id,symbol,quantity,price,notional,mechanism,executed_at " +
+            "FROM market_exchange_trades ORDER BY executed_at DESC,trade_id DESC LIMIT ?"
+          ).bind(limit));
+      return json({ ok: true, trades: rows }, 200, origin);
+    }
     if (url.pathname === "/api/kuro-market/exchange") {
       return await handleMarketExchangeRequest(request, env, db, origin);
     }
@@ -3198,6 +3837,7 @@ export async function handleKuroMarketRequest(request, env) {
       let orderBookNeedsMatching = false;
       const companyProceedsBySymbol = new Map();
       const counterpartyAccountUpdates = [];
+      const marketTradeLedgerUpdates = [];
       let marketExecution = null;
       if (action === "stock_trade" || action === "place_limit_order" || action === "primary_stock_trade") {
         const isPrimaryPurchase = action === "primary_stock_trade";
@@ -3205,6 +3845,19 @@ export async function handleKuroMarketRequest(request, env) {
         const side = isPrimaryPurchase ? "buy" : String(body.side || "");
         const q = Math.floor(Number(body.quantity));
         const company = state.cos.find(item => item.s === symbol);
+        if (!isPrimaryPurchase) {
+          const session = getMarketExchangeSession(Date.now());
+          const allowedNow = action === "place_limit_order"
+            ? session.acceptsOrders
+            : session.continuousTrading && !getScheduledMarketAuctionEvent(Date.now());
+          if (!allowedNow) {
+            throw Object.assign(new Error(
+              action === "place_limit_order"
+                ? "現在は注文受付時間外です。平日8:00–11:30、12:05–15:30に注文できます。"
+                : "成行相当の即時売買はザラバ時間（9:01–11:29、12:31–15:24）のみ利用できます。"
+            ), { status: 409 });
+          }
+        }
         if (!company || (!isPrimaryPurchase && !["buy", "sell"].includes(side)) || !(q > 0) || q > 100000000) {
           throw Object.assign(new Error("銘柄・売買区分・数量を確認してください。"), { status: 400 });
         }
@@ -3232,11 +3885,31 @@ export async function handleKuroMarketRequest(request, env) {
           sharedMarketChanged = true;
         } else if (action === "place_limit_order") {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため注文できません。"), { status: 423 });
+          if (price > 1e12 || !isValidTickPrice(price, company.tickClass)) {
+            throw Object.assign(new Error("指値価格がKURO MARKETの呼値に合っていません。価格帯に応じた最小刻みで指定してください。"), { status: 400 });
+          }
           if (Number(company.p) > 0 && Number(company.o) > 0) {
             const permitted = clampPrice(company, price);
             if (Math.abs(permitted - price) > 0.0100001) {
               throw Object.assign(new Error("指値価格が本日の値幅制限を超えています。"), { status: 400 });
             }
+          }
+          const reservations = getOrderReservations(account);
+          if (side === "buy") {
+            const requiredCash = q * price * (1 + MARKET_FEE);
+            const freeCash = Math.max(0, Number(account.cash) - reservations.cash);
+            if (requiredCash > freeCash + 1e-8) {
+              throw Object.assign(new Error("他の買い注文で確保している資金を除くと、注文に必要なKCOが不足しています。"), { status: 400 });
+            }
+          } else {
+            const holding = account.hold?.[symbol];
+            const freeShares = Math.max(0, Math.floor(Number(holding?.q || 0) - reservations.reservedShares));
+            if (q > freeShares) {
+              throw Object.assign(new Error("他の売り注文で確保している株数を除くと、売却可能な保有株が不足しています。"), { status: 400 });
+            }
+          }
+          if (account.ord.length >= 100) {
+            throw Object.assign(new Error("未約定注文は1口座につき100件までです。先に注文を約定または取消してください。"), { status: 400 });
           }
           const opposite = account.ord.find(order => order?.sym === symbol && order?.side !== side &&
             ((side === "buy" && price >= Number(order.lp)) || (side === "sell" && price <= Number(order.lp))));
@@ -3245,7 +3918,6 @@ export async function handleKuroMarketRequest(request, env) {
             id: crypto.randomUUID(), side, sym: symbol, q, lp: price,
             createdAtMs: Date.now()
           });
-          account.ord = account.ord.slice(-100);
           orderBookNeedsMatching = true;
         } else {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため取引できません。"), { status: 423 });
@@ -3253,6 +3925,7 @@ export async function handleKuroMarketRequest(request, env) {
             db, state, account, auth.user.id, side, symbol, q
           );
           counterpartyAccountUpdates.push(...marketExecution.counterpartyUpdates);
+          marketTradeLedgerUpdates.push(...marketExecution.tradeLedgerOperations);
           sharedMarketChanged = true;
         }
       } else if (action === "cancel_order") {
@@ -3260,6 +3933,7 @@ export async function handleKuroMarketRequest(request, env) {
         const before = account.ord.length;
         account.ord = account.ord.filter(item => String(item.id) !== orderId);
         if (before === account.ord.length) throw Object.assign(new Error("注文が見つかりません。"), { status: 404 });
+        orderBookNeedsMatching = true;
       } else if (action === "fx_trade") {
         const currency = String(body.currency || "").toUpperCase();
         const side = String(body.side || "");
@@ -3277,7 +3951,10 @@ export async function handleKuroMarketRequest(request, env) {
         if (side === "buy") {
           rate = buyRate;
           kcoAmount = quantity / rate;
-          if (kcoAmount > account.cash) throw Object.assign(new Error("KCO残高が不足しています。"), { status: 400 });
+          const reservedBuyCash = getOrderReservations(account).cash;
+          if (kcoAmount > Math.max(0, Number(account.cash) - reservedBuyCash) + 1e-8) {
+            throw Object.assign(new Error("未約定の買い注文で確保済みのKCOを除くと残高が不足しています。"), { status: 400 });
+          }
           account.cash -= kcoAmount;
           wallet.q += quantity;
           wallet.c += kcoAmount;
@@ -3303,11 +3980,18 @@ export async function handleKuroMarketRequest(request, env) {
         ? db.prepare(
             "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=?"
           ).bind(JSON.stringify(state), now, auth.user.id, Number(sharedRow.version))
-        : db.prepare(
-            "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN (SELECT version FROM market_shared_state WHERE id=1)=? THEN 1 ELSE 0 END"
-          ).bind(Number(sharedRow.version));
+        : orderBookNeedsMatching
+          ? db.prepare(
+              "UPDATE market_shared_state SET version=version+1,last_tick_ms=?,updated_at=?,updated_by=? WHERE id=1 AND version=?"
+            ).bind(Date.now(), now, auth.user.id, Number(sharedRow.version))
+          : db.prepare(
+              "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN (SELECT version FROM market_shared_state WHERE id=1)=? THEN 1 ELSE 0 END"
+            ).bind(Number(sharedRow.version));
       const nextAccountRow = marketAccountRowFromModel(userRow, auth.user.id, account, now);
       const accountUpdate = await marketAccountPrepareUpdate(db, nextAccountRow, Number(userRow.version));
+      const accountOrderUpdates = (action === "place_limit_order" || action === "cancel_order")
+        ? marketAccountOrderOperations(db, auth.user.id, account.ord, now)
+        : [];
       const companyCashUpdates = Array.from(companyProceedsBySymbol, ([symbol, amount]) =>
         db.prepare("UPDATE market_ai_companies SET cash=cash+?,version=version+1,updated_at=? WHERE symbol=?")
           .bind(amount, now, symbol)
@@ -3315,8 +3999,8 @@ export async function handleKuroMarketRequest(request, env) {
       try {
         await guardedBatch(
           db,
-          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates],
-          companyCashUpdates
+          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates, ...marketTradeLedgerUpdates],
+          [...accountOrderUpdates, ...companyCashUpdates]
         );
       } catch (_) {
         throw Object.assign(new Error("市場価格または口座残高が同時に更新されました。最新データを読み込んで再試行してください。"), { status: 409 });
@@ -3348,6 +4032,89 @@ export async function handleKuroMarketRequest(request, env) {
       if (new TextEncoder().encode(raw).byteLength > 100000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
       let body;
       try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
+      if (body.action === "halt_company" || body.action === "resume_company") {
+        const symbol = String(body.symbol || "").trim().toUpperCase();
+        if (!/^[A-Z0-9]{2,6}$/.test(symbol)) {
+          throw Object.assign(new Error("銘柄コードが正しくありません。"), { status: 400 });
+        }
+        const sharedRow = await ensureSharedState(db);
+        const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+        const company = state.cos.find(item => String(item.s || "").toUpperCase() === symbol);
+        if (!company) throw Object.assign(new Error("対象銘柄が見つかりません。"), { status: 404 });
+        if (body.action === "halt_company") {
+          if (company.tradingHalt) throw Object.assign(new Error("この銘柄は既に売買停止中です。"), { status: 409 });
+          const reason = String(body.reason || "管理者による売買停止").trim().slice(0, 160);
+          company.tradingHalt = true;
+          company.haltReason = reason || "管理者による売買停止";
+          company.haltedAt = Date.now();
+          company.specialQuote = null;
+          const now = new Date().toISOString();
+          const saved = await db.prepare(
+            "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1," +
+            "updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+          ).bind(JSON.stringify(state), now, auth.user.id,
+            Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)).run();
+          if (Number(saved?.meta?.changes || 0) !== 1) {
+            throw Object.assign(new Error("市場データが同時に更新されました。再読み込みしてください。"), { status: 409 });
+          }
+          await adminAudit(db, auth.user.id, "halt_market_company", null, { symbol, reason: company.haltReason });
+          return json({ ok: true, symbol, tradingHalt: true, ...sharedStateForClient(await getSharedRow(db)) }, 200, origin);
+        }
+
+        if (state.halt) throw Object.assign(new Error("市場全体が停止中のため再開板寄せを実行できません。"), { status: 423 });
+        if (!company.tradingHalt) throw Object.assign(new Error("この銘柄は売買停止中ではありません。"), { status: 409 });
+        const resumed = await executeCallAuction(db, sharedRow, symbol, {
+          auctionType: "resumption",
+          resumeSymbol: symbol
+        });
+        if (!resumed.changed || !resumed.executions.length) {
+          throw Object.assign(new Error("再開板寄せで約定が成立しませんでした。注文が集まるまで売買停止を維持します。"), { status: 409 });
+        }
+        await adminAudit(db, auth.user.id, "resume_market_company", null, {
+          symbol,
+          executions: resumed.executions.length,
+          totalQuantity: resumed.executions.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+          reopeningPrice: resumed.auctions[0]?.price || null
+        });
+        const latestRow = resumed.sharedRow || await getSharedRow(db);
+        const latestState = sharedStateForClient(latestRow);
+        const orderBook = await getClientOrderBook(db, latestState.state);
+        return json({
+          ok: true,
+          symbol,
+          tradingHalt: false,
+          auctions: resumed.auctions,
+          executions: resumed.executions,
+          ...latestState,
+          orderBook
+        }, 200, origin);
+      }
+      if (body.action === "run_call_auction") {
+        const symbol = String(body.symbol || "").trim().toUpperCase();
+        const sharedRow = await ensureSharedState(db);
+        const auctionResult = await executeCallAuction(db, sharedRow, symbol);
+        const latestRow = auctionResult.sharedRow || sharedRow;
+        if (auctionResult.changed) {
+          await adminAudit(db, auth.user.id, "run_call_auction", null, {
+            symbols: auctionResult.auctions.map(item => item.symbol),
+            executions: auctionResult.executions.length,
+            totalQuantity: auctionResult.executions.reduce((sum, item) => sum + item.quantity, 0)
+          });
+        }
+        const latestState = sharedStateForClient(latestRow);
+        const orderBook = await getClientOrderBook(db, latestState.state);
+        const shareInventory = await getClientShareInventory(db, latestState.state);
+        return json({
+          ok: true,
+          changed: auctionResult.changed,
+          auctions: auctionResult.auctions,
+          executions: auctionResult.executions,
+          ...latestState,
+          orderBook,
+          shareInventory,
+          source: "cloudflare-d1"
+        }, 200, origin);
+      }
       if (body.action === "reset_stock_prices") {
         const sharedRow = await ensureSharedState(db);
         const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
@@ -3363,6 +4130,10 @@ export async function handleKuroMarketRequest(request, env) {
           company.l = null;
           company.sh = 0;
           company.vol = 0;
+          company.turnover = 0;
+          company.vwap = null;
+          company.prevClose = null;
+          company.lastTradeAt = null;
           const corp = state.corp?.[company.s];
           if (corp && typeof corp === "object") {
             corp.primaryAvailableShares = 0;
@@ -3532,10 +4303,20 @@ export async function handleKuroMarketRequest(request, env) {
           const live = liveCompanies.get(company.s);
           if (!live) return company;
           const change = requestedPriceChanges.get(company.s);
-          const nextOpen = change && Number.isFinite(Number(change.o)) ? Number(change.o) : Number(live.o);
+          const tickClass = company.tickClass === "other" ? "other" : "topix500";
+          const tickClassChanged = tickClass !== (live.tickClass === "other" ? "other" : "topix500");
+          const nextOpenRaw = change && Number.isFinite(Number(change.o)) ? Number(change.o) : Number(live.o);
           const requestedPrice = change && Number.isFinite(Number(change.p)) ? Number(change.p) : Number(live.p);
-          const nextPrice = clampPrice({...live,o:nextOpen},requestedPrice);
-          return {...company,p:nextPrice,o:nextOpen,op:live.op,h:Math.max(Number(live.h)||nextPrice,nextPrice),
+          const nextOpen = Number(nextOpenRaw) > 0 ? normalizePriceToTick(nextOpenRaw,tickClass) : nextOpenRaw;
+          const nextPrice = Number(requestedPrice) > 0
+            ? normalizePriceToTick(clampPrice({...live,o:nextOpen},requestedPrice),tickClass)
+            : requestedPrice;
+          if ((tickClassChanged || change) &&
+              ((Number(nextOpen) > 0 && !isValidTickPrice(nextOpen,tickClass)) ||
+               (Number(nextPrice) > 0 && !isValidTickPrice(nextPrice,tickClass)))) {
+            throw Object.assign(new Error("呼値区分に合う価格を設定できませんでした。価格を確認してください。"), { status: 400 });
+          }
+          return {...company,tickClass,p:nextPrice,o:nextOpen,op:live.op,h:Math.max(Number(live.h)||nextPrice,nextPrice),
             l:Math.min(Number(live.l)||nextPrice,nextPrice),vol:Number(live.vol)||0};
         });
         const now = new Date().toISOString();
@@ -3598,14 +4379,13 @@ export async function handleKuroMarketRequest(request, env) {
         } else {
           accountUpsert = db.prepare(
             "INSERT INTO market_user_accounts (user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) " +
-            "VALUES(?,?,?,?,?,?,?,1,?,?) ON CONFLICT(user_id) DO UPDATE SET " +
+            "VALUES(?,?,?,?,'[]',?,?,1,?,?) ON CONFLICT(user_id) DO UPDATE SET " +
             "cash=excluded.cash,holdings_json=excluded.holdings_json,wallets_json=excluded.wallets_json," +
-            "orders_json=excluded.orders_json,history_json=excluded.history_json,fx_history_json=excluded.fx_history_json," +
+            "history_json=excluded.history_json,fx_history_json=excluded.fx_history_json," +
             "version=market_user_accounts.version+1,updated_at=excluded.updated_at WHERE market_user_accounts.version=?"
           ).bind(
             targetUserId,nextAccount.cash,JSON.stringify(nextAccount.hold),JSON.stringify(nextAccount.wal),
-            JSON.stringify(nextAccount.ord),JSON.stringify(nextAccount.hist),JSON.stringify(nextAccount.fxh),
-            now,now,expectedAccountVersion
+            JSON.stringify(nextAccount.hist),JSON.stringify(nextAccount.fxh),now,now,expectedAccountVersion
           );
         }
         const auditInsert = db.prepare(
@@ -3613,7 +4393,10 @@ export async function handleKuroMarketRequest(request, env) {
         ).bind(crypto.randomUUID(),auth.user.id,"restore_market_backup",targetUserId,
           JSON.stringify({backupId,targetUserId,atomic:true}),now);
         try {
-          await guardedBatch(db,[backupSnapshot,sharedUpdate,accountUpsert,auditInsert]);
+          await guardedBatch(db,
+            [backupSnapshot,sharedUpdate,accountUpsert,auditInsert],
+            marketAccountOrderOperations(db,targetUserId,nextAccount.ord,now)
+          );
         } catch (error) {
           throw Object.assign(new Error("復元前のデータ退避、または市場設定・ユーザー資産の更新に失敗しました。データは変更されていません。最新データを読み込んで再試行してください。"),{status:409});
         }
@@ -3716,6 +4499,93 @@ export async function handleKuroMarketRequest(request, env) {
   }
 }
 
+
+/**
+ * Runs the three scheduled Tokyo-session call auctions. A deterministic event key
+ * plus a short lease prevents duplicate cron invocations from repeating fills.
+ * The final ledger update is committed atomically with the auction's account,
+ * quote, and execution-ledger updates.
+ */
+export async function handleKuroMarketScheduledExchange(env, { scheduledTime } = {}) {
+  const scheduledAt = Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now();
+  const event = getScheduledMarketAuctionEvent(scheduledAt);
+  const db = await getKuroMarketDb(env);
+  if (!db) return { skipped: true, reason: "market_database_unavailable", eventKey: event?.eventKey || null };
+  try {
+    await ensureMarketTradeLedgerSchema(db);
+    const specialQuotes = await refreshExpiredSpecialQuotes(db, scheduledAt);
+    if (!event) {
+      return {
+        skipped: true,
+        reason: "not_an_auction_window",
+        specialQuotesUpdated: Number(specialQuotes?.updated) || 0
+      };
+    }
+    const leaseUntil = scheduledAt + 50000;
+    const inserted = await db.prepare(
+      "INSERT OR IGNORE INTO market_exchange_auction_runs(" +
+      "event_key,business_date,auction_type,status,lease_until_ms,executed_at,result_json,last_error) " +
+      "VALUES(?,?,?,'running',?,NULL,NULL,NULL)"
+    ).bind(event.eventKey, event.businessDate, event.auctionType, leaseUntil).run();
+
+    let claimed = Number(inserted?.meta?.changes || 0) === 1;
+    if (!claimed) {
+      const existing = await db.prepare(
+        "SELECT status,lease_until_ms FROM market_exchange_auction_runs WHERE event_key=? LIMIT 1"
+      ).bind(event.eventKey).first();
+      if (String(existing?.status || "") === "completed") {
+        return { skipped: true, reason: "already_completed", eventKey: event.eventKey };
+      }
+      const takeover = await db.prepare(
+        "UPDATE market_exchange_auction_runs SET status='running',lease_until_ms=?,last_error=NULL " +
+        "WHERE event_key=? AND status<>'completed' AND lease_until_ms<=?"
+      ).bind(leaseUntil, event.eventKey, scheduledAt).run();
+      claimed = Number(takeover?.meta?.changes || 0) === 1;
+    }
+    if (!claimed) {
+      return { skipped: true, reason: "another_auction_run_is_active", eventKey: event.eventKey };
+    }
+
+    try {
+      const sharedRow = await ensureSharedState(db);
+      const auction = await executeCallAuction(db, sharedRow, "", {
+        eventKey: event.eventKey,
+        auctionType: event.auctionType,
+        businessDate: event.businessDate
+      });
+      return {
+        skipped: false,
+        completed: true,
+        eventKey: event.eventKey,
+        auctionType: event.auctionType,
+        delayMinutes: event.delayMinutes,
+        changed: auction.changed,
+        symbolCount: auction.auctions.length,
+        executionCount: auction.executions.length,
+        totalQuantity: auction.executions.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+        specialQuotesUpdated: Number(specialQuotes?.updated) || 0
+      };
+    } catch (error) {
+      await db.prepare(
+        "UPDATE market_exchange_auction_runs SET status='failed',lease_until_ms=0,last_error=? " +
+        "WHERE event_key=? AND status='running'"
+      ).bind(String(error?.message || error).slice(0, 240), event.eventKey).run().catch(() => null);
+      return {
+        skipped: true,
+        reason: "auction_failed",
+        eventKey: event.eventKey,
+        error: String(error?.message || error).slice(0, 180)
+      };
+    }
+  } catch (error) {
+    return {
+      skipped: true,
+      reason: "auction_scheduler_error",
+      eventKey: event.eventKey,
+      error: String(error?.message || error).slice(0, 180)
+    };
+  }
+}
 
 // Internal shared helpers for the isolated KURO MARKET BOT service.
 export {

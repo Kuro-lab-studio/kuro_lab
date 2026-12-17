@@ -10,7 +10,7 @@ import {
 } from "../market-bots-d1.js";
 
 function makeAggregateDb({ enabled = 1, companies = null } = {}) {
-  const now = Date.UTC(2026, 11, 17, 0, 0, 0);
+  const now = Date.UTC(2026, 11, 17, 1, 0, 0); // 10:00 JST, regular session
   const state = {
     cos: companies || [{
       s: "KRTC", n: "KURO TECH", sec: "Technology",

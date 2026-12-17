@@ -24,12 +24,70 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
   };
   const sharedRow = { id: 1, state_json: JSON.stringify(state), version: 1, config_version: 1, last_tick_ms: Date.now(), updated_at: new Date().toISOString() };
   let runtimeValue = null;
+  const migrationVersions = new Set();
+  const canonicalOrders = new Map();
+  const sourceAccounts = () => {
+    const rows = [...accounts];
+    if (accountExists && !rows.some(row => row.user_id === accountRow.user_id)) rows.push(accountRow);
+    return rows;
+  };
+  const parseOrders = row => {
+    try {
+      const parsed = JSON.parse(row?.orders_json || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) { return []; }
+  };
+  const mapFromLegacyOrder = (row, order) => ({
+    order_id: String(order?.id || ""),
+    user_id: String(row?.user_id || ""),
+    symbol: String(order?.sym || "").trim().toUpperCase(),
+    side: String(order?.side || "").trim().toLowerCase(),
+    quantity: Math.floor(Number(order?.q)),
+    limit_price: Number(order?.lp),
+    created_at_ms: Math.max(0, Number(order?.createdAtMs) || 0),
+    updated_at: String(row?.updated_at || createdAt)
+  });
+  const validOrderRow = row => row.order_id && row.user_id &&
+    /^[A-Z0-9]{2,6}$/.test(row.symbol) && ["buy", "sell"].includes(row.side) &&
+    Number.isSafeInteger(row.quantity) && row.quantity > 0 &&
+    Number.isFinite(row.limit_price) && row.limit_price > 0;
+  const seedCanonicalOrders = () => {
+    for (const row of sourceAccounts()) {
+      const current = canonicalOrders.get(String(row.user_id)) || [];
+      for (const legacy of parseOrders(row)) {
+        const order = mapFromLegacyOrder(row, legacy);
+        if (validOrderRow(order) && !current.some(item => item.order_id === order.order_id)) current.push(order);
+      }
+      canonicalOrders.set(String(row.user_id), current);
+    }
+  };
+  const syncMirror = userId => {
+    for (const row of sourceAccounts()) {
+      if (String(row.user_id) !== String(userId)) continue;
+      row.orders_json = JSON.stringify((canonicalOrders.get(String(userId)) || [])
+        .sort((a,b)=>a.created_at_ms-b.created_at_ms||a.order_id.localeCompare(b.order_id))
+        .map(order=>({
+          id:order.order_id,side:order.side,sym:order.symbol,q:order.quantity,
+          lp:order.limit_price,createdAtMs:order.created_at_ms
+        })));
+    }
+  };
+  const syncAllMirrors = () => {
+    for (const row of sourceAccounts()) syncMirror(row.user_id);
+  };
+  const readCanonicalRows = () => Array.from(canonicalOrders.values()).flat().map(row=>({...row}));
+  seedCanonicalOrders();
   return {
     calls,
     prepare(sql) {
       const make = values => ({
         async first() {
           calls.push({ sql, values, method: "first" });
+          if (/FROM market_exchange_orders_migrations/.test(sql)) {
+            const version = String(values[0] || "");
+            return migrationVersions.has(version) ? { version } : null;
+          }
+          if (/FROM market_exchange_auction_runs/.test(sql)) return null;
           if (/FROM market_shared_state/.test(sql)) return sharedRow;
           if (/FROM market_news_runtime/.test(sql)) return runtimeValue ? { value_json: runtimeValue, updated_at: new Date().toISOString() } : null;
           if (/FROM market_user_accounts/.test(sql) && /SUM\(/i.test(sql)) {
@@ -71,6 +129,29 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }
             return Array.from(totals, ([symbol, total]) => ({ symbol, total }));
           };
+          if (/FROM market_user_accounts AS account/i.test(sql) &&
+              /EXISTS \(SELECT 1 FROM market_exchange_orders/i.test(sql)) {
+            const activeUsers = new Set(readCanonicalRows().map(order=>order.user_id));
+            return { results: sourceAccounts().filter(row=>activeUsers.has(String(row.user_id))) };
+          }
+          if (/FROM market_exchange_orders/i.test(sql)) {
+            const orders = readCanonicalRows();
+            if (/GROUP BY/i.test(sql)) {
+              const levels = new Map();
+              for (const order of orders) {
+                const key = [order.symbol, order.side, order.limit_price].join("|");
+                const current = levels.get(key) || {
+                  symbol: order.symbol, side: order.side, price: order.limit_price,
+                  quantity: 0, order_count: 0
+                };
+                current.quantity += order.quantity;
+                current.order_count++;
+                levels.set(key, current);
+              }
+              return { results: Array.from(levels.values()) };
+            }
+            return { results: orders };
+          }
           if (/json_each\(CASE WHEN json_valid\(account\.orders_json\)/i.test(sql)) {
             const sourceRows = [...accounts];
             if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
@@ -103,31 +184,82 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
         },
         async run() {
           calls.push({ sql, values, method: "run" });
+          if (/INSERT OR IGNORE INTO market_user_accounts/.test(sql) && !accountExists) {
+            accountExists = true;
+            accountRow.user_id = String(values[0]);
+            accountRow.cash = Number(values[1]) || 0;
+            accountRow.holdings_json = String(values[2] || "{}");
+            accountRow.wallets_json = String(values[3] || "{}");
+            accountRow.orders_json = String(values[4] || "[]");
+            accountRow.history_json = String(values[5] || "[]");
+            accountRow.fx_history_json = String(values[6] || "[]");
+            accountRow.version = Number(values[7]) || 1;
+            accountRow.created_at = String(values[8] || createdAt);
+            accountRow.updated_at = String(values[9] || createdAt);
+            canonicalOrders.set(accountRow.user_id, []);
+          }
+
+          if (/INSERT OR IGNORE INTO market_exchange_orders_migrations/.test(sql)) {
+            migrationVersions.add(String(values[0] || ""));
+          }
+          if (/INSERT OR IGNORE INTO market_exchange_orders\(/.test(sql) && /SELECT CAST\(json_extract/.test(sql)) {
+            seedCanonicalOrders();
+          }
+          if (/DELETE FROM market_exchange_orders WHERE user_id=\?/.test(sql)) {
+            canonicalOrders.set(String(values[0]), []);
+          }
+          if (/INSERT INTO market_exchange_orders\(/.test(sql) && /VALUES\(/.test(sql)) {
+            const row = {
+              order_id:String(values[0]),user_id:String(values[1]),symbol:String(values[2]),
+              side:String(values[3]),quantity:Number(values[4]),limit_price:Number(values[5]),
+              created_at_ms:Number(values[6])||0,updated_at:String(values[7]||createdAt)
+            };
+            if (validOrderRow(row)) {
+              const list=canonicalOrders.get(row.user_id)||[];
+              const index=list.findIndex(item=>item.order_id===row.order_id);
+              if(index>=0)list[index]=row;else list.push(row);
+              canonicalOrders.set(row.user_id,list);
+            }
+          }
+          if (/UPDATE market_exchange_orders SET quantity=CAST\(quantity\*\?/.test(sql)) {
+            const multiplier=Number(values[0]), symbol=String(values[3]||"");
+            for(const list of canonicalOrders.values())for(const row of list)if(row.symbol===symbol){
+              row.quantity=Math.floor(row.quantity*multiplier);
+              row.limit_price=row.limit_price/multiplier;
+              row.updated_at=String(values[2]||createdAt);
+            }
+          }
           if (/INSERT OR IGNORE INTO market_user_accounts/.test(sql) && !accountProvided) {
             accountExists = true;
             accountRow.user_id = values[0];
             accountRow.cash = Number(values[1]);
-            accountRow.created_at = values[2];
-            accountRow.updated_at = values[3];
+            accountRow.created_at = values[8];
+            accountRow.updated_at = values[9];
           }
-          if (sql.includes("UPDATE market_user_accounts SET cash=") && sql.includes("AND cash=0") &&
-              Number(accountRow.cash) === 0 && accountRow.holdings_json === "{}" &&
-              accountRow.wallets_json === "{}" && accountRow.orders_json === "[]" &&
-              accountRow.history_json === "[]" && accountRow.fx_history_json === "[]") {
-            accountRow.cash = Number(values[0]);
-            accountRow.updated_at = values[1];
-            accountRow.version += 1;
+
+          if (/UPDATE market_user_accounts SET orders_json=COALESCE\(/.test(sql)) {
+            if (values.length >= 2) syncMirror(values[1]);
+            else syncAllMirrors();
           }
-          if (sql.includes("SET cash=?,holdings_json=?,wallets_json=")) {
-            accountRow.cash = Number(values[0]);
-            accountRow.holdings_json = values[1];
-            accountRow.wallets_json = values[2];
-            accountRow.orders_json = values[3];
-            accountRow.history_json = values[4];
-            accountRow.fx_history_json = values[5];
-            accountRow.updated_at = values[6];
-            accountRow.version += 1;
+
+          if (/UPDATE market_user_accounts SET cash=\?/.test(sql) && /AND cash=0/.test(sql)) {
+            const target=accountRow;
+            if(Number(target.cash)===0&&target.holdings_json==="{}"&&target.wallets_json==="{}"&&
+              target.orders_json==="[]"&&target.history_json==="[]"&&target.fx_history_json==="[]"){
+              target.cash=Number(values[0]);target.updated_at=values[1];target.version+=1;
+            }
+          } else if (/UPDATE market_user_accounts SET cash=\?,holdings_json=\?,wallets_json=\?,history_json=/.test(sql)) {
+            const target=sourceAccounts().find(row=>String(row.user_id)===String(values[6]))||accountRow;
+            target.cash=Number(values[0]);target.holdings_json=values[1];target.wallets_json=values[2];
+            target.history_json=values[3];target.fx_history_json=values[4];target.updated_at=values[5];
+            target.version=(Number(target.version)||1)+1;
+          } else if (/UPDATE market_user_accounts SET cash=\?,holdings_json=\?,wallets_json=\?,orders_json=/.test(sql)) {
+            const target=sourceAccounts().find(row=>String(row.user_id)===String(values[7]))||accountRow;
+            target.cash=Number(values[0]);target.holdings_json=values[1];target.wallets_json=values[2];
+            target.orders_json=values[3];target.history_json=values[4];target.fx_history_json=values[5];
+            target.updated_at=values[6];target.version=(Number(target.version)||1)+1;
           }
+
           if (/INSERT INTO market_news_runtime/.test(sql)) runtimeValue = values[1];
           if (/UPDATE market_shared_state SET state_json=/.test(sql)) {
             sharedRow.state_json = values[0];
@@ -158,6 +290,9 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
 }
 async function withAuthFetch(run, { adminRole = "admin" } = {}) {
   const previous = globalThis.fetch;
+  const previousNow = Date.now;
+  // API tests that exercise matching use a deterministic regular-session clock.
+  Date.now = () => new Date("2026-12-17T10:00:00+09:00").getTime();
   globalThis.fetch = async input => {
     const url = String(input?.url || input);
     if (url.includes("/auth/v1/user")) {
@@ -173,7 +308,10 @@ async function withAuthFetch(run, { adminRole = "admin" } = {}) {
     }
     throw new Error("Unexpected fetch: " + url);
   };
-  try { return await run(); } finally { globalThis.fetch = previous; }
+  try { return await run(); } finally {
+    globalThis.fetch = previous;
+    Date.now = previousNow;
+  }
 }
 function request(path, method = "GET", body = null, withAuth = true, origin = ORIGIN) {
   const headers = { Origin: origin };
@@ -646,12 +784,13 @@ test("crossed limit orders execute at the older maker price and update both acco
     assert.equal(result.state.cos[0].p, 121, "the older buy order is the maker and sets the execution price");
     assert.equal(result.state.cos[0].vol, STATE.cos[0].vol + 1);
     const accountUpdates = db.calls.filter(call =>
-      typeof call.sql === "string" && call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")
+      typeof call.sql === "string" && /SET cash=\?,holdings_json=\?,wallets_json=\?,history_json=/.test(call.sql)
     );
-    assert.equal(accountUpdates.length, 2, "both counterparties are written");
+    assert.equal(accountUpdates.length, 2, "both counterparties are written without rewriting JSON orders");
     assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 9878.879) < 0.000001));
     assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 10120.879) < 0.000001));
-    assert.ok(accountUpdates.every(call => call.values[3] === "[]"));
+    assert.ok(db.calls.filter(call => typeof call.sql === "string" && /DELETE FROM market_exchange_orders WHERE user_id=\?/.test(call.sql)).length >= 2);
+    assert.ok(db.calls.filter(call => typeof call.sql === "string" && /UPDATE market_user_accounts SET orders_json=COALESCE/.test(call.sql)).length >= 2);
     assert.ok(db.calls.some(call => call.method === "batch"));
   });
 });
@@ -678,12 +817,172 @@ test("one-sided limit orders remain open until a counterparty submits a crossing
   });
 });
 
+test("unquoted IPO orders are held for the opening call auction, not continuously matched", async () => {
+  const unquotedState = {
+    ...STATE,
+    cos: [{ ...STATE.cos[0], p: null, o: null, op: null, h: null, l: null, vol: 0, sh: 100 }],
+    corp: { KRTC: { primaryIssuePrice: 100, primaryAvailableShares: 0, secondaryAvailableShares: 0, treasury: 0 } }
+  };
+  const accounts = [
+    {
+      user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-bid", side: "buy", sym: "KRTC", q: 1, lp: 100, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    },
+    {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-ask", side: "sell", sym: "KRTC", q: 1, lp: 100, createdAtMs: 2 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    }
+  ];
+  const db = fakeDb({ accounts, state: unquotedState });
+  const response = await handleKuroMarketRequest(
+    request("/api/kuro-market/state", "GET", null, false),
+    { KURO_BACKEND_DB: db }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.state.cos[0].p, null);
+  assert.equal(result.state.cos[0].o, null);
+  assert.equal(db.calls.some(call => typeof call.sql === "string" &&
+    call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")), false);
+});
+
+test("admin call auction executes an unquoted IPO at one clearing price and writes the trade ledger", async () => {
+  await withAuthFetch(async () => {
+    const unquotedState = {
+      ...STATE,
+      cos: [{ ...STATE.cos[0], p: null, o: null, op: null, h: null, l: null, vol: 0, sh: 100 }],
+      corp: { KRTC: { primaryIssuePrice: 100, primaryAvailableShares: 0, secondaryAvailableShares: 0, treasury: 0 } }
+    };
+    const buyer = {
+      user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-bid", side: "buy", sym: "KRTC", q: 1, lp: 100, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    };
+    const seller = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ipo-ask", side: "sell", sym: "KRTC", q: 1, lp: 100, createdAtMs: 2 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    };
+    const db = fakeDb({ accounts: [buyer, seller], state: unquotedState });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "run_call_auction", symbol: "KRTC"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.changed, true);
+    assert.equal(result.auctions[0].symbol, "KRTC");
+    assert.equal(result.auctions[0].price, 100);
+    assert.equal(result.auctions[0].quantity, 1);
+    assert.equal(result.state.cos[0].p, 100);
+    assert.equal(result.state.cos[0].op, 100);
+    assert.equal(db.calls.filter(call => typeof call.sql === "string" &&
+      call.sql.includes("INSERT INTO market_exchange_trades")).length, 1);
+    assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+      call.sql.includes("mechanism,executed_at")));
+    assert.ok(db.calls.some(call => call.method === "batch"));
+  });
+});
+
+test("limit orders cannot reserve more cash than the account has available", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 5000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "existing-buy", side: "buy", sym: "KRTC", q: 10, lp: 100, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z"
+    };
+    const db = fakeDb({ account });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "place_limit_order", side: "buy", symbol: "KRTC", quantity: 40, limitPrice: 100
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 400);
+    assert.match(result.error, /確保している/);
+    assert.equal(db.calls.some(call => typeof call.sql === "string" &&
+      call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")), false);
+  });
+});
+
 test("market trading rejects unauthenticated callers", async () => {
   const db = fakeDb();
   const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
     action: "stock_trade", side: "buy", symbol: "KRTC", quantity: 1
   }, false), { KURO_BACKEND_DB: db });
   assert.equal(response.status, 401);
+});
+
+test("market admin can suspend one company without halting the entire market", async () => {
+  await withAuthFetch(async () => {
+    const db = fakeDb();
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "halt_company", symbol: "KRTC", reason: "価格形成の確認"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.tradingHalt, true);
+    assert.equal(result.state.halt, false);
+    assert.equal(result.state.cos[0].tradingHalt, true);
+    assert.equal(result.state.cos[0].haltReason, "価格形成の確認");
+    assert.ok(db.calls.some(call => /halt_market_company/.test(call.sql) || /market_admin_audit/.test(call.sql)));
+  });
+});
+
+test("market admin cannot reopen a halted company until reopening auction trades", async () => {
+  await withAuthFetch(async () => {
+    const haltedState = {
+      ...STATE,
+      cos: [{ ...STATE.cos[0], tradingHalt: true, haltReason: "管理者による停止", haltedAt: Date.now() }]
+    };
+    const db = fakeDb({ state: haltedState });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "resume_company", symbol: "KRTC"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 409);
+    assert.match(result.error, /約定が成立しませんでした/);
+    assert.equal(JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json)
+      .cos[0].tradingHalt, true);
+  });
+});
+
+test("halted stock reopens only after a single-price reopening auction completes", async () => {
+  await withAuthFetch(async () => {
+    const haltedState = {
+      ...STATE,
+      cos: [{ ...STATE.cos[0], tradingHalt: true, haltReason: "再開テスト", haltedAt: Date.now() }]
+    };
+    const buyer = {
+      user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "resume-bid", side: "buy", sym: "KRTC", q: 1, lp: 120.5, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 2,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z"
+    };
+    const seller = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 10000,
+      holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "resume-ask", side: "sell", sym: "KRTC", q: 1, lp: 120.5, createdAtMs: 20 }]),
+      history_json: "[]", fx_history_json: "[]", version: 2,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z"
+    };
+    const db = fakeDb({ accounts: [buyer, seller], state: haltedState });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "resume_company", symbol: "KRTC"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.tradingHalt, false);
+    assert.equal(result.state.cos[0].tradingHalt, false);
+    assert.equal(result.auctions[0].price, 120.5);
+    assert.equal(result.executions.reduce((sum, fill) => sum + fill.quantity, 0), 1);
+  });
 });
 
 test("market admin can publish the first quote for an unpriced company", async () => {
@@ -815,8 +1114,12 @@ test("company share split adjusts all user shares and outstanding limit orders",
     assert.equal(result.ok, true);
     const accountUpdate = db.calls.find(call => /UPDATE market_user_accounts/.test(call.sql) && /holdings_json/.test(call.sql));
     assert.ok(accountUpdate);
-    assert.equal(accountUpdate.values.includes("$.KRTC.q"), true);
-    assert.equal(accountUpdate.values.includes("$.KRTC.a"), true);
+    assert.ok(accountUpdate.values.some(value => String(value).includes("KRTC") && String(value).endsWith(".q")));
+    assert.ok(accountUpdate.values.some(value => String(value).includes("KRTC") && String(value).endsWith(".a")));
+    assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+      /UPDATE market_exchange_orders SET quantity=CAST\(quantity\*\?/.test(call.sql)));
+    assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+      /UPDATE market_user_accounts SET orders_json=COALESCE/.test(call.sql)));
     assert.ok(db.calls.some(call => call.method === "batch"));
     assert.ok(db.calls.some(call => /INSERT INTO market_admin_audit/.test(call.sql)));
   });
@@ -938,5 +1241,5 @@ test("public market state aggregates pending limit orders into price-level buy a
   assert.equal(book.bidTotal, 340);
   assert.equal(book.askOrderCount, 3);
   assert.equal(book.bidOrderCount, 3);
-  assert.ok(db.calls.some(call => call.method === "all" && /json_valid\(account\.orders_json\)/.test(call.sql)));
+  assert.ok(db.calls.some(call => call.method === "all" && /FROM market_exchange_orders/.test(call.sql)));
 });
