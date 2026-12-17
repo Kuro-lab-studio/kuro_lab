@@ -884,6 +884,8 @@ function setContinuousSpecialQuote(company, targetPrice, nowMs = Date.now()) {
 }
 
 async function refreshExpiredSpecialQuotes(db, scheduledAt = Date.now()) {
+  const session = getMarketExchangeSession(scheduledAt);
+  if (!session.continuousTrading) return { updated: 0 };
   const sharedRow = await ensureSharedState(db);
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   let updated = 0;
@@ -1377,6 +1379,7 @@ function recordStockExecution(state, symbol, quantity, price, timestamp = Date.n
     ? Math.round(clampPrice(company, rawPrice) * 100) / 100
     : Math.round(rawPrice * 100) / 100;
   company.p = executedPrice;
+  company.specialQuote = null;
   if (!hadQuote) {
     // The first actual execution is the opening/reference price, not an admin input.
     company.o = executedPrice;
@@ -3958,8 +3961,8 @@ export async function handleKuroMarketRequest(request, env) {
       try {
         await guardedBatch(
           db,
-          [marketVersionOperation, accountUpdate, ...accountOrderUpdates, ...counterpartyAccountUpdates, ...marketTradeLedgerUpdates],
-          companyCashUpdates
+          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates, ...marketTradeLedgerUpdates],
+          [...accountOrderUpdates, ...companyCashUpdates]
         );
       } catch (_) {
         throw Object.assign(new Error("市場価格または口座残高が同時に更新されました。最新データを読み込んで再試行してください。"), { status: 409 });
@@ -4342,11 +4345,10 @@ export async function handleKuroMarketRequest(request, env) {
         ).bind(crypto.randomUUID(),auth.user.id,"restore_market_backup",targetUserId,
           JSON.stringify({backupId,targetUserId,atomic:true}),now);
         try {
-          await guardedBatch(db,[
-            backupSnapshot,sharedUpdate,accountUpsert,
-            ...marketAccountOrderOperations(db,targetUserId,nextAccount.ord,now),
-            auditInsert
-          ]);
+          await guardedBatch(db,
+            [backupSnapshot,sharedUpdate,accountUpsert,auditInsert],
+            marketAccountOrderOperations(db,targetUserId,nextAccount.ord,now)
+          );
         } catch (error) {
           throw Object.assign(new Error("復元前のデータ退避、または市場設定・ユーザー資産の更新に失敗しました。データは変更されていません。最新データを読み込んで再試行してください。"),{status:409});
         }
