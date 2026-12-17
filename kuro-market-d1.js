@@ -157,6 +157,7 @@ function normalizeMarketState(value) {
     peg: { c: pegCurrency, n: Number.isFinite(pegNumber) && pegNumber > 0 && pegNumber < 1e9 ? pegNumber : 1 },
     corp: source.corp && typeof source.corp === "object" && !Array.isArray(source.corp) ? Object.fromEntries(Object.entries(source.corp).filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))) : {},
     fxUpdatedAt: Number(source.fxUpdatedAt) || 0,
+    orderPolicyVersion: Math.max(0, Math.floor(Number(source.orderPolicyVersion) || 0)),
     chartEpoch: Math.max(0, Number(source.chartEpoch) || 0),
     priceHistory: source.priceHistory && typeof source.priceHistory === "object" ? Object.fromEntries(Object.entries(source.priceHistory).filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase())).slice(0,500).map(([sym, rows]) => [String(sym).slice(0,6), Array.isArray(rows) ? rows.slice(-500).filter(p => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number(p[1]) > 0).map(p => [Number(p[0]), Number(p[1]), Math.max(0, Number(p[2]) || 0)]) : []])) : {}
   };
@@ -182,6 +183,94 @@ function accountColumns(account) {
 async function getAll(statement) {
   const result = await statement.all();
   return Array.isArray(result?.results) ? result.results : [];
+}
+function getReservedSellQuantity(account, symbol, exceptOrderId = "") {
+  const target = String(symbol || "").trim().toUpperCase();
+  return (Array.isArray(account?.ord) ? account.ord : []).reduce((sum, order) => {
+    if (String(order?.id || "") === String(exceptOrderId || "")) return sum;
+    if (String(order?.sym || "").trim().toUpperCase() !== target ||
+        String(order?.side || "").trim().toLowerCase() !== "sell") return sum;
+    const quantity = Math.floor(Number(order?.q));
+    return sum + (Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0);
+  }, 0);
+}
+function getAvailableSellQuantity(account, symbol, exceptOrderId = "") {
+  const held = Math.max(0, Math.floor(Number(account?.hold?.[symbol]?.q) || 0));
+  return Math.max(0, held - getReservedSellQuantity(account, symbol, exceptOrderId));
+}
+/** One-time repair: keep the oldest order per user/symbol/side and cap sell orders to owned shares. */
+async function repairLegacyMarketOrders(db, sharedRow) {
+  if (!sharedRow) return { sharedRow, changed: false, removedDuplicates: 0, trimmedSellOrders: 0 };
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+  if (state.orderPolicyVersion >= 1) {
+    return { sharedRow, changed: false, removedDuplicates: 0, trimmedSellOrders: 0 };
+  }
+  const rows = await marketAccountAll(db);
+  const updates = [];
+  const now = new Date().toISOString();
+  let removedDuplicates = 0;
+  let trimmedSellOrders = 0;
+  for (const row of rows) {
+    const account = accountFromRow(row);
+    const original = Array.isArray(account.ord) ? account.ord : [];
+    const indexed = original.map((order, index) => ({ order, index })).sort((a, b) => {
+      const aTime = Math.max(0, Number(a.order?.createdAtMs) || Date.parse(row.updated_at || "") || a.index);
+      const bTime = Math.max(0, Number(b.order?.createdAtMs) || Date.parse(row.updated_at || "") || b.index);
+      return aTime - bTime || a.index - b.index;
+    });
+    const keptByIndex = new Map();
+    const seen = new Set();
+    for (const entry of indexed) {
+      const order = entry.order;
+      const symbol = String(order?.sym || "").trim().toUpperCase();
+      const side = String(order?.side || "").trim().toLowerCase();
+      const quantity = Math.floor(Number(order?.q));
+      const price = Number(order?.lp);
+      if (!symbol || !["buy", "sell"].includes(side) ||
+          !Number.isSafeInteger(quantity) || quantity <= 0 ||
+          !Number.isFinite(price) || price <= 0) {
+        keptByIndex.set(entry.index, order);
+        continue;
+      }
+      const key = symbol + "|" + side;
+      if (seen.has(key)) {
+        removedDuplicates++;
+        continue;
+      }
+      seen.add(key);
+      if (side === "sell") {
+        const held = Math.max(0, Math.floor(Number(account.hold?.[symbol]?.q) || 0));
+        const allowed = Math.min(quantity, held);
+        if (allowed < quantity) trimmedSellOrders++;
+        if (allowed <= 0) continue;
+        if (allowed !== quantity) {
+          keptByIndex.set(entry.index, { ...order, sym: symbol, side, q: allowed });
+          continue;
+        }
+      }
+      keptByIndex.set(entry.index, { ...order, sym: symbol, side, q: quantity });
+    }
+    const normalized = original.flatMap((order, index) =>
+      keptByIndex.has(index) ? [keptByIndex.get(index)] : []
+    );
+    if (JSON.stringify(normalized) !== JSON.stringify(original)) {
+      account.ord = normalized;
+      const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
+      updates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
+    }
+  }
+  state.orderPolicyVersion = 1;
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
+  ).bind(JSON.stringify(state), now, Number(sharedRow.version));
+  try {
+    await guardedBatch(db, [sharedUpdate, ...updates]);
+  } catch (error) {
+    throw Object.assign(new Error("既存注文の整理中にデータが更新されました。最新状態を再取得して再試行してください。"), {
+      status: 409, cause: error
+    });
+  }
+  return { sharedRow: await getSharedRow(db), changed: true, removedDuplicates, trimmedSellOrders };
 }
 async function authenticate(request, env, { optional = false } = {}) {
   const token = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
@@ -3074,6 +3163,8 @@ export async function handleKuroMarketRequest(request, env) {
     if (url.pathname === "/api/kuro-market/state" && request.method === "GET") {
       let auth = await authenticate(request, env, { optional: true });
       let shared = await ensureSharedState(db);
+      const orderRepair = await repairLegacyMarketOrders(db, shared);
+      shared = orderRepair.sharedRow || shared;
       const initialVersion = Number(shared?.version || 1);
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
@@ -3189,7 +3280,9 @@ export async function handleKuroMarketRequest(request, env) {
       if (new TextEncoder().encode(raw).byteLength > 12000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
       let body;
       try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
-      const sharedRow = await ensureSharedState(db);
+      let sharedRow = await ensureSharedState(db);
+      const orderRepair = await repairLegacyMarketOrders(db, sharedRow);
+      sharedRow = orderRepair.sharedRow || sharedRow;
       const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
       const userRow = await ensureUserAccount(db, auth.user.id);
       const account = accountFromRow(userRow);
@@ -3238,17 +3331,38 @@ export async function handleKuroMarketRequest(request, env) {
               throw Object.assign(new Error("指値価格が本日の値幅制限を超えています。"), { status: 400 });
             }
           }
-          const opposite = account.ord.find(order => order?.sym === symbol && order?.side !== side &&
-            ((side === "buy" && price >= Number(order.lp)) || (side === "sell" && price <= Number(order.lp))));
+          const duplicate = account.ord.find(order =>
+            String(order?.sym || "").toUpperCase() === symbol &&
+            String(order?.side || "").toLowerCase() === side
+          );
+          if (duplicate) throw Object.assign(new Error("同じ銘柄・売買区分の注文は1件までです。注文一覧から既存注文を編集または取消してください。"), { status: 409 });
+          if (side === "sell") {
+            const availableToSell = getAvailableSellQuantity(account, symbol);
+            if (q > availableToSell) throw Object.assign(
+              new Error("売却可能株数を超えています。保有 " +
+                Math.max(0, Math.floor(Number(account.hold?.[symbol]?.q) || 0)).toLocaleString("ja-JP") +
+                " 株／既存注文の予約 " + getReservedSellQuantity(account, symbol).toLocaleString("ja-JP") +
+                " 株／今回売却可能 " + availableToSell.toLocaleString("ja-JP") + " 株です。"),
+              { status: 400 }
+            );
+          }
+          const opposite = account.ord.find(order =>
+            String(order?.sym || "").toUpperCase() === symbol &&
+            String(order?.side || "").toLowerCase() !== side &&
+            ((side === "buy" && price >= Number(order.lp)) || (side === "sell" && price <= Number(order.lp)))
+          );
           if (opposite) throw Object.assign(new Error("自分自身の買い注文と売り注文を約定させることはできません。"), { status: 409 });
+          if (account.ord.length >= 100) throw Object.assign(new Error("未約定注文は最大100件です。既存注文を編集または取消してください。"), { status: 409 });
           account.ord.push({
             id: crypto.randomUUID(), side, sym: symbol, q, lp: price,
             createdAtMs: Date.now()
           });
-          account.ord = account.ord.slice(-100);
           orderBookNeedsMatching = true;
         } else {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため取引できません。"), { status: 423 });
+          if (side === "sell" && q > getAvailableSellQuantity(account, symbol)) {
+            throw Object.assign(new Error("売却可能株数を超えています。未約定の売り注文に予約済みの株を除いた数量を入力してください。"), { status: 400 });
+          }
           marketExecution = await executeImmediateMarketOrder(
             db, state, account, auth.user.id, side, symbol, q
           );
@@ -3260,6 +3374,49 @@ export async function handleKuroMarketRequest(request, env) {
         const before = account.ord.length;
         account.ord = account.ord.filter(item => String(item.id) !== orderId);
         if (before === account.ord.length) throw Object.assign(new Error("注文が見つかりません。"), { status: 404 });
+      } else if (action === "edit_order") {
+        const orderId = String(body.orderId || "");
+        const order = account.ord.find(item => String(item?.id || "") === orderId);
+        if (!order) throw Object.assign(new Error("注文が見つかりません。"), { status: 404 });
+        const symbol = String(order.sym || "").trim().toUpperCase();
+        const side = String(order.side || "").trim().toLowerCase();
+        const company = state.cos.find(item => item.s === symbol);
+        const quantity = Math.floor(Number(body.quantity));
+        const price = Number(body.limitPrice);
+        if (!company || !["buy", "sell"].includes(side) ||
+            !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100000000 ||
+            !Number.isFinite(price) || price <= 0 || price > 1e12) {
+          throw Object.assign(new Error("数量・指値価格を確認してください。"), { status: 400 });
+        }
+        if (Number(company.p) > 0 && Number(company.o) > 0) {
+          const permitted = clampPrice(company, price);
+          if (Math.abs(permitted - price) > 0.0100001) {
+            throw Object.assign(new Error("指値価格が本日の値幅制限を超えています。"), { status: 400 });
+          }
+        }
+        if (account.ord.some(item => item !== order &&
+            String(item?.sym || "").toUpperCase() === symbol &&
+            String(item?.side || "").toLowerCase() === side)) {
+          throw Object.assign(new Error("同じ銘柄・売買区分の別注文が存在するため編集できません。重複注文を取消してください。"), { status: 409 });
+        }
+        const opposite = account.ord.find(item => item !== order &&
+          String(item?.sym || "").toUpperCase() === symbol &&
+          String(item?.side || "").toLowerCase() !== side &&
+          ((side === "buy" && price >= Number(item.lp)) || (side === "sell" && price <= Number(item.lp))));
+        if (opposite) throw Object.assign(new Error("自分自身の買い注文と売り注文を約定させることはできません。"), { status: 409 });
+        if (side === "sell") {
+          const availableExcludingThisOrder = getAvailableSellQuantity(account, symbol, orderId);
+          if (quantity > availableExcludingThisOrder) {
+            throw Object.assign(new Error("売却可能株数を超えています。現在この注文に設定できる上限は " +
+              availableExcludingThisOrder.toLocaleString("ja-JP") + " 株です。"), { status: 400 });
+          }
+        }
+        const oldQuantity = Math.floor(Number(order.q) || 0);
+        const oldPrice = Number(order.lp);
+        order.q = quantity;
+        order.lp = price;
+        if (Math.abs(oldPrice - price) > 1e-8 || quantity > oldQuantity) order.createdAtMs = Date.now();
+        orderBookNeedsMatching = true;
       } else if (action === "fx_trade") {
         const currency = String(body.currency || "").toUpperCase();
         const side = String(body.side || "");
