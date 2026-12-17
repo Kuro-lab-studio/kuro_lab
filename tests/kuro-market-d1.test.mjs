@@ -501,7 +501,12 @@ test("market buys transfer already-issued shares from a seller without creating 
     const sellerUpdate = db.calls.find(call => typeof call.sql === "string" &&
       call.sql.includes("SET cash=?,holdings_json=?,wallets_json=") && call.values[1].includes('"q":97'));
     assert.ok(sellerUpdate);
-    assert.match(result.account.holdings_json || JSON.stringify(result.account.hold), /KRTC/);
+    const updates = db.calls.filter(call => typeof call.sql === "string" &&
+      call.sql.includes("SET cash=?,holdings_json=?,wallets_json="));
+    assert.equal(updates.length, 2);
+    assert.ok(Math.abs(updates[0].values[0] - 9758.759) < 0.000001);
+    assert.match(updates[0].values[1], /KRTC/);
+    assert.ok(Math.abs(updates[1].values[0] - 10120.3795) < 0.000001);
   });
 });
 
@@ -606,8 +611,13 @@ test("market sells transfer held shares to resting buyers without paying the com
     const saved = db.calls.find(call => typeof call.sql === "string" &&
       call.sql.includes("UPDATE market_shared_state SET state_json=?"));
     assert.equal(JSON.parse(saved.values[0]).corp.KRTC.cash, 500);
-    assert.equal(result.account.cash, 10240.759);
-    assert.equal(result.account.hold.KRTC, undefined);
+    const accountUpdates = db.calls.filter(call => typeof call.sql === "string" &&
+      call.sql.includes("SET cash=?,holdings_json=?,wallets_json="));
+    assert.equal(accountUpdates.length, 2);
+    assert.ok(Math.abs(accountUpdates[0].values[0] - 10240.759) < 0.000001);
+    assert.equal(JSON.parse(accountUpdates[0].values[1]).KRTC, undefined);
+    assert.ok(Math.abs(accountUpdates[1].values[0] - 9758.759) < 0.000001);
+    assert.match(accountUpdates[1].values[1], /KRTC/);
   });
 });
 
