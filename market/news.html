@@ -185,12 +185,12 @@ function renderArticle(article,variant){
  const importance=String(article.importance||"normal");
  const importanceLabel=importance==="high"?"重要":importance==="low"?"参考":"";
  const published=article.publishedAt||article.createdAt;
- const body=String(article.body||"").split(/\\n{2,}|\\n/).map(part=>part.trim()).filter(Boolean).map(part=>'<p class="article-body">'+esc(part)+'</p>').join("");
+ const body=String(article.body||"").split(/\n{2,}|\n/).map(part=>part.trim()).filter(Boolean).map(part=>'<p class="article-body">'+esc(part)+'</p>').join("");
  const sources=Array.isArray(article.sourceFacts)?article.sourceFacts.map(source=>{
   const label=source.company||source.pair||source.headline||source.type||source.id||"市場データ";
   return esc(label+(source.symbol?" ("+source.symbol+")":""));
  }).join(" / "):"";
- const imageUrl=/^https:\\/\\/res\\.cloudinary\\.com\\/[a-zA-Z0-9_-]+\\/image\\/upload\\//.test(String(article.imageUrl||""))?String(article.imageUrl):"";
+ const imageUrl=/^https:\/\/res\.cloudinary\.com\/[a-zA-Z0-9_-]+\/image\/upload\//.test(String(article.imageUrl||""))?String(article.imageUrl):"";
  const image=imageUrl?'<figure class="article-hero"><img src="'+esc(imageUrl)+'" alt="'+esc(article.title||"KURO MARKETニュース画像")+'" loading="lazy" decoding="async"></figure>':"";
  const quotes=quoteForArticle(article);
  let related=quotes.map(quoteChart).join("");
