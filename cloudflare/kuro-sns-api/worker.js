@@ -267,6 +267,140 @@ const stmt=(db,sql,...args)=>{if(!db||typeof db.prepare!=="function")throw new E
 const all=async s=>(await s.all()).results||[];
 const first=async s=>await s.first();
 const run=async s=>await s.run();
+
+// Retention policy: posts/threads 365 days, chat 180 days, manually deleted
+// chat rows 30 days. Pinned messages and saved post threads are protected.
+const RETENTION_DAY_MS=86400000;
+const RETENTION_POST_DAYS=365;
+const RETENTION_CHAT_DAYS=180;
+const RETENTION_DELETED_CHAT_DAYS=30;
+const RETENTION_POST_SCAN_LIMIT=100;
+const RETENTION_POST_ROOT_LIMIT=20;
+const RETENTION_MESSAGE_BATCH=200;
+const RETENTION_ID_BATCH=80;
+function retentionChunks(values,size=RETENTION_ID_BATCH){
+ const result=[];
+ for(let i=0;i<values.length;i+=size)result.push(values.slice(i,i+size));
+ return result;
+}
+async function deleteRetentionRows(db,table,column,values){
+ if(!db||!Array.isArray(values)||!values.length)return;
+ const ids=[...new Set(values.map(value=>String(value||"")).filter(Boolean))];
+ for(const chunk of retentionChunks(ids)){
+  const placeholders=chunk.map(()=>"?").join(",");
+  await run(stmt(db,"DELETE FROM "+table+" WHERE "+column+" IN ("+placeholders+")",...chunk));
+ }
+}
+async function selectRetentionIds(db,table,filterColumn,values){
+ if(!db||!Array.isArray(values)||!values.length)return [];
+ const found=[];
+ for(const chunk of retentionChunks([...new Set(values.map(value=>String(value||"")).filter(Boolean))])){
+  const placeholders=chunk.map(()=>"?").join(",");
+  const rows=await all(stmt(db,"SELECT id FROM "+table+" WHERE "+filterColumn+" IN ("+placeholders+")",...chunk));
+  for(const row of rows)if(row?.id)found.push(String(row.id));
+ }
+ return [...new Set(found)];
+}
+async function cleanupExpiredPostRoots(env,cutoff){
+ if(!env.DB_POSTS)return 0;
+ const candidates=await all(stmt(env.DB_POSTS,
+  "SELECT id FROM posts WHERE parent_id IS NULL AND created_at<? ORDER BY created_at ASC LIMIT ?",
+  cutoff,RETENTION_POST_SCAN_LIMIT
+ ));
+ let deletedRoots=0;
+ for(const candidate of candidates){
+  if(deletedRoots>=RETENTION_POST_ROOT_LIMIT)break;
+  const rootId=String(candidate?.id||"");
+  if(!rootId)continue;
+  const threadRows=await all(stmt(env.DB_POSTS,
+   "WITH RECURSIVE post_tree(id,depth) AS ("+
+   "SELECT id,0 FROM posts WHERE id=? UNION ALL "+
+   "SELECT p.id,post_tree.depth+1 FROM posts p JOIN post_tree ON p.parent_id=post_tree.id"+
+   ") SELECT id,depth FROM post_tree ORDER BY depth DESC,id ASC",
+   rootId
+  ));
+  if(!threadRows.length)continue;
+  const postIds=[...new Set(threadRows.map(row=>String(row.id||"")).filter(Boolean))];
+  if(!postIds.includes(rootId))continue;
+
+  // A saved reply protects its whole thread, not just the individual row.
+  let saved=false;
+  for(const chunk of retentionChunks(postIds)){
+   const placeholders=chunk.map(()=>"?").join(",");
+   if(await first(stmt(env.DB_POSTS,
+    "SELECT 1 FROM post_bookmarks WHERE post_id IN ("+placeholders+") LIMIT 1",...chunk
+   ))){saved=true;break;}
+  }
+  if(saved)continue;
+
+  const commentIds=await selectRetentionIds(env.DB_COMMENTS,"comments","post_id",postIds);
+  const pollIds=await selectRetentionIds(env.DB_SOCIAL,"polls","post_id",postIds);
+
+  // Remove cross-database references before deleting the source posts.
+  await deleteRetentionRows(env.DB_LIKES,"post_reactions","post_id",postIds);
+  await deleteRetentionRows(env.DB_LIKES,"comment_reactions","comment_id",commentIds);
+  await deleteRetentionRows(env.DB_SOCIAL,"poll_votes","poll_id",pollIds);
+  await deleteRetentionRows(env.DB_SOCIAL,"polls","id",pollIds);
+  await deleteRetentionRows(env.DB_COMMENTS,"comment_edits","comment_id",commentIds);
+  await deleteRetentionRows(env.DB_COMMENTS,"comment_reports","comment_id",commentIds);
+  await deleteRetentionRows(env.DB_COMMENTS,"comments","id",commentIds);
+  await deleteRetentionRows(env.DB_POSTS,"post_edits","post_id",postIds);
+  await deleteRetentionRows(env.DB_POSTS,"post_reposts","post_id",postIds);
+  await deleteRetentionRows(env.DB_POSTS,"post_bookmarks","post_id",postIds);
+
+  // Delete descendants deepest-first and the root last. If a batch fails,
+  // the root remains discoverable and the next Cron run can safely retry.
+  const childIds=threadRows
+   .filter(row=>String(row.id)!==rootId)
+   .sort((a,b)=>Number(b.depth||0)-Number(a.depth||0))
+   .map(row=>String(row.id));
+  await deleteRetentionRows(env.DB_POSTS,"posts","id",childIds);
+  await deleteRetentionRows(env.DB_POSTS,"posts","id",[rootId]);
+  deletedRoots++;
+ }
+ return deletedRoots;
+}
+async function cleanupOldMessageRows(db,table,pinTable,retentionCutoff,deletedCutoff,relatedTables=[],crossDatabaseDeletes=[]){
+ if(!db)return 0;
+ const rows=await all(stmt(db,
+  "SELECT m.id FROM "+table+" m WHERE "+
+  "(m.deleted_at IS NOT NULL AND m.deleted_at<?) OR "+
+  "(m.created_at<? AND NOT EXISTS (SELECT 1 FROM "+pinTable+" p WHERE p.message_id=m.id)) "+
+  "ORDER BY CASE WHEN m.deleted_at IS NOT NULL THEN m.deleted_at ELSE m.created_at END ASC,m.id ASC LIMIT ?",
+  deletedCutoff,retentionCutoff,RETENTION_MESSAGE_BATCH
+ ));
+ const ids=[...new Set(rows.map(row=>String(row?.id||"")).filter(Boolean))];
+ if(!ids.length)return 0;
+ for(const [otherDb,otherTable,otherColumn] of crossDatabaseDeletes){
+  await deleteRetentionRows(otherDb,otherTable,otherColumn,ids);
+ }
+ for(const [relatedTable,relatedColumn] of relatedTables){
+  await deleteRetentionRows(db,relatedTable,relatedColumn,ids);
+ }
+ await deleteRetentionRows(db,table,"id",ids);
+ return ids.length;
+}
+async function cleanupRetentionData(env,currentTime){
+ const postCutoff=currentTime-RETENTION_POST_DAYS*RETENTION_DAY_MS;
+ const chatCutoff=currentTime-RETENTION_CHAT_DAYS*RETENTION_DAY_MS;
+ const deletedChatCutoff=currentTime-RETENTION_DELETED_CHAT_DAYS*RETENTION_DAY_MS;
+ const counts={
+  posts:await cleanupExpiredPostRoots(env,postCutoff),
+  directMessages:await cleanupOldMessageRows(env.DB_DM,"direct_messages","direct_pins",chatCutoff,deletedChatCutoff,[
+   ["direct_read_receipts","message_id"],["direct_reactions","message_id"],["direct_pins","message_id"]
+  ]),
+  groupMessages:await cleanupOldMessageRows(env.DB_GROUP,"group_messages","group_pins",chatCutoff,deletedChatCutoff,[
+   ["group_read_receipts","message_id"],["group_reactions","message_id"],["group_pins","message_id"]
+  ]),
+  communityMessages:await cleanupOldMessageRows(env.DB_COMMUNITY,"community_messages","community_pins",chatCutoff,deletedChatCutoff,[
+   ["community_message_reads","message_id"],["community_pins","message_id"]
+  ],[
+   [env.DB_LIKES,"community_message_reactions","message_id"]
+  ])
+ };
+ return counts;
+}
+
 const bad=(m,s=400)=>json({error:m},s);
 const body=async r=>{const b=await parse(r);return b&&typeof b==="object"?b:{}};
 const KURO_ID_PATTERN=/^KURO-[A-Z0-9]{16}$/i;
@@ -2719,18 +2853,22 @@ export default {async fetch(request,env,ctx){
  },
  async scheduled(controller,env){
   const currentTime=Date.now();
-  const expiredStories=await all(stmt(env.DB_SOCIAL,"SELECT id FROM stories WHERE expires_at<=? ORDER BY expires_at ASC LIMIT 500",currentTime));
-  for(let offset=0;offset<expiredStories.length;offset+=80){
-   const ids=expiredStories.slice(offset,offset+80).map(row=>String(row.id)).filter(Boolean);
-   if(!ids.length)continue;
-   const placeholders=ids.map(()=>"?").join(",");
-   await run(stmt(env.DB_LIKES,"DELETE FROM story_reactions WHERE story_id IN ("+placeholders+")",...ids));
-   await run(stmt(env.DB_SOCIAL,"DELETE FROM stories WHERE id IN ("+placeholders+")",...ids));
+  if(env.DB_SOCIAL){
+   const expiredStories=await all(stmt(env.DB_SOCIAL,"SELECT id FROM stories WHERE expires_at<=? ORDER BY expires_at ASC LIMIT 500",currentTime));
+   for(let offset=0;offset<expiredStories.length;offset+=80){
+    const ids=expiredStories.slice(offset,offset+80).map(row=>String(row.id)).filter(Boolean);
+    if(!ids.length)continue;
+    await deleteRetentionRows(env.DB_LIKES,"story_reactions","story_id",ids);
+    await deleteRetentionRows(env.DB_SOCIAL,"story_views","story_id",ids);
+    await deleteRetentionRows(env.DB_SOCIAL,"stories","id",ids);
+   }
+   const notificationCutoff=currentTime-30*86400000;
+   await run(stmt(env.DB_SOCIAL,"DELETE FROM notifications WHERE created_at<?",notificationCutoff));
   }
-  const notificationCutoff=currentTime-30*86400000;
-  await run(stmt(env.DB_SOCIAL,"DELETE FROM notifications WHERE created_at<?",notificationCutoff));
+  const cleaned=await cleanupRetentionData(env,currentTime);
+  if(Object.values(cleaned).some(value=>value>0))console.info("[kuro-sns-retention] cleanup completed",cleaned);
  }
-};
+ };
 export class RealtimeHub {
  constructor(state,env){this.state=state;this.env=env;this.sessions=new Map();}
  async fetch(request){
