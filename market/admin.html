@@ -822,7 +822,11 @@ function shock(){const t=val('sk_t'),v=inp('sk_p'),u=val('sk_u'),mo=$('sk_o').ch
    return{m:`株価一括変更 ${unitTxt(v,u)}：${tName(t)}（${M.length}銘柄）${mo?'・前日終値も変動':''}`}}))}
 function resetDay(){const t=val('rs_t'),L=pick(S,t);if(!L.length)return toast('対象の銘柄がありません',1);
  go({title:'日次リセットを行います',danger:1,ok:'リセットする',lines:[`対象：${tName(t)}（${L.length}銘柄）`,'前日終値を現在の株価に置き換え、始値・高値・安値・出来高をリセットします。','現在の騰落率はすべて0%になります。']},
-  ()=>mut(s=>{const M=pick(s,t);if(!M.length)return{e:'対象の銘柄がありません'};M.forEach(c=>{c.o=c.p;c.op=c.p;c.h=c.p;c.l=c.p;c.vol=0});return{m:`日次リセット：${tName(t)}（${M.length}銘柄）`}}))}
+  ()=>mut(s=>{const M=pick(s,t);if(!M.length)return{e:'対象の銘柄がありません'};M.forEach(c=>{
+    c.prevClose=c.p;
+    c.o=c.p;c.op=c.p;c.h=c.p;c.l=c.p;
+    c.vol=0;c.turnover=0;c.vwap=null;c.lastTradeAt=null;
+   });return{m:`日次リセット：${tName(t)}（${M.length}銘柄）`}}))}
 function resetStockPrices(){
  const count=S.cos.length;
  if(!count)return toast('対象の銘柄がありません',1);
