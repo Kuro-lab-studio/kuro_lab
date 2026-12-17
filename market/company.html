@@ -264,9 +264,13 @@ function idxSeries(range){
  }
  return ChartCore.fillGaps(bars,range,now);
 }
-const pd2=n=>String(n).padStart(2,'0');
-const tshort={'1日':t=>{const d=new Date(t);return pd2(d.getHours())+':'+pd2(d.getMinutes())},'1週間':t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()+' '+pd2(d.getHours())+'時'},'1か月':t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()},'1年':t=>{const d=new Date(t);return String(d.getFullYear()).slice(2)+'/'+(d.getMonth()+1)}};
-function tfull(t,r){const d=new Date(t),y=d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();return(r==='1日'||r==='1週間')?y+' '+pd2(d.getHours())+':'+pd2(d.getMinutes()):y}
+const pd2=n=>String(n).padStart(2,'0'),marketDate=t=>new Date(Number(t)+9*60*60*1000);
+const tshort={
+ '1日':t=>{const d=marketDate(t);return pd2(d.getUTCHours())+':'+pd2(d.getUTCMinutes())},
+ '1週間':t=>{const d=marketDate(t);return(d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+pd2(d.getUTCHours())+'時'},
+ '1か月':t=>{const d=marketDate(t);return(d.getUTCMonth()+1)+'/'+d.getUTCDate()},
+ '1年':t=>{const d=marketDate(t);return String(d.getUTCFullYear()).slice(2)+'/'+(d.getUTCMonth()+1)}};
+function tfull(t,r){const d=marketDate(t),y=d.getUTCFullYear()+'/'+(d.getUTCMonth()+1)+'/'+d.getUTCDate();return(r==='1日'||r==='1週間')?y+' '+pd2(d.getUTCHours())+':'+pd2(d.getUTCMinutes()):y}
 function paintLanding(){const cv=$('lcv');if(!cv)return;const dpr=devicePixelRatio||1,W=cv.clientWidth,H=260;if(!W)return;
  if(!LS.d.length){cv.style.height=H+'px';cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);g.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--sub').trim()||'#888';g.font='14px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('値動きデータはありません',W/2,H/2);return}
  const d=LS.d;
