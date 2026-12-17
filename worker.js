@@ -5,7 +5,7 @@ import { findKuroIpBan } from "./kuro-ip-utils.js";
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews } from "./kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, handleKuroMarketScheduledExchange } from "./kuro-market-d1.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
@@ -6587,6 +6587,7 @@ export default {
         // News monitoring remains per-minute so event-driven BOT runs react quickly.
         // BOT account evaluation itself is gated to five-minute slots, plus sparse event/random runs.
         marketNews = await handleKuroMarketScheduledNews(env, { periodic: isHourlyMaintenance });
+        const marketExchange = await handleKuroMarketScheduledExchange(env, { scheduledTime: scheduledAt });
 
         const minuteOfHour = new Date(scheduledAt).getUTCMinutes();
         const regularBotTick = minuteOfHour % 5 === 0;
@@ -6637,6 +6638,7 @@ export default {
           cron: controller?.cron || null,
           maintenance,
           marketNews,
+          marketExchange,
           marketBots,
           marketAiCompanies,
           marketSupplyReview,
