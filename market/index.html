@@ -251,6 +251,10 @@ nav{display:none}main{padding-bottom:70px}.bal{display:none}.mode{margin-left:au
   .mv > span:last-child { margin-left: auto; }
 }
 </style>
+<style id="market-navigation-overview">
+.market-overview{display:grid;gap:16px}.market-overview-header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;padding:4px 2px}.market-eyebrow{color:var(--gold);font-size:10px;font-weight:800;letter-spacing:.16em}.market-overview-header h1{margin:4px 0 3px;font-size:25px}.market-overview-header p{margin:0;color:var(--sub);font-size:12px}.market-market-state{display:flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid var(--line);border-radius:4px;color:var(--sub);font-size:11px}.market-live-dot{width:7px;height:7px;border-radius:50%;background:var(--up)}.market-overview-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.market-overview-kpi{min-width:0;padding:14px 15px;background:var(--panel);border:1px solid var(--line);border-radius:4px}.market-overview-kpi small,.market-overview-kpi em{display:block;color:var(--sub);font-size:11px;font-style:normal}.market-overview-kpi strong{display:block;margin:5px 0 3px;font:700 21px/1.3 "IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}.market-overview-kpi strong span{margin-left:5px;color:var(--sub);font:500 11px "IBM Plex Sans JP",sans-serif}.market-overview-kpi em{font-size:10px}.market-picker-card{overflow:hidden}.market-picker-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;padding:15px 16px 10px}.market-picker-heading h2{margin:0;font-size:16px}.market-picker-heading p{margin:4px 0 0;color:var(--sub);font-size:11px}.market-picker-heading>strong{color:var(--sub);font-size:11px}.market-picker-controls{display:grid;grid-template-columns:minmax(200px,1fr) minmax(150px,.48fr) minmax(140px,.42fr);gap:9px;padding:10px 16px}.market-picker-controls label{display:grid;gap:5px;min-width:0;color:var(--sub);font-size:10px;font-weight:700}.market-picker-controls input,.market-picker-controls select{width:100%;min-width:0;height:38px;padding:7px 10px;border:1px solid var(--line);border-radius:3px;background:var(--bg);color:var(--ink);font:inherit;font-size:12px}.market-quick-filters{display:flex;flex-wrap:wrap;gap:6px;padding:2px 16px 12px}.market-quick-filters button{padding:6px 12px;border:1px solid var(--line);border-radius:3px;background:var(--panel);color:var(--sub);font:inherit;font-size:11px;cursor:pointer}.market-quick-filters button[aria-pressed=true]{border-color:var(--brand);background:var(--brand);color:#fff}.market-picker-table{min-width:760px}.market-picker-table th,.market-picker-table td{padding:10px 12px}.market-picker-table td:first-child{min-width:190px}.market-picker-row:hover .market-open-label{color:var(--gold)}.market-open-label{color:var(--sub);font-size:11px;font-weight:700;white-space:nowrap}.market-picker-empty{text-align:center!important;padding:28px!important;color:var(--sub)}.market-picker-foot{padding:10px 16px;border-top:1px solid var(--line);color:var(--sub);font-size:10px}.market-detail-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:12px;color:var(--sub);font-size:11px}.market-detail-toolbar button{padding:7px 11px;border:1px solid var(--line);border-radius:3px;background:var(--panel);color:var(--ink);font:inherit;font-weight:700;cursor:pointer}.market-detail-toolbar button:hover{background:var(--hover)}.market-detail-return{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding:14px 16px}.market-detail-return p{margin:0;color:var(--sub);font-size:11px}.market-detail-return button{padding:8px 12px;border:0;border-radius:3px;background:var(--brand);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+@media(max-width:760px){.market-overview-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.market-overview-kpi{padding:11px}.market-overview-kpi strong{font-size:17px}.market-picker-controls{grid-template-columns:1fr 1fr;padding:9px 10px}.market-picker-controls .market-picker-search{grid-column:1/-1}.market-picker-heading{align-items:flex-start;padding:13px 10px 8px}.market-picker-heading h2{font-size:14px}.market-picker-heading p{line-height:1.6}.market-quick-filters{padding:2px 10px 10px}.market-picker-foot{padding:9px 10px;line-height:1.6}.market-overview-header{align-items:flex-start;flex-direction:column;gap:9px}.market-overview-header h1{font-size:22px}.market-detail-toolbar{flex-wrap:wrap}.market-detail-return{align-items:flex-start;flex-direction:column}}
+</style>
 </head>
 <body>
 <header>
@@ -653,12 +657,12 @@ function srch(){const v=$('sq').value.trim().toLowerCase(),box=$('sr');if(!v){bo
  const m=S.cos.filter(c=>(c.n+c.s+c.sec).toLowerCase().includes(v)).slice(0,6);
  box.innerHTML=m.length?m.map(c=>{const change=pct(c);return`<button onclick="pick('${c.s}')"><span><b>${c.n}</b><small>${c.s} ・ ${c.sec}</small></span><span class="num ${cls(change)}">${f(c.p)}<small class="${cls(change)}">${change===null?'—':sg(change)+'%'}</small></span></button>`}).join(''):'<div class="e">該当する銘柄がありません</div>';box.hidden=false}
 function pickFirst(){const b=$('sr').querySelector('button');if(b)b.click()}
-function pick(s){sel=s;delete CS.ch;$('sq').value='';$('sr').hidden=true;setTab('market')}
+function pick(s){sel=s;marketScreen='detail';tab='market';delete CS.ch;$('sq').value='';$('sr').hidden=true;render();scrollTo(0,0)}
 addEventListener('click',e=>{if(!e.target.closest('.search'))$('sr').hidden=true});
 /* ===== 画面 ===== */
 const TABS=[['home','ホーム'],['market','市場'],['hold','保有資産'],['rank','ランキング'],['hist','履歴'],['exchange','ポイント交換']];
 let mode='stock',fsel='KCO/USD',fr='1秒',tab='home',sel='KRTC',rg='1秒',ixr='1秒',ctype='candle',buyType='market';
-function setTab(t){tab=t;render();scrollTo(0,0)}
+function setTab(t){if(t==='market')marketScreen='overview';tab=t;render();scrollTo(0,0)}
 function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`;
  $('nav').innerHTML=T.map(b).join('');
  $('mnav').innerHTML=(mode==='fx'?T:T.filter(t=>['home','market','hold','hist','exchange'].includes(t[0]))).map(([k,l])=>`<button aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`).join('');
@@ -851,6 +855,96 @@ async function buyPrimary(){
  el.style.color='var(--sub)';el.textContent=`${q.toLocaleString('ja-JP')}株を1株 ${f(offer.price)} KCOで購入しました。会社資金へ ${f(offer.price*q)} KCOが入金されました。`;
  refresh();
 }
+
+let marketScreen='overview',marketIndustryFilter='all',marketQuickFilter='all',marketSort='cap',marketSearchQuery='';
+function marketCompanyCap(company){const price=Number(company?.p),shares=Number(company?.sh);return price>0&&shares>0?price*shares:0}
+function marketOverviewSummary(){
+ const companies=Array.isArray(S.cos)?S.cos:[],quoted=companies.filter(c=>Number(c?.p)>0);
+ const rising=quoted.filter(c=>pct(c)>0).length,falling=quoted.filter(c=>pct(c)<0).length;
+ const capCompanies=quoted.filter(c=>Number(c?.sh)>0),totalCap=capCompanies.reduce((sum,c)=>sum+marketCompanyCap(c),0);
+ const average=avgP(),baseline=avgO(),averageChange=average!==null&&baseline!==null&&baseline>0?(average/baseline-1)*100:null;
+ return `<div class="market-overview-kpis">
+  <div class="market-overview-kpi"><small>上場企業数</small><strong>${f(companies.length,0)}<span>社</span></strong><em>市場に登録されている銘柄</em></div>
+  <div class="market-overview-kpi"><small>時価総額合計</small><strong>${capCompanies.length?f(totalCap,0):'—'}<span>${capCompanies.length?'KCO':'未算出'}</span></strong><em>株価と発行済株式数の両方がある企業</em></div>
+  <div class="market-overview-kpi"><small>KURO平均株価</small><strong>${average===null?'—':f(average)}<span>KCO</span></strong><em class="${cls(averageChange)}">${averageChange===null?'実際の約定データ待ち':arw(averageChange)+' '+sg(averageChange)+'%'}</em></div>
+  <div class="market-overview-kpi"><small>値上がり ／ 値下がり</small><strong><b class="up">${rising}</b><span>社</span> ／ <b class="down">${falling}</b><span>社</span></strong><em>株価が成立している銘柄を集計</em></div>
+ </div>`;
+}
+function filteredMarketCompanies(){
+ const query=String(marketSearchQuery||'').trim().toLocaleLowerCase();
+ let items=(Array.isArray(S.cos)?S.cos:[]).filter(company=>{
+  const symbol=String(company?.s||''),name=String(company?.n||''),industry=String(company?.sec||'');
+  if(query&&!(name+' '+symbol+' '+industry).toLocaleLowerCase().includes(query))return false;
+  if(marketIndustryFilter!=='all'&&industry!==marketIndustryFilter)return false;
+  const change=pct(company);
+  if(marketQuickFilter==='up'&&!(change>0))return false;
+  if(marketQuickFilter==='down'&&!(change<0))return false;
+  if(marketQuickFilter==='traded'&&!(Number(company?.vol)>0))return false;
+  return true;
+ });
+ const changeValue=c=>{const value=pct(c);return Number.isFinite(value)?value:-Infinity};
+ if(marketSort==='change')items.sort((a,b)=>changeValue(b)-changeValue(a));
+ else if(marketSort==='volume')items.sort((a,b)=>(Number(b.vol)||0)-(Number(a.vol)||0));
+ else if(marketSort==='name')items.sort((a,b)=>String(a.n||'').localeCompare(String(b.n||''),'ja'));
+ else items.sort((a,b)=>marketCompanyCap(b)-marketCompanyCap(a));
+ return items;
+}
+function marketPickerRows(items){
+ if(!items.length)return '<tr><td colspan="7" class="market-picker-empty">条件に一致する銘柄がありません。検索条件を変更してください。</td></tr>';
+ return items.map(company=>{
+  const change=pct(company),hasPrice=Number(company.p)>0,cap=marketCompanyCap(company);
+  const symbol=String(company.s||'').replace(/[^A-Za-z0-9_-]/g,'');
+  return `<tr class="row market-picker-row" onclick="pick('${symbol}')">
+   <td><span class="nm">${esc(company.n||'名称未設定')}</span><span class="sec">${esc(company.s||'')} ・ ${esc(company.sec||'未分類')}</span></td>
+   <td class="num">${hasPrice?f(company.p):'初値未成立'}</td>
+   <td class="num ${cls(change)}">${change===null?'—':sg(Number(company.p)-Number(company.o))}</td>
+   <td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td>
+   <td class="num">${Number(company.vol)>0?f(company.vol,0)+' 株':'—'}</td>
+   <td class="num">${cap>0?f(cap,0)+' KCO':'—'}</td>
+   <td><span class="market-open-label">銘柄詳細へ →</span></td>
+  </tr>`;
+ }).join('');
+}
+function refreshMarketPicker(){
+ const body=$('marketPickerBody');if(!body)return;
+ const items=filteredMarketCompanies();body.innerHTML=marketPickerRows(items);
+ const count=$('marketPickerCount');if(count)count.textContent=items.length.toLocaleString('ja-JP')+' 銘柄を表示';
+ const input=$('marketCompanySearch');if(input&&input.value!==marketSearchQuery)input.value=marketSearchQuery;
+ const industry=$('marketIndustry');if(industry&&industry.value!==marketIndustryFilter)industry.value=marketIndustryFilter;
+ const sort=$('marketSort');if(sort&&sort.value!==marketSort)sort.value=marketSort;
+ document.querySelectorAll('[data-market-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.marketFilter===marketQuickFilter)));
+}
+function updateMarketSearch(value){marketSearchQuery=String(value||'');refreshMarketPicker()}
+function setMarketQuickFilter(value){marketQuickFilter=value;refreshMarketPicker()}
+function setMarketIndustry(value){marketIndustryFilter=value;refreshMarketPicker()}
+function setMarketSort(value){marketSort=value;refreshMarketPicker()}
+function updateMarketOverview(){const summary=$('marketOverviewSummary');if(summary)summary.innerHTML=marketOverviewSummary();refreshMarketPicker()}
+function marketOverview(){
+ const companies=Array.isArray(S.cos)?S.cos:[];
+ const industries=[...new Set(companies.map(c=>String(c?.sec||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja'));
+ return `<section class="market-overview">
+  <div class="market-overview-header"><div><div class="market-eyebrow">KURO EXCHANGE / EQUITIES</div><h1>市場</h1><p>市場全体を確認し、銘柄を比較してから個別企業の取引画面へ進めます。</p></div><div class="market-market-state"><span class="market-live-dot"></span>${S.halt?'市場の取引は停止中':'市場データを表示中'}</div></div>
+  <div id="marketOverviewSummary">${marketOverviewSummary()}</div>
+  <section class="card market-picker-card">
+   <div class="market-picker-heading"><div><h2>銘柄を選択</h2><p>企業名・銘柄コード・業種で検索し、条件を絞り込めます。</p></div><strong id="marketPickerCount">${companies.length.toLocaleString('ja-JP')} 銘柄</strong></div>
+   <div class="market-picker-controls">
+    <label class="market-picker-search"><span>銘柄検索</span><input id="marketCompanySearch" type="search" value="${esc(marketSearchQuery)}" placeholder="企業名・コード・業種" oninput="updateMarketSearch(this.value)"></label>
+    <label><span>業種</span><select id="marketIndustry" onchange="setMarketIndustry(this.value)"><option value="all">すべての業種</option>${industries.map(industry=>`<option value="${esc(industry)}" ${marketIndustryFilter===industry?'selected':''}>${esc(industry)}</option>`).join('')}</select></label>
+    <label><span>並び順</span><select id="marketSort" onchange="setMarketSort(this.value)"><option value="cap" ${marketSort==='cap'?'selected':''}>時価総額順</option><option value="change" ${marketSort==='change'?'selected':''}>騰落率順</option><option value="volume" ${marketSort==='volume'?'selected':''}>出来高順</option><option value="name" ${marketSort==='name'?'selected':''}>企業名順</option></select></label>
+   </div>
+   <div class="market-quick-filters" role="group" aria-label="銘柄の絞り込み">
+    <button type="button" data-market-filter="all" aria-pressed="${marketQuickFilter==='all'}" onclick="setMarketQuickFilter('all')">すべて</button>
+    <button type="button" data-market-filter="up" aria-pressed="${marketQuickFilter==='up'}" onclick="setMarketQuickFilter('up')">値上がり</button>
+    <button type="button" data-market-filter="down" aria-pressed="${marketQuickFilter==='down'}" onclick="setMarketQuickFilter('down')">値下がり</button>
+    <button type="button" data-market-filter="traded" aria-pressed="${marketQuickFilter==='traded'}" onclick="setMarketQuickFilter('traded')">約定あり</button>
+   </div>
+   <div class="scroll"><table class="market-picker-table"><thead><tr><th>銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>出来高</th><th>時価総額</th><th></th></tr></thead><tbody id="marketPickerBody">${marketPickerRows(filteredMarketCompanies())}</tbody></table></div>
+   <div class="market-picker-foot">銘柄を選択すると個別企業のチャート・注文・板情報・約定履歴が表示されます。価格や出来高は市場データの更新に合わせて反映されます。</div>
+  </section>
+ </section>`;
+}
+function showMarketOverview(){marketScreen='overview';tab='market';render();scrollTo(0,0)}
+
 const views={
 home(){return`<div class="grid g3" id="hk">${homeKpi()}</div>
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2><span>KURO平均株価チャート <span class="live" id="hc">約定データ待ち</span></span>${tabsHtml(ixr,'setIx')}</h2>
@@ -859,9 +953,9 @@ home(){return`<div class="grid g3" id="hk">${homeKpi()}</div>
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>市場一覧</h2><div class="scroll"><table>${mhead}<tbody id="hl">${mrows(S.cos)}</tbody></table></div></div>
  <div class="card news"><h2><span>経済ニュース</span><a class="market-news-more" href="/market/news.html">すべて見る →</a></h2><div id="marketNewsList" class="market-news-list"><div class="market-news-empty">ニュースを読み込んでいます…</div></div></div></div>
  <p class="note">KURO COIN（KC）とKCOは「ポイント交換」から交換できます。レート：1 ポイント = 100 KCO。</p>`},
-market(){const c=cur();if(!c)return'<div class="card body">銘柄がありません。現在、表示できる銘柄はありません。</div>';
+market(){if(marketScreen!=='detail')return marketOverview();const c=cur();if(!c)return'<div class="card body">銘柄がありません。現在、表示できる銘柄はありません。</div>';
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
- return`<div class="grid g2"><div class="grid" style="align-content:start;min-width:0"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
+ return`<div class="market-detail-toolbar"><button type="button" onclick="showMarketOverview()">← 銘柄一覧へ戻る</button><span>市場 ／ 銘柄詳細</span></div><div class="grid g2"><div class="grid" style="align-content:start;min-width:0"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
  <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas></div>
  ${hintTxt}</div>
  <div class="chart-orderbook card"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
@@ -905,7 +999,7 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
    '<div><small>会社資金</small><b class="num">'+f(S.corp[c.s].aiManagement.lastCash,0)+' KCO</b></div>'+
    '</div><p class="note" style="padding:0 16px 14px">最終判断：'+esc(S.corp[c.s].aiManagement.lastActionLabel||'—')+' ／ 株価評価変化：'+sg(S.corp[c.s].aiManagement.lastStockChangePct)+'%。売上・利益などの業績変化をもとに企業価値を評価しています。数値はゲーム内シミュレーションです。</p></div>'
  : ''}
- <div class="card" style="margin-top:16px"><h2>市場一覧</h2><div class="scroll"><table>${mhead}<tbody id="ml">${mrows(S.cos)}</tbody></table></div></div>`},
+ <div class="card market-detail-return"><div><strong>別の銘柄を探す</strong><p>銘柄一覧に戻って、業種・騰落率・出来高から選択できます。</p></div><button type="button" onclick="showMarketOverview()">銘柄一覧へ戻る</button></div>`},
 hold(){const rows=Object.entries(S.hold).map(([k,h])=>{const c=S.cos.find(x=>x.s===k);if(!c)return'';const val=h.q*c.p,pl=val-h.q*h.a;
  return`<tr class="row" onclick="pick('${k}')"><td><span class="nm">${c.n}</span><span class="sec">${k}</span></td><td class="num">${f(h.q,0)}</td><td class="num">${f(h.a)}</td><td class="num">${f(c.p)}</td><td class="num">${f(val)}</td><td class="num ${cls(pl)}">${sg(pl)}<br>${sg(pl/(h.q*h.a)*100)}%</td></tr>`}).join('');
  return`<div class="card"><h2>保有株式一覧<span class="num">評価額 ${f(pv())} KCO ／ 現金 ${f(S.cash)} KCO</span></h2><div class="scroll"><table><thead><tr><th>銘柄</th><th>数量</th><th>平均取得</th><th>現在値</th><th>評価額</th><th>評価損益</th></tr></thead><tbody>${table(rows,'保有している株式はありません。「市場」から購入できます。')}</tbody></table></div></div>`},
@@ -1017,10 +1111,10 @@ function notice(){const e=$('nt');if(!e)return;e.textContent='';
  if(S.halt)add('現在、市場は取引停止中です（売買・株価変動は停止しています）','#d4303f');
  if(S.notice&&S.notice.text)add(S.notice.text,S.notice.lv==='warn'?'#b5862a':'#0c2b4b')}
 function render(){notice();chrome();$('view').innerHTML=views[tab]();$('cash').textContent=f(S.cash)+' KCO';if(tab==='home'){renderMarketNews(marketNewsItems);loadMarketNews()}if(tab==='exchange')loadExchangeView();
- if(tab==='home')drawIx();if(tab==='fxtrade')drawFx();if(tab==='market'){drawMain();otc()}}
+ if(tab==='home')drawIx();if(tab==='fxtrade')drawFx();if(tab==='market'&&marketScreen==='detail'){drawMain();otc()}}
 function refresh(){$('cash').textContent=f(S.cash)+' KCO';updTape();
  if(tab==='home'){$('hk').innerHTML=homeKpi();$('hm').innerHTML=homeMov();$('hl').innerHTML=mrows(S.cos);$('hc').textContent=idxData(ixr).length?'実際の約定データ':'約定データ待ち';drawIx()}
- else if(tab==='market'){const c=cur();if(!c)return;$('hp').innerHTML=mHead(c);$('bd').innerHTML=mBoard(c);$('trd').innerHTML=mTradeHistory(c);$('si').innerHTML=mShares(c);$('st').innerHTML=mStats(c);$('hd').innerHTML=holdTxt(c);$('ml').innerHTML=mrows(S.cos);drawMain();est()}
+ else if(tab==='market'){if(marketScreen==='detail'){const c=cur();if(!c)return;$('hp').innerHTML=mHead(c);$('bd').innerHTML=mBoard(c);$('trd').innerHTML=mTradeHistory(c);$('si').innerHTML=mShares(c);$('st').innerHTML=mStats(c);$('hd').innerHTML=holdTxt(c);drawMain();est()}else updateMarketOverview()}
  else if(tab==='fxtrade')fxUpd();else if(['hold','fx','rank','fxmkt','fxpos'].includes(tab))render()}
 /* ===== FX（為替）：KCOで外貨を売買。レートは1 KCOあたりの外貨量 ===== */
 const FTABS=[['fxmkt','レート'],['fxtrade','取引'],['fxpos','保有通貨'],['fxhist','履歴']];
@@ -1067,7 +1161,7 @@ fxpos(){const rows=Object.entries(S.wal).map(([c,w])=>{const x=S.fx.find(y=>y.k=
  return`<div class="card"><h2>保有通貨一覧<span class="num">評価額 ${f(fxv())} KCO ／ 現金 ${f(S.cash)} KCO</span></h2><div class="scroll"><table><thead><tr><th>通貨</th><th>保有数量</th><th>平均レート</th><th>現在レート</th><th>評価額 (KCO)</th><th>評価損益</th></tr></thead><tbody>${table(rows,'保有している通貨はありません。「取引」からKCOで買えます。')}</tbody></table></div></div>`},
 fxhist(){const rows=S.fxh.map(h=>{const x=S.fx.find(y=>y.k===h.k),d=x?fd(x):4;return`<tr><td>${h.t}</td><td class="${h.side==='buy'?'buy':'sell'}" style="text-align:left">${h.side==='buy'?'買い':'売り'}</td><td style="text-align:left">${h.k}</td><td class="num">${f(h.u)}</td><td class="num">${f(h.r,d)}</td><td class="num">${f(h.kc)}</td><td class="num ${h.pl==null?'':cls(h.pl)}">${h.pl==null?'-':sg(h.pl)}</td></tr>`}).join('');
  return`<div class="card"><h2>為替の取引履歴</h2><div class="scroll"><table><thead><tr><th>日時</th><th style="text-align:left">売買</th><th style="text-align:left">通貨ペア</th><th>数量（外貨）</th><th>約定レート</th><th>KCO金額</th><th>実現損益</th></tr></thead><tbody>${table(rows,'まだ為替の取引がありません。')}</tbody></table></div></div>`}});
-function setMode(m){mode=m;tab=m==='fx'?'fxmkt':'home';$('sq').placeholder=m==='fx'?'通貨ペア・通貨名で検索（例：JPY、ドル）':'銘柄名・コード・業種で検索';$('sq').value='';$('sr').hidden=true;render();scrollTo(0,0)}
+function setMode(m){mode=m;tab=m==='fx'?'fxmkt':'home';if(m==='stock')marketScreen='overview';$('sq').placeholder=m==='fx'?'通貨ペア・通貨名で検索（例：JPY、ドル）':'銘柄名・コード・業種で検索';$('sq').value='';$('sr').hidden=true;render();scrollTo(0,0)}
 function pickFx(k){fsel=k;delete CS.fc;$('sq').value='';$('sr').hidden=true;setTab('fxtrade')}
 function setFr(r){fr=r;delete CS.fc;render()}
 function fest(){const x=fxx(),u=+$('f_u').value||0;if($('f_est'))$('f_est').textContent='買う −'+f(u/bidA(x))+' ／ 売る +'+f(u/askA(x))}
@@ -1148,8 +1242,10 @@ function onMarketRealtime(payload){
   if($("hc"))$("hc").textContent=realtime.connected?"LIVE・1秒更新":"再接続中";
   drawIx();
  }else if(tab==="market"){
-  const company=cur();
-  if(company){if($("hp"))$("hp").innerHTML=mHead(company);if($("st"))$("st").innerHTML=mStats(company);if($("ml"))$("ml").innerHTML=mrows(S.cos);drawMain();est()}
+  if(marketScreen==="detail"){
+   const company=cur();
+   if(company){if($("hp"))$("hp").innerHTML=mHead(company);if($("st"))$("st").innerHTML=mStats(company);drawMain();est()}
+  }else updateMarketOverview();
  }else if(tab==="fxtrade")fxUpd();
  else if(tab==="fxmkt"||tab==="fx")render();
 }
