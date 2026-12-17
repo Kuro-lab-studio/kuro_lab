@@ -258,6 +258,7 @@ test("company buyback API limits fills to the remaining issued shares instead of
     sellerAccount("dddddddd-dddd-4ddd-8ddd-dddddddddddd", { cash: 0, shares: 5, orderQuantity: 5, price: 100, orderId: "seller-capacity" })
   ];
   const state = structuredClone(STATE);
+  state.cos[0].sh = 100;
   state.corp = { KRTC: { cash: 1000, treasury: 99, auth: 1000000, log: [] } };
   const db = fakeDb({ state, accounts, companySessionHash });
   await withAuthFetch(async () => {
