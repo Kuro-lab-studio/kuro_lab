@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>企業公式サイト | KURO MARKET</title>
+<link rel="icon" type="image/png" href="/assets/brand/logo/kurolab_icon_maru_48.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#182333;--sub:#697586;--line:#e5e9ef;--paper:#fff;--wash:#f6f8fa;--navy:#142e49;--accent:#a27a37;--green:#17824c;--red:#c6424e}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.75 "IBM Plex Sans JP",system-ui,sans-serif}
+a{color:inherit}
+button,a{ -webkit-tap-highlight-color:transparent}
+.site-header{border-bottom:1px solid var(--line);background:#fff}
+.header-inner{max-width:1160px;min-height:68px;margin:auto;padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:24px}
+.market-brand{font-size:12px;font-weight:700;letter-spacing:.13em;color:var(--navy);text-decoration:none;white-space:nowrap}
+.market-brand span{color:var(--accent)}
+.site-nav{display:flex;gap:26px;align-items:center;flex-wrap:wrap}
+.site-nav a{font-size:12px;color:#536174;text-decoration:none}
+.site-nav a:hover{color:var(--accent)}
+.site-nav .market-back{padding:8px 12px;border:1px solid var(--line);color:var(--navy)}
+main{max-width:1160px;margin:auto;padding:0 24px 72px}
+.hero{padding:76px 0 54px;border-bottom:1px solid var(--line)}
+.eyebrow{font:600 10px/1.4 "IBM Plex Mono",monospace;letter-spacing:.17em;color:var(--accent)}
+.hero h1{max-width:850px;margin:17px 0 12px;font-size:clamp(32px,5vw,54px);line-height:1.24;letter-spacing:-.035em;font-weight:600}
+.hero-copy{max-width:700px;margin:0;color:#657184;font-size:15px;line-height:2}
+.hero-meta{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px;color:var(--sub);font-size:11px}
+.hero-meta span{padding:5px 9px;background:var(--wash)}
+.section{padding:46px 0;border-bottom:1px solid var(--line)}
+.section-head{display:flex;justify-content:space-between;align-items:end;gap:16px;margin-bottom:22px}
+.section-kicker{font:600 10px "IBM Plex Mono",monospace;letter-spacing:.15em;color:var(--accent)}
+.section h2{margin:6px 0 0;font-size:23px;line-height:1.4;font-weight:600;letter-spacing:-.02em}
+.section-note{margin:0;color:var(--sub);font-size:11px}
+.profile-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.9fr);gap:54px}
+.profile-table{margin:0}
+.profile-row{display:grid;grid-template-columns:145px minmax(0,1fr);gap:18px;padding:13px 0;border-bottom:1px solid var(--line)}
+.profile-row dt{color:var(--sub);font-size:12px}
+.profile-row dd{margin:0;overflow-wrap:anywhere}
+.business-copy{padding:22px 24px;background:var(--wash);border-left:3px solid var(--navy)}
+.business-copy h3{margin:0 0 10px;font-size:16px;font-weight:600}
+.business-copy p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#536174}
+.policy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.policy-item{padding:22px 0;border-top:2px solid var(--navy)}
+.policy-item h3{margin:0 0 10px;font-size:15px;font-weight:600}
+.policy-item p{margin:0;color:#536174;white-space:pre-wrap;overflow-wrap:anywhere}
+.policy-extra{margin-top:26px;padding:16px 0;border-top:1px solid var(--line);color:#536174;font-size:12px}
+.product-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.product{min-width:0;padding:20px;border:1px solid var(--line);background:#fff}
+.product-type{font-size:10px;color:var(--accent);font-weight:700}
+.product h3{margin:7px 0 8px;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+.product p{margin:0;color:var(--sub);font-size:12px}
+.product-price{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font:600 14px "IBM Plex Mono",monospace}
+.market-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.market-stat{padding:18px 16px;background:var(--wash);min-width:0}
+.market-stat small{display:block;color:var(--sub);font-size:11px}
+.market-stat strong{display:block;margin-top:8px;font:600 clamp(17px,2.4vw,24px)/1.3 "IBM Plex Mono",monospace;overflow-wrap:anywhere}
+.market-stat em{display:block;margin-top:5px;font-size:10px;font-style:normal;color:var(--sub)}
+.positive{color:var(--green)!important}.negative{color:var(--red)!important}
+.financial-table{width:100%;border-collapse:collapse;margin-top:18px}
+.financial-table th,.financial-table td{padding:11px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.financial-table th:first-child,.financial-table td:first-child{text-align:left}
+.financial-table th{font-size:11px;color:var(--sub);font-weight:500;background:var(--wash)}
+.ir-list{border-top:1px solid var(--line)}
+.ir-item{padding:20px 0;border-bottom:1px solid var(--line)}
+.ir-date{font:11px "IBM Plex Mono",monospace;color:var(--accent)}
+.ir-item h3{margin:5px 0 6px;font-size:16px;font-weight:600}
+.ir-item p{margin:0;color:#586578;white-space:pre-wrap;overflow-wrap:anywhere}
+.empty{padding:24px 0;color:var(--sub);font-size:12px}
+.directory{padding:54px 0}
+.company-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.company-link{display:block;padding:20px;border:1px solid var(--line);text-decoration:none;transition:border-color .15s,background .15s}
+.company-link:hover{border-color:#aab6c5;background:var(--wash)}
+.company-link strong{display:block;font-size:16px}
+.company-link span{display:block;margin-top:5px;color:var(--sub);font-size:11px}
+.status{padding:30px 0;color:var(--sub);font-size:13px}
+.status.error{color:var(--red)}
+footer{border-top:1px solid var(--line);background:#fafbfc}
+.footer-inner{max-width:1160px;margin:auto;padding:24px;color:var(--sub);display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:10px}
+.footer-inner strong{color:var(--navy);letter-spacing:.12em}
+@media(max-width:760px){
+ .header-inner{padding:0 16px;min-height:60px;align-items:flex-start;flex-direction:column;gap:8px;padding-top:12px;padding-bottom:10px}
+ .site-nav{gap:15px}.site-nav a{font-size:11px}
+ main{padding:0 16px 50px}.hero{padding:48px 0 36px}.hero h1{font-size:34px}.hero-copy{font-size:13px}
+ .section{padding:34px 0}.profile-grid{grid-template-columns:1fr;gap:22px}.profile-row{grid-template-columns:112px minmax(0,1fr);gap:10px}
+ .policy-grid,.product-grid,.company-list{grid-template-columns:1fr}
+ .market-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.market-stat{padding:13px 11px}
+ .section-head{align-items:flex-start;flex-direction:column}
+ .financial-table{font-size:11px}.financial-wrap{overflow-x:auto}
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+ <div class="header-inner">
+  <a class="market-brand" href="/market/">KURO <span>MARKET</span> <span style="color:#8290a2;font-weight:500">/ COMPANY</span></a>
+  <nav class="site-nav" aria-label="企業サイトナビゲーション">
+   <a href="#company" data-nav="company">企業情報</a>
+   <a href="#policy" data-nav="policy">経営方針</a>
+   <a href="#business" data-nav="business">事業・商品</a>
+   <a href="#ir" data-nav="ir">IR</a>
+   <a class="market-back" href="/market/">市場へ戻る</a>
+  </nav>
+ </div>
+</header>
+<main id="app"><div class="status">企業情報を読み込んでいます…</div></main>
+<footer><div class="footer-inner"><strong>KURO MARKET</strong><span>Company information is provided by each listed company.</span><span id="updated">—</span></div></footer>
+<script src="/market/market-data.js?v=20261213-turso-public-read"></script>
+<script>
+"use strict";
+(function(){
+ const app=document.getElementById("app");
+ const params=new URLSearchParams(location.search);
+ const requested=String(params.get("symbol")||params.get("s")||"").trim().toUpperCase();
+ const validSymbol=/^[A-Z0-9]{2,6}$/.test(requested);
+ const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+ const num=value=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value))?Number(value):null;
+ const fmt=value=>{const n=num(value);return n===null?"—":n.toLocaleString("ja-JP",{maximumFractionDigits:2})};
+ const kco=value=>{const n=num(value);return n===null?"—":fmt(n)+" KCO"};
+ const dateText=value=>{if(!value)return"—";const date=new Date(value);return Number.isNaN(date.getTime())?String(value):date.toLocaleDateString("ja-JP",{year:"numeric",month:"long",day:"numeric"})};
+ const divLabels={none:"無配（内部留保を優先）",stable:"安定配当（毎期安定した配当を維持）",perf:"業績連動（配当性向を目安に配分）"};
+ const safeExternal=value=>{try{const url=new URL(String(value||""));return url.protocol==="https:"?url.href:""}catch(_){return""}};
+ const status=(message,error)=>{app.innerHTML='<div class="status'+(error?' error':'')+'">'+esc(message)+'</div>'};
+ function navState(sections){document.querySelectorAll("[data-nav]").forEach(link=>{link.hidden=!sections[link.dataset.nav]})}
+ function directory(companies){
+  const visible=companies.filter(item=>item.site?.published===true);
+  document.title="企業公式サイト一覧 | KURO MARKET";
+  if(!visible.length){status("現在、公開されている企業公式サイトはありません。");return}
+  app.innerHTML='<section class="directory"><div class="eyebrow">KURO MARKET / COMPANY DIRECTORY</div><h1 style="margin:12px 0 8px;font-size:34px;font-weight:600">企業公式サイト</h1><p style="margin:0 0 26px;color:#697586">各企業が公開している会社情報、事業内容、経営方針、IR情報を閲覧できます。</p><div class="company-list">'+visible.map(item=>'<a class="company-link" href="/market/company-site.html?symbol='+encodeURIComponent(item.symbol)+'"><strong>'+esc(item.site.title||item.company.n||item.symbol)+'</strong><span>'+esc(item.symbol)+' ・ '+esc(item.company.sec||"業種未設定")+'</span></a>').join("")+'</div></section>';
+ }
+ function renderCompany(company,corp){
+  const settings=corp.site&&typeof corp.site==="object"?corp.site:{};
+  if(settings.published!==true){document.title="企業公式サイト | KURO MARKET";status("この企業の公式サイトは現在公開されていません。");return}
+  const sections=settings.sections&&typeof settings.sections==="object"?settings.sections:{};
+  const show={company:sections.company!==false,policy:sections.policy!==false,business:sections.business!==false,ir:sections.ir!==false,market:sections.market!==false,performance:sections.performance===true};
+  const info=corp.info&&typeof corp.info==="object"?corp.info:{};
+  const policy=corp.policy&&typeof corp.policy==="object"?corp.policy:{};
+  const offers=corp.business&&Array.isArray(corp.business.offers)?corp.business.offers.filter(item=>item&&item.active!==false):[];
+  const ir=Array.isArray(corp.ir)?corp.ir.slice(0,20):[];
+  const financial=Array.isArray(corp.fin)?corp.fin.slice(0,4):[];
+  const title=String(settings.title||company.n||company.s).trim();
+  const tagline=String(settings.tagline||"").trim();
+  const change=num(company.p)>0&&num(company.o)>0?(Number(company.p)/Number(company.o)-1)*100:null;
+  const marketCap=num(company.p)>0&&num(company.sh)>0?Number(company.p)*Number(company.sh):null;
+  const profileRows=[["正式名称",info.legal],["代表者",info.ceo],["設立",info.founded],["本店所在地",info.hq],["業種",company.sec],["従業員数",num(info.emp)===null?"":fmt(info.emp)+" 人"]];
+  const profile=show.company?'<section class="section" id="company"><div class="section-head"><div><div class="section-kicker">COMPANY PROFILE</div><h2>企業情報</h2></div></div><div class="profile-grid"><dl class="profile-table">'+profileRows.filter(row=>String(row[1]??"").trim()!=="").map(row=>'<div class="profile-row"><dt>'+esc(row[0])+'</dt><dd>'+esc(row[1])+'</dd></div>').join("")+'</dl><div class="business-copy"><h3>事業内容</h3><p>'+esc(info.biz||"事業内容は登録されていません。")+'</p>'+(safeExternal(info.url)?'<p style="margin-top:16px"><a href="'+esc(safeExternal(info.url))+'" target="_blank" rel="noopener noreferrer">企業の外部公式サイト ↗</a></p>':"")+'</div></div></section>':"";
+  const policyRows=[["経営理念・ビジョン",policy.vision],["中期経営計画",policy.mid],["株主還元方針",policy.ret]].filter(row=>String(row[1]||"").trim()!=="");
+  const policySection=show.policy?'<section class="section" id="policy"><div class="section-head"><div><div class="section-kicker">MANAGEMENT POLICY</div><h2>経営方針</h2></div></div>'+(policyRows.length?'<div class="policy-grid">'+policyRows.map(row=>'<article class="policy-item"><h3>'+esc(row[0])+'</h3><p>'+esc(row[1])+'</p></article>').join("")+'</div>':'<div class="empty">経営方針はまだ登録されていません。</div>')+'<div class="policy-extra">配当方針：'+esc(divLabels[policy.div]||"未設定")+(policy.div==="perf"&&num(policy.payout)!==null?' ／ 配当性向目標 '+fmt(policy.payout)+'%':"")+'</div></section>':"";
+  const businessSection=show.business?'<section class="section" id="business"><div class="section-head"><div><div class="section-kicker">BUSINESS & PRODUCTS</div><h2>事業・商品</h2></div><p class="section-note">現在、販売・提供中の商品とサービス</p></div>'+(offers.length?'<div class="product-grid">'+offers.slice(0,60).map(item=>'<article class="product"><div class="product-type">'+esc(item.segment||item.model||"PRODUCT")+'</div><h3>'+esc(item.name||"名称未設定")+'</h3><p>'+esc(item.description||item.summary||"")+'</p><div class="product-price">'+(num(item.price)!==null?kco(item.price):"価格はお問い合わせください")+'</div></article>').join("")+'</div>':'<div class="empty">公開中の商品・サービスは登録されていません。</div>')+'</section>':"";
+  const marketSection=show.market?'<section class="section" id="market"><div class="section-head"><div><div class="section-kicker">MARKET INFORMATION</div><h2>株式・市場情報</h2></div><p class="section-note">KURO MARKETの公開市場データ</p></div><div class="market-grid"><div class="market-stat"><small>株価</small><strong>'+kco(company.p)+'</strong><em>現在値</em></div><div class="market-stat"><small>前日比</small><strong class="'+(change===null?"":change>0?"positive":change<0?"negative":"")+'">'+(change===null?"—":(change>0?"+":"")+fmt(change)+"%")+'</strong><em>基準価格比</em></div><div class="market-stat"><small>時価総額</small><strong>'+(marketCap===null?"—":fmt(marketCap))+'</strong><em>KCO</em></div><div class="market-stat"><small>発行済株式数</small><strong>'+fmt(company.sh)+'</strong><em>株</em></div></div><p class="section-note" style="margin-top:12px">株式の売買・詳細情報は <a href="/market/?symbol='+encodeURIComponent(company.s)+'">KURO MARKET</a> で確認できます。</p></section>':"";
+  const performanceSection=show.performance?'<section class="section" id="performance"><div class="section-head"><div><div class="section-kicker">FINANCIAL RESULTS</div><h2>業績・決算</h2></div><p class="section-note">企業管理に登録された決算記録</p></div>'+(financial.length?'<div class="financial-wrap"><table class="financial-table"><thead><tr><th>期間</th><th>売上高</th><th>営業利益</th><th>純利益</th></tr></thead><tbody>'+financial.map(row=>'<tr><td>'+esc(row.q||dateText(row.createdAt))+'</td><td>'+kco(row.rev)+'</td><td>'+kco(row.op)+'</td><td>'+kco(row.net)+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty">決算情報はまだ登録されていません。</div>')+'</section>':"";
+  const irSection=show.ir?'<section class="section" id="ir"><div class="section-head"><div><div class="section-kicker">INVESTOR RELATIONS</div><h2>IR・お知らせ</h2></div></div>'+(ir.length?'<div class="ir-list">'+ir.map(item=>'<article class="ir-item"><time class="ir-date">'+esc(item.t||dateText(item.createdAt))+'</time><h3>'+esc(item.title||"お知らせ")+'</h3><p>'+esc(item.body||"")+'</p></article>').join("")+'</div>':'<div class="empty">IR発表はまだありません。</div>')+'</section>':"";
+  const enabled={company:show.company,policy:show.policy,business:show.business,ir:show.ir,market:show.market};
+  navState(enabled);
+  document.title=title+" | 企業公式サイト";
+  app.innerHTML='<section class="hero"><div class="eyebrow">OFFICIAL COMPANY WEBSITE / KURO MARKET</div><h1>'+esc(title)+'</h1><p class="hero-copy">'+esc(tagline||info.biz||"KURO MARKETに登録された企業公式情報です。")+'</p><div class="hero-meta"><span>'+esc(company.s)+'</span><span>'+esc(company.sec||"業種未設定")+'</span><span>最終更新 '+esc(dateText(settings.updatedAt||corp.updatedAt))+'</span></div></section>'+profile+policySection+businessSection+marketSection+performanceSection+irSection;
+  document.getElementById("updated").textContent="最終更新 "+dateText(settings.updatedAt||corp.updatedAt);
+  const ids=Object.keys(enabled).filter(key=>enabled[key]);
+  if(!ids.length)document.querySelector(".site-nav").hidden=true;
+ }
+ async function load(){
+  if(typeof window.KuroMarketPublicData?.load!=="function"){status("企業データの読み込み機能を利用できません。ページを再読み込みしてください。",true);return}
+  try{
+   const snapshot=await window.KuroMarketPublicData.load({force:true});
+   const state=snapshot?.state;
+   if(!state||!Array.isArray(state.cos)){status("企業データを取得できませんでした。",true);return}
+   if(!validSymbol){directory(state.cos.map(item=>({symbol:item.s,company:item,site:state.corp?.[item.s]?.site||{}})));return}
+   const company=state.cos.find(item=>String(item.s||"").toUpperCase()===requested);
+   if(!company){status("指定された企業は見つかりませんでした。");return}
+   const corp=state.corp?.[requested]&&typeof state.corp[requested]==="object"?state.corp[requested]:{};
+   renderCompany(company,corp);
+  }catch(error){console.error("KURO MARKET company website load failed",error);status("企業サイトの情報を取得できませんでした。時間をおいて再度お試しください。",true)}
+ }
+ load();
+})();
+</script>
+</body>
+</html>
