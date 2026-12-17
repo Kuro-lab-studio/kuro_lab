@@ -735,8 +735,8 @@ function mBoard(c){
   <div><small>現在値</small><strong class="num">${Number(c.p)>0?f(c.p)+' KCO':'—'}</strong></div>
  </div>
  <div class="book-summary">
-  <span>売り注文残高 <b class="sell">${f(askTotal,0)} 株</b>（${f(askOrders,0)}件）</span>
-  <span>買い注文残高 <b class="buy">${f(bidTotal,0)} 株</b>（${f(bidOrders,0)}件）</span>
+  <span>売り注文残高（売り板合計） <b class="sell">${f(askTotal,0)} 株</b>（${f(askOrders,0)}件）</span>
+  <span>買い注文残高（買い板合計） <b class="buy">${f(bidTotal,0)} 株</b>（${f(bidOrders,0)}件）</span>
  </div>
  <div class="book-pressure">
   <div class="book-pressure-label"><span class="buy">買い数量比率 ${f(bidShare,1)}%</span><span class="sell">売り数量比率 ${f(100-bidShare,1)}%</span></div>
@@ -861,9 +861,11 @@ home(){return`<div class="grid g3" id="hk">${homeKpi()}</div>
  <p class="note">KURO COIN（KC）とKCOは「ポイント交換」から交換できます。レート：1 ポイント = 100 KCO。</p>`},
 market(){const c=cur();if(!c)return'<div class="card body">銘柄がありません。現在、表示できる銘柄はありません。</div>';
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
- return`<div class="grid g2"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
+ return`<div class="grid g2"><div class="grid" style="align-content:start;min-width:0"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
  <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas></div>
  ${hintTxt}</div>
+ <div class="chart-orderbook card"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
+ <div class="chart-orderbook card"><h2>約定履歴 <small>実際に成立した取引</small></h2><div id="trd">${mTradeHistory(c)}</div></div></div>
  <div class="grid" style="align-content:start"><div class="card order"><h2>株式の購入・売却</h2><div class="body">
  <div class="tabs buy-kind" role="group" aria-label="株式の購入方法">
   <button id="buy_kind_market" aria-pressed="${buyType==='market'}" onclick="setBuyType('market')">市場で購入</button>
@@ -893,8 +895,6 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
  </div>
  </div></div>
  <div class="card"><h2>株式の残数・流通状況</h2><div id="si">${mShares(c)}</div></div></div></div>
- <div class="card chart-orderbook market-orderbook-wide"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
- <div class="card chart-orderbook market-orderbook-wide"><h2>約定履歴 <small>実際に成立した取引</small></h2><div id="trd">${mTradeHistory(c)}</div></div>
  <div class="card" style="margin-top:16px"><h2>銘柄情報</h2><div class="stats" id="st">${mStats(c)}</div></div>
  ${S.corp?.[c.s]?.aiManagement?.initialized
  ? '<div class="card" style="margin-top:16px"><h2>企業業績（AI経営シミュレーション） <span class="tag">'+esc(S.corp[c.s].aiManagement.status||'稼働状況')+'</span></h2>'+
