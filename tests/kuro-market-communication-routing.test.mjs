@@ -42,8 +42,8 @@ test("public market reads use the same-origin Worker cache without exposing data
 });
 
 test("Worker caches public market snapshots and the browser keeps a short local cache", () => {
-  assert.match(reader, /CACHE_MS = 5000/);
-  assert.match(worker, /"Cache-Control": "public, max-age=5, s-maxage=10, stale-while-revalidate=30"/);
+  assert.match(reader, /CACHE_MS = 2000/);
+  assert.match(worker, /"Cache-Control": "public, max-age=1, s-maxage=2, stale-while-revalidate=0"/);
   assert.match(worker, /readKuroMarketPublicSnapshot/);
   assert.doesNotMatch(worker, /config\.token/);
 });
