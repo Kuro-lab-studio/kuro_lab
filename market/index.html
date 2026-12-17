@@ -99,6 +99,43 @@ canvas{width:100%;display:block;touch-action:pan-y;cursor:grab;user-select:none;
 .board .cur td{background:var(--hover);font-weight:700;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .book-summary{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px 0;font-size:12px;color:var(--sub)}
 .book-summary b{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.book-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px 14px 2px}
+.book-kpis>div{min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg)}
+.book-kpis small,.book-kpis span{display:block;color:var(--sub);font-size:10px;line-height:1.45}
+.book-kpis strong{display:block;margin:4px 0 1px;font:700 15px/1.3 "IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.book-kpis .sell{color:var(--down)}.book-kpis .buy{color:var(--up)}
+.book-pressure{padding:9px 14px 2px}
+.book-pressure-label{display:flex;justify-content:space-between;gap:10px;font-size:10px;font-weight:700}
+.book-pressure-track{display:flex;height:7px;overflow:hidden;margin-top:5px;border-radius:5px;background:var(--line)}
+.book-pressure-track .buy-fill{background:var(--up)}.book-pressure-track .sell-fill{background:var(--down)}
+.board.depth-board{width:100%;min-width:650px;border-collapse:separate;border-spacing:0}
+.board.depth-board th{padding:8px 7px;text-align:center;white-space:nowrap;font-size:10px;color:var(--sub)}
+.board.depth-board td{padding:7px 7px;white-space:nowrap;font-size:11px}
+.board.depth-board td.cum{width:12%;text-align:right;color:var(--sub);font:10px "IBM Plex Mono",ui-monospace,monospace}
+.board.depth-board td.q{width:17%;text-align:right}
+.board.depth-board td.p{width:21%;text-align:center;font-weight:800}
+.board.depth-board td.p small{font-size:9px;font-weight:500;color:var(--sub)}
+.board.depth-board .sell-heading,.board.depth-board td.sell{color:var(--down)}
+.board.depth-board .buy-heading,.board.depth-board td.buy{color:var(--up)}
+.board.depth-board .depth-quantity{position:relative;overflow:hidden}
+.depth-fill{position:absolute;z-index:0;top:3px;bottom:3px;left:0;border-radius:2px;opacity:.18;pointer-events:none}
+.depth-fill.ask{background:var(--down)}.depth-fill.bid{background:var(--up)}
+.depth-value{position:relative;z-index:1;font-weight:800}
+.board.depth-board .sec{position:relative;z-index:1;display:inline-block;margin-left:4px;font-size:9px;color:var(--sub)}
+.board.depth-board tr.best-ask td,.board.depth-board tr.best-bid td{font-weight:900}
+.board.depth-board tr.best-ask td.p.sell{background:color-mix(in srgb,var(--down) 9%,var(--panel))}
+.board.depth-board tr.best-bid td.p.buy{background:color-mix(in srgb,var(--up) 9%,var(--panel))}
+.board.depth-board .cur td{padding:9px 8px;text-align:center}
+.board.depth-board .cur strong{margin:0 8px;font-size:14px}
+.board.depth-board .cur small{font-size:10px}
+.trade-tape-meta{display:flex;flex-wrap:wrap;gap:8px 16px;padding:10px 14px;color:var(--sub);font-size:10px}
+.trade-tape{width:100%;min-width:490px;border-collapse:collapse}
+.trade-tape th,.trade-tape td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;font-size:11px;white-space:nowrap}
+.trade-tape th:first-child,.trade-tape td:first-child{text-align:left}
+.trade-tape th{color:var(--sub);font-size:10px}
+.trade-time{font:10px "IBM Plex Mono",ui-monospace,monospace;color:var(--sub)}
+.chart-orderbook>h2 small{font-size:10px;font-weight:500;color:var(--sub)}
+@media(max-width:700px){.book-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:10px}.book-kpis>div{padding:8px}.book-kpis strong{font-size:13px}.book-summary{padding:8px 10px 0;font-size:10px}.book-pressure{padding:8px 10px 2px}.board.depth-board{min-width:610px}.trade-tape{min-width:460px}}
 .share-overview{padding:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .share-kpi{min-width:0;padding:12px;border:1px solid var(--line);border-radius:3px;background:var(--bg)}
 .share-kpi.featured{background:var(--hover);border-color:var(--gold)}
@@ -637,15 +674,85 @@ function homeMov(){const all=tradedCompanies(),L=[...all].filter(c=>pct(c)!==nul
 function mHead(c){const change=pct(c);if(!(Number(c.p)>0))return'<div class="num" style="font-size:22px;color:var(--sub)">初値未設定 —</div>';return`<div class="num" style="font-size:30px">${f(c.p)} <small style="font-size:14px;color:var(--sub)">KCO</small><span class="${cls(change)}" style="font-size:16px;margin-left:10px">${change===null?'':`${arw(change)} ${sg(Number(c.p)-Number(c.o))}（${sg(change)}%）`}</span></div>`}
 function mBoard(c){
  const book=S.orderBook?.[c.s]||{};
- const asks=(Array.isArray(book.asks)?book.asks:[]).slice(0,10).sort((a,b)=>Number(b.price)-Number(a.price));
- const bids=(Array.isArray(book.bids)?book.bids:[]).slice(0,10).sort((a,b)=>Number(b.price)-Number(a.price));
- const askTotal=Number(book.askTotal)||asks.reduce((sum,item)=>sum+(Number(item.quantity)||0),0);
- const bidTotal=Number(book.bidTotal)||bids.reduce((sum,item)=>sum+(Number(item.quantity)||0),0);
- const summary=`<div class="book-summary"><span>売り注文残高 <b class="sell">${f(askTotal,0)} 株</b>（${Number(book.askOrderCount)||0}件）</span><span>買い注文残高 <b class="buy">${f(bidTotal,0)} 株</b>（${Number(book.bidOrderCount)||0}件）</span></div>`;
- const sellRows=asks.map(item=>`<tr><td class="q sell">${f(item.quantity,0)}<span class="sec">${f(item.orderCount||0,0)}件</span></td><td class="p sell">${f(item.price)} KCO</td><td class="p"></td><td class="q"></td></tr>`).join("");
- const buyRows=bids.map(item=>`<tr><td class="q"></td><td class="p"></td><td class="p buy">${f(item.price)} KCO</td><td class="q buy">${f(item.quantity,0)}<span class="sec">${f(item.orderCount||0,0)}件</span></td></tr>`).join("");
- const empty=!asks.length&&!bids.length?`<tr><td colspan="4" class="note" style="text-align:center;padding:18px">現在、未約定の指値注文はありません。</td></tr>`:"";
- return `${summary}<div class="scroll"><table class="board"><thead><tr><th>売数量（株）</th><th style="text-align:center">売気配値</th><th style="text-align:center">買気配値</th><th>買数量（株）</th></tr></thead><tbody>${sellRows}${asks.length||bids.length?`<tr class="cur"><td colspan="4">現在値　<span class="num">${f(c.p)} KCO</span></td></tr>`:""}${buyRows}${empty}</tbody></table></div><div class="note">未約定の指値注文を価格ごとに集計しています。板は市場流通株数・新株発行残数とは別の数量です。表示は売り・買い各10価格まで。</div>`
+ const levelList=value=>(Array.isArray(value)?value:[]).map(item=>({
+  price:Number(item?.price),quantity:Math.max(0,Math.floor(Number(item?.quantity)||0)),
+  orderCount:Math.max(0,Math.floor(Number(item?.orderCount)||0))
+ })).filter(item=>Number.isFinite(item.price)&&item.price>0&&item.quantity>0);
+ // The Worker returns the best 10 levels: lowest ask first and highest bid first.
+ const asks=levelList(book.asks).sort((a,b)=>a.price-b.price).slice(0,10);
+ const bids=levelList(book.bids).sort((a,b)=>b.price-a.price).slice(0,10);
+ const sumLevels=levels=>levels.reduce((sum,item)=>sum+item.quantity,0);
+ const sumOrders=levels=>levels.reduce((sum,item)=>sum+item.orderCount,0);
+ const askTotal=Number.isFinite(Number(book.askTotal))?Math.max(0,Number(book.askTotal)):sumLevels(asks);
+ const bidTotal=Number.isFinite(Number(book.bidTotal))?Math.max(0,Number(book.bidTotal)):sumLevels(bids);
+ const askOrders=Number.isFinite(Number(book.askOrderCount))?Math.max(0,Number(book.askOrderCount)):sumOrders(asks);
+ const bidOrders=Number.isFinite(Number(book.bidOrderCount))?Math.max(0,Number(book.bidOrderCount)):sumOrders(bids);
+ const bestAsk=asks[0]||null,bestBid=bids[0]||null;
+ const spread=bestAsk&&bestBid?bestAsk.price-bestBid.price:null;
+ const spreadRate=spread!==null&&bestBid.price>0?spread/bestBid.price*100:null;
+ const totalDepth=askTotal+bidTotal,bidShare=totalDepth>0?bidTotal/totalDepth*100:0;
+ const maxLevel=Math.max(1,...asks.map(item=>item.quantity),...bids.map(item=>item.quantity));
+ let askRunning=0,bidRunning=0;
+ const askCum=new Map(),bidCum=new Map();
+ asks.forEach(item=>{askRunning+=item.quantity;askCum.set(item.price.toFixed(2),askRunning)});
+ bids.forEach(item=>{bidRunning+=item.quantity;bidCum.set(item.price.toFixed(2),bidRunning)});
+ const sellRows=asks.slice().reverse().map(item=>{
+  const width=Math.max(3,item.quantity/maxLevel*100),best=item.price===bestAsk?.price;
+  return `<tr class="${best?'best-ask':''}">
+   <td class="cum sell-cum">${f(askCum.get(item.price.toFixed(2)),0)}</td>
+   <td class="q sell depth-quantity"><span class="depth-fill ask" style="width:${width}%"></span><span class="depth-value">${f(item.quantity,0)}</span><span class="sec">${f(item.orderCount,0)}件</span></td>
+   <td class="p sell">${f(item.price)} <small>KCO</small></td><td class="p"></td><td class="q"></td><td class="cum"></td>
+  </tr>`;
+ }).join("");
+ const buyRows=bids.map(item=>{
+  const width=Math.max(3,item.quantity/maxLevel*100),best=item.price===bestBid?.price;
+  return `<tr class="${best?'best-bid':''}">
+   <td class="cum"></td><td class="q"></td><td class="p"></td>
+   <td class="p buy">${f(item.price)} <small>KCO</small></td>
+   <td class="q buy depth-quantity"><span class="depth-fill bid" style="width:${width}%"></span><span class="depth-value">${f(item.quantity,0)}</span><span class="sec">${f(item.orderCount,0)}件</span></td>
+   <td class="cum buy-cum">${f(bidCum.get(item.price.toFixed(2)),0)}</td>
+  </tr>`;
+ }).join("");
+ const priceText=value=>value?f(value.price)+' KCO':'—';
+ const spreadText=spread===null?'—':f(spread,2)+' KCO';
+ const spreadRateText=spreadRate===null?'—':f(spreadRate,3)+'%';
+ const summary=`<div class="book-kpis">
+  <div><small>最良売気配（売り最安値）</small><strong class="sell">${priceText(bestAsk)}</strong></div>
+  <div><small>最良買気配（買い最高値）</small><strong class="buy">${priceText(bestBid)}</strong></div>
+  <div><small>スプレッド</small><strong>${spreadText}</strong><span>${spreadRateText}</span></div>
+  <div><small>現在値</small><strong class="num">${Number(c.p)>0?f(c.p)+' KCO':'—'}</strong></div>
+ </div>
+ <div class="book-summary">
+  <span>売り板合計 <b class="sell">${f(askTotal,0)} 株</b>（${f(askOrders,0)}件）</span>
+  <span>買い板合計 <b class="buy">${f(bidTotal,0)} 株</b>（${f(bidOrders,0)}件）</span>
+ </div>
+ <div class="book-pressure">
+  <div class="book-pressure-label"><span class="buy">買い数量比率 ${f(bidShare,1)}%</span><span class="sell">売り数量比率 ${f(100-bidShare,1)}%</span></div>
+  <div class="book-pressure-track" role="img" aria-label="買い板 ${f(bidShare,1)}パーセント、売り板 ${f(100-bidShare,1)}パーセント"><span class="buy-fill" style="width:${bidShare}%"></span><span class="sell-fill" style="width:${100-bidShare}%"></span></div>
+ </div>`;
+ const empty=!asks.length&&!bids.length?`<tr><td colspan="6" class="note" style="text-align:center;padding:18px">現在、未約定の指値注文はありません。</td></tr>`:"";
+ const crossed=spread!==null&&spread<0;
+ return `${summary}<div class="scroll"><table class="board depth-board"><thead><tr>
+  <th>売累計<br>株数</th><th>売数量<br>（件数）</th><th class="sell-heading">売気配値</th><th class="buy-heading">買気配値</th><th>買数量<br>（件数）</th><th>買累計<br>株数</th>
+ </tr></thead><tbody>${sellRows}<tr class="cur"><td colspan="6"><span>現在値</span><strong class="num">${Number(c.p)>0?f(c.p)+' KCO':'—'}</strong>${crossed?'<small class="sell">気配が交差しています</small>':''}</td></tr>${buyRows}${empty}</tbody></table></div>
+ <div class="note">各価格の数量・件数を集計しています。累計は表示中の上位10価格帯、板合計は全価格帯が対象です。板は未約定の指値注文で、売買成立済みの取引とは別です。</div>`
+}
+function mTradeHistory(c){
+ const raw=Array.isArray(S.priceHistory?.[c.s])?S.priceHistory[c.s]:[];
+ const trades=raw.map(point=>({time:Number(point?.[0]),price:Number(point?.[1]),quantity:Math.max(0,Math.floor(Number(point?.[2])||0))}))
+  .filter(item=>Number.isFinite(item.time)&&item.time>0&&Number.isFinite(item.price)&&item.price>0&&item.quantity>0)
+  .sort((a,b)=>b.time-a.time);
+ const recent=trades.slice(0,12);
+ if(!recent.length)return '<div class="note">約定履歴はまだありません。実際に売買が成立すると、ここに記録されます。</div>';
+ const rows=recent.map(item=>{
+  const time=new Date(item.time).toLocaleString('ja-JP',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+  return `<tr><td class="trade-time">${time}</td><td class="num">${f(item.price)} KCO</td><td class="num">${f(item.quantity,0)} 株</td><td class="num">${f(item.price*item.quantity,0)} KCO</td></tr>`;
+ }).join("");
+ const savedValue=trades.reduce((sum,item)=>sum+item.price*item.quantity,0);
+ const savedVolume=trades.reduce((sum,item)=>sum+item.quantity,0);
+ return `<div class="trade-tape-meta"><span>直近保存分：${trades.length}件</span><span>売買代金 ${f(savedValue,0)} KCO</span><span>出来高 ${f(savedVolume,0)}株</span></div>
+ <div class="scroll"><table class="trade-tape"><thead><tr><th>約定時刻</th><th>約定価格</th><th>約定数量</th><th>売買代金</th></tr></thead><tbody>${rows}</tbody></table></div>
+ <div class="note">表示はWorkerに保存されている直近最大500件の実約定です。注文者の個人情報や、記録されていない売買方向は表示しません。</div>`;
 }
 function mShares(c){
  const inv=S.shareInventory?.[c.s]||{};
@@ -663,11 +770,18 @@ function mShares(c){
   <div><small>未配分株式</small><b>${total(inv.unallocatedShares)}</b></div>
  </div>`
 }
-function mStats(c){const w=candles(c.s,'1年',c.p,c.o),quoted=Number(c.p)>0,hi=w.length?Math.max(...w.map(k=>k.h)):null,lo=w.length?Math.min(...w.map(k=>k.l)):null,inventory=S.shareInventory?.[c.s]||null;
+function mStats(c){const w=candles(c.s,'1年',c.p,c.o),quoted=Number(c.p)>0,hi=w.length?Math.max(...w.map(k=>k.h)):null,lo=w.length?Math.min(...w.map(k=>k.l)):null;
+ const history=Array.isArray(S.priceHistory?.[c.s])?S.priceHistory[c.s]:[];
+ const savedTrades=history.map(point=>({price:Number(point?.[1]),quantity:Math.max(0,Math.floor(Number(point?.[2])||0))}))
+  .filter(item=>Number.isFinite(item.price)&&item.price>0&&item.quantity>0);
+ const savedVolume=savedTrades.reduce((sum,item)=>sum+item.quantity,0);
+ const savedValue=savedTrades.reduce((sum,item)=>sum+item.price*item.quantity,0);
+ const savedVwap=savedVolume>0?savedValue/savedVolume:null;
  const traded=Number(c.vol)>0;
- const it=[['始値',f(c.op)],['高値',f(c.h)],['安値',f(c.l)],['前日終値',f(c.o)],['出来高',f(c.vol,0)+' 株'],['売買代金',traded&&quoted?f(c.vol*(c.p+c.op)/2,0)+' KCO':'—'],
-  ['時価総額',quoted&&Number(c.sh)>0?f(c.p*c.sh/1e6,1)+' 百万KCO':'—'],['発行済株式数',Number(c.sh)>0?f(c.sh,0)+' 株':'—'],
-['年初来高値',hi===null?'—':f(hi)],['年初来安値',lo===null?'—':f(lo)],['PER（予想）','—'],['配当利回り','—']];
+ const it=[['始値',f(c.op)],['高値',f(c.h)],['安値',f(c.l)],['前日終値',f(c.o)],['累計出来高',f(c.vol,0)+' 株'],['時価総額',quoted&&Number(c.sh)>0?f(c.p*c.sh/1e6,1)+' 百万KCO':'—'],
+  ['保存履歴VWAP（最大500件）',savedVwap===null?'—':f(savedVwap)+' KCO'],['保存履歴売買代金',savedTrades.length?f(savedValue,0)+' KCO':'—'],
+  ['保存済み約定件数',f(savedTrades.length,0)+' 件'],['発行済株式数',Number(c.sh)>0?f(c.sh,0)+' 株':'—'],
+  ['年初来高値',hi===null?'—':f(hi)],['年初来安値',lo===null?'—':f(lo)],['PER（予想）','—'],['配当利回り','—']];
  return it.map(([a,b])=>`<div><small>${a}</small><span class="num">${b}</span></div>`).join('')}
 const holdTxt=c=>{const h=S.hold[c.s],held=Math.max(0,Math.floor(Number(h?.q)||0)),reserved=(S.ord||[]).filter(o=>String(o?.sym||'').toUpperCase()===String(c.s).toUpperCase()&&String(o?.side||'').toLowerCase()==='sell').reduce((sum,o)=>sum+Math.max(0,Math.floor(Number(o?.q)||0)),0),available=Math.max(0,held-reserved);return'<span>保有</span><span class="num">'+(held?f(held,0)+'株 ／ 平均 '+f(h.a):'なし')+' ／ 売り注文予約 '+f(reserved,0)+'株 ／ 売却可能 '+f(available,0)+'株</span>'};
 function primaryOffers(c){
@@ -737,7 +851,8 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
  return`<div class="grid g2"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
  <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas></div>
- <div class="chart-orderbook"><h2>板情報（未約定注文）</h2><div id="bd">${mBoard(c)}</div></div>
+ <div class="chart-orderbook"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
+ <div class="chart-orderbook"><h2>約定履歴 <small>実際に成立した取引</small></h2><div id="trd">${mTradeHistory(c)}</div></div>
  ${hintTxt}</div>
  <div class="grid" style="align-content:start"><div class="card order"><h2>株式の購入・売却</h2><div class="body">
  <div class="tabs buy-kind" role="group" aria-label="株式の購入方法">
@@ -893,7 +1008,7 @@ function render(){notice();chrome();$('view').innerHTML=views[tab]();$('cash').t
  if(tab==='home')drawIx();if(tab==='fxtrade')drawFx();if(tab==='market'){drawMain();otc()}}
 function refresh(){$('cash').textContent=f(S.cash)+' KCO';updTape();
  if(tab==='home'){$('hk').innerHTML=homeKpi();$('hm').innerHTML=homeMov();$('hl').innerHTML=mrows(S.cos);$('hc').textContent=idxData(ixr).length?'実際の約定データ':'約定データ待ち';drawIx()}
- else if(tab==='market'){const c=cur();if(!c)return;$('hp').innerHTML=mHead(c);$('bd').innerHTML=mBoard(c);$('si').innerHTML=mShares(c);$('st').innerHTML=mStats(c);$('hd').innerHTML=holdTxt(c);$('ml').innerHTML=mrows(S.cos);drawMain();est()}
+ else if(tab==='market'){const c=cur();if(!c)return;$('hp').innerHTML=mHead(c);$('bd').innerHTML=mBoard(c);$('trd').innerHTML=mTradeHistory(c);$('si').innerHTML=mShares(c);$('st').innerHTML=mStats(c);$('hd').innerHTML=holdTxt(c);$('ml').innerHTML=mrows(S.cos);drawMain();est()}
  else if(tab==='fxtrade')fxUpd();else if(['hold','fx','rank','fxmkt','fxpos'].includes(tab))render()}
 /* ===== FX（為替）：KCOで外貨を売買。レートは1 KCOあたりの外貨量 ===== */
 const FTABS=[['fxmkt','レート'],['fxtrade','取引'],['fxpos','保有通貨'],['fxhist','履歴']];
