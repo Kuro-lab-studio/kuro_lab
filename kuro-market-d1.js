@@ -4296,10 +4296,20 @@ export async function handleKuroMarketRequest(request, env) {
           const live = liveCompanies.get(company.s);
           if (!live) return company;
           const change = requestedPriceChanges.get(company.s);
-          const nextOpen = change && Number.isFinite(Number(change.o)) ? Number(change.o) : Number(live.o);
+          const tickClass = company.tickClass === "other" ? "other" : "topix500";
+          const tickClassChanged = tickClass !== (live.tickClass === "other" ? "other" : "topix500");
+          const nextOpenRaw = change && Number.isFinite(Number(change.o)) ? Number(change.o) : Number(live.o);
           const requestedPrice = change && Number.isFinite(Number(change.p)) ? Number(change.p) : Number(live.p);
-          const nextPrice = clampPrice({...live,o:nextOpen},requestedPrice);
-          return {...company,p:nextPrice,o:nextOpen,op:live.op,h:Math.max(Number(live.h)||nextPrice,nextPrice),
+          const nextOpen = Number(nextOpenRaw) > 0 ? normalizePriceToTick(nextOpenRaw,tickClass) : nextOpenRaw;
+          const nextPrice = Number(requestedPrice) > 0
+            ? normalizePriceToTick(clampPrice({...live,o:nextOpen},requestedPrice),tickClass)
+            : requestedPrice;
+          if ((tickClassChanged || change) &&
+              ((Number(nextOpen) > 0 && !isValidTickPrice(nextOpen,tickClass)) ||
+               (Number(nextPrice) > 0 && !isValidTickPrice(nextPrice,tickClass)))) {
+            throw Object.assign(new Error("呼値区分に合う価格を設定できませんでした。価格を確認してください。"), { status: 400 });
+          }
+          return {...company,tickClass,p:nextPrice,o:nextOpen,op:live.op,h:Math.max(Number(live.h)||nextPrice,nextPrice),
             l:Math.min(Number(live.l)||nextPrice,nextPrice),vol:Number(live.vol)||0};
         });
         const now = new Date().toISOString();
