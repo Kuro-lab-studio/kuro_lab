@@ -1,14 +1,14 @@
 const EPSILON = 1e-8;
 
+// JPX tick-size tables in effect through 2027-02-28.
+// The exchange announced a liquidity-based replacement effective 2027-03-01.
 const TOPIX500_TICKS = [
-  [1000,0.1],[3000,0.5],[5000,1],[10000,1],[30000,5],[50000,10],
-  [100000,10],[300000,50],[500000,100],[1000000,100],[3000000,500],
-  [5000000,1000],[10000000,1000],[30000000,5000],[50000000,10000],[Infinity,10000]
+  [1000,0.1],[3000,0.5],[10000,1],[30000,5],[100000,10],[300000,50],
+  [1000000,100],[3000000,500],[10000000,1000],[30000000,5000],[Infinity,10000]
 ];
 const OTHER_TICKS = [
-  [1000,1],[3000,1],[5000,5],[10000,10],[30000,10],[50000,50],
-  [100000,100],[300000,100],[500000,500],[1000000,1000],[3000000,1000],
-  [5000000,5000],[10000000,10000],[30000000,10000],[50000000,50000],[Infinity,100000]
+  [3000,1],[5000,5],[30000,10],[50000,50],[300000,100],[500000,500],
+  [3000000,1000],[5000000,5000],[30000000,10000],[50000000,50000],[Infinity,100000]
 ];
 const PRICE_LIMIT_WIDTHS = [
   [100,30],[200,50],[500,80],[700,100],[1000,150],[1500,300],[2000,400],
@@ -35,6 +35,12 @@ function lookupStep(table, price, fallback) {
   return table.find(([upper]) => value <= upper)?.[1] || fallback;
 }
 
+function lookupExclusiveStep(table, price, fallback) {
+  const value = Number(price);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return table.find(([upper]) => value < upper)?.[1] || fallback;
+}
+
 export function tickSizeForPrice(price, securityClass = "topix500") {
   const table = securityClass === "other" ? OTHER_TICKS : TOPIX500_TICKS;
   return lookupStep(table, price, securityClass === "other" ? 1 : 0.1);
@@ -55,7 +61,7 @@ export function isValidTickPrice(price, securityClass = "topix500") {
 }
 
 export function dailyPriceLimitWidth(referencePrice) {
-  return lookupStep(PRICE_LIMIT_WIDTHS, referencePrice, 30);
+  return lookupExclusiveStep(PRICE_LIMIT_WIDTHS, referencePrice, 30);
 }
 
 export function dailyPriceLimitBand(referencePrice) {
@@ -66,7 +72,7 @@ export function dailyPriceLimitBand(referencePrice) {
 }
 
 export function specialQuoteUpdateWidth(referencePrice) {
-  return lookupStep(SPECIAL_QUOTE_WIDTHS, referencePrice, 5);
+  return lookupExclusiveStep(SPECIAL_QUOTE_WIDTHS, referencePrice, 5);
 }
 
 function orderTime(order) {
