@@ -1562,3 +1562,28 @@ test("market news image queue generates one image and persists its Cloudinary UR
   }
 });
 
+
+
+test("public market snapshot runs the matcher before returning the order book", async () => {
+  const buyer = {
+    user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "snapshot-bid", side: "buy", sym: "KRTC", q: 2, lp: 130, createdAtMs: 10 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const seller = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+    holdings_json: JSON.stringify({ KRTC: { q: 2, a: 120 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "snapshot-ask", side: "sell", sym: "KRTC", q: 2, lp: 125, createdAtMs: 20 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const db = fakeDb({ accounts: [buyer, seller] });
+  const snapshot = await buildKuroMarketPublicSnapshot(db);
+  assert.equal(snapshot.state.cos[0].p, 130);
+  assert.equal(snapshot.state.cos[0].vol, STATE.cos[0].vol + 2);
+  assert.deepEqual(snapshot.orderBook.KRTC.asks, []);
+  assert.deepEqual(snapshot.orderBook.KRTC.bids, []);
+  assert.equal(JSON.parse(buyer.history_json)[0].tradeType, "matched");
+  assert.equal(JSON.parse(seller.history_json)[0].tradeType, "matched");
+});
