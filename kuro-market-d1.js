@@ -205,7 +205,7 @@ async function getAll(statement) {
   const result = await statement.all();
   return Array.isArray(result?.results) ? result.results : [];
 }
-async function ensureMarketExchangeSchema(db) {
+async function ensureMarketTradeLedgerSchema(db) {
   if (!db || (typeof db !== "object" && typeof db !== "function")) return;
   if (marketExchangeSchemaReady.has(db)) return;
   await db.prepare(
@@ -3342,7 +3342,7 @@ export async function handleKuroMarketRequest(request, env) {
   const db = await getKuroMarketDb(env);
   if (!db) return json({ error: "市場データベースに接続できません。" }, 503, origin);
   try {
-    await ensureMarketExchangeSchema(db);
+    await ensureMarketTradeLedgerSchema(db);
     if (url.pathname === "/api/kuro-market/trades" && request.method === "GET") {
       const symbol = String(url.searchParams.get("symbol") || "").trim().toUpperCase();
       const limit = Math.max(1, Math.min(100, Math.floor(Number(url.searchParams.get("limit")) || 50)));
