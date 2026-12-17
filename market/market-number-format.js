@@ -55,8 +55,10 @@
     if (root.nodeType === Node.ELEMENT_NODE && (root.matches(excludedSelector) || root.closest(".market-decimal"))) return;
 
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
     let node;
-    while ((node = walker.nextNode())) formatTextNode(node);
+    while ((node = walker.nextNode())) textNodes.push(node);
+    for (const textNode of textNodes) formatTextNode(textNode);
   }
 
   processSubtree(document.body);
