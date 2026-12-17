@@ -1356,12 +1356,12 @@ buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);s
   try{
    const url=new URL(String(value),location.origin);
    if(url.origin===SUPABASE_URL&&url.pathname.indexOf("/storage/v1/object/public/")===0)
-    return location.origin+"/api/kuro-storage-relay?resource="+encodeURIComponent(url.pathname+url.search);
+    return location.origin+"/api/kurogame-public/storage-relay?resource="+encodeURIComponent(url.pathname+url.search);
    const legacyStoragePrefix="/kurosns-api/api/supabase-proxy/storage/v1/object/public/";
    const legacyStorageIndex=url.pathname.indexOf(legacyStoragePrefix);
    if(url.origin===location.origin&&legacyStorageIndex>=0){
     const storagePath="/storage/v1/object/public/"+url.pathname.slice(legacyStorageIndex+legacyStoragePrefix.length);
-    return location.origin+"/api/kuro-storage-relay?resource="+encodeURIComponent(storagePath+url.search);
+    return location.origin+"/api/kurogame-public/storage-relay?resource="+encodeURIComponent(storagePath+url.search);
    }
    if(url.protocol==="https:"||(url.protocol==="http:"&&url.origin===location.origin))return url.href;
   }catch(_){}
