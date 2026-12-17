@@ -2816,8 +2816,8 @@ function buildMarketNewsArticleSnapshot(state, article, now) {
     const points = marketNewsSnapshotPoints(state, symbol, windowStart, through);
     const atPublish = points.filter(point => point.time <= publishedAt);
     const publishedPriceRaw = Number(fact && fact.currentPriceKCO);
-    const publishedPrice = publishedPriceRaw > 0 && Number.isFinite(publishedPriceRaw)
-      ? publishedPriceRaw : (atPublish.length ? atPublish[atPublish.length - 1].price : 0);
+    const publishedPrice = atPublish.length ? atPublish[atPublish.length - 1].price :
+      (publishedPriceRaw > 0 && Number.isFinite(publishedPriceRaw) ? publishedPriceRaw : 0);
     const afterPublish = points.filter(point => point.time >= publishedAt);
     const price = afterPublish.length ? afterPublish[afterPublish.length - 1].price : publishedPrice;
     if (!(price > 0) || !Number.isFinite(price)) return null;
@@ -2849,8 +2849,10 @@ function buildMarketNewsArticleSnapshot(state, article, now) {
 async function ensurePublishedMarketNewsSnapshots(db, row, state) {
   const now = Date.now();
   let changed = false;
-  (Array.isArray(state && state.newsArticles) ? state.newsArticles : []).forEach(article => {
-    if (!article || article.status !== "published") return;
+  const visiblePublishedArticles = (Array.isArray(state && state.newsArticles) ? state.newsArticles : [])
+    .filter(article => article && article.status === "published")
+    .slice(0, 80);
+  visiblePublishedArticles.forEach(article => {
     const current = normalizeMarketNewsArticleSnapshot(article.marketSnapshot);
     if (current && current.finalized) {
       article.marketSnapshot = current;
