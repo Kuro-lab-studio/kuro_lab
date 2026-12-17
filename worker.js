@@ -5563,6 +5563,64 @@ const KUROLAB_ADMIN_RELAY_ORIGINS = new Set([
   "https://admin.kurolab.cc.cd"
 ]);
 
+const KUROGAME_PUBLIC_RELAY_PATHS = new Map([
+  ["/api/kurogame-public/public-cosmetics", "/api/kuro-economy/public-cosmetics"],
+  ["/api/kurogame-public/storage-relay", "/api/kuro-storage-relay"]
+]);
+const KUROGAME_PUBLIC_RELAY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function handleKuroGamePublicRelay(request) {
+  const url = new URL(request.url);
+  const upstreamPath = KUROGAME_PUBLIC_RELAY_PATHS.get(url.pathname);
+  if (!upstreamPath) return json({ error: "Not found" }, 404);
+  if (request.method !== "GET") return json({ error: "GET required" }, 405);
+
+  const upstreamUrl = new URL("https://api.kurogame.cc.cd" + upstreamPath);
+  if (url.pathname === "/api/kurogame-public/public-cosmetics") {
+    const userId = String(url.searchParams.get("userId") || "").trim();
+    const userIds = String(url.searchParams.get("userIds") || "").trim();
+    if (userId) {
+      if (!KUROGAME_PUBLIC_RELAY_UUID.test(userId) || userIds) return json({ error: "Invalid user ID" }, 400);
+      upstreamUrl.searchParams.set("userId", userId);
+    } else if (userIds) {
+      const ids = userIds.split(",").map(value => value.trim()).filter(Boolean);
+      if (!ids.length || ids.length > 50 || ids.some(id => !KUROGAME_PUBLIC_RELAY_UUID.test(id))) {
+        return json({ error: "Invalid user IDs" }, 400);
+      }
+      upstreamUrl.searchParams.set("userIds", ids.join(","));
+    } else {
+      return json({ error: "userId or userIds is required" }, 400);
+    }
+  } else {
+    const resource = String(url.searchParams.get("resource") || "");
+    if (!resource.startsWith("/storage/v1/object/public/") ||
+        resource.length > 4096 || resource.includes("..") || resource.includes("\\") ||
+        resource.includes("://")) {
+      return json({ error: "Only public Storage objects are allowed" }, 403);
+    }
+    upstreamUrl.searchParams.set("resource", resource);
+  }
+
+  try {
+    const upstream = await fetch(upstreamUrl.toString(), {
+      method: "GET",
+      headers: { "Accept": request.headers.get("Accept") || "*/*" },
+      signal: AbortSignal.timeout(10000)
+    });
+    const headers = new Headers();
+    for (const name of ["content-type", "cache-control", "etag", "last-modified"]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    headers.set("X-Content-Type-Options", "nosniff");
+    if (!headers.has("Cache-Control")) headers.set("Cache-Control", "public, max-age=60");
+    return new Response(upstream.body, { status: upstream.status, headers });
+  } catch (error) {
+    console.error("KURO Game public relay failed", upstreamPath, error?.message || error);
+    return json({ error: "KURO Game public service is temporarily unavailable" }, 502);
+  }
+}
+
 async function handleKuroGameAdminRelay(request) {
   const route = KUROGAME_ADMIN_RELAY_ENDPOINTS.get(new URL(request.url).pathname);
   if (!route) return json({ error: "Not found" }, 404);
@@ -5646,6 +5704,12 @@ export default {
     // Keep browser security checks same-origin; this allowlisted relay avoids browser CORS preflights.
     if (KUROGAME_ADMIN_RELAY_ENDPOINTS.has(url.pathname)) {
       return await handleKuroGameAdminRelay(request);
+    }
+
+    // Public cosmetics and public avatar media stay same-origin in the browser,
+    // while the authoritative data and Storage Relay remain on the KuroGame Worker.
+    if (KUROGAME_PUBLIC_RELAY_PATHS.has(url.pathname)) {
+      return await handleKuroGamePublicRelay(request);
     }
 
     // Game runtime APIs now belong to the dedicated KuroGame Cloudflare account.
