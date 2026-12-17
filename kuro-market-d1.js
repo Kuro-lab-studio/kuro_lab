@@ -1125,7 +1125,8 @@ async function getClientOrderBook(db, state) {
       .filter(({ order }) => String(order?.side || "").trim().toLowerCase() === "sell")
       .sort((a, b) =>
         String(a.order?.sym || "").trim().toUpperCase().localeCompare(String(b.order?.sym || "").trim().toUpperCase()) ||
-        Number(a.order?.lp) - Number(b.order?.lp) ||
+        (Math.round(Number(a.order?.lp) * 100) / 100) -
+          (Math.round(Number(b.order?.lp) * 100) / 100) ||
         Math.max(0, Number(a.order?.createdAtMs) || a.index) -
           Math.max(0, Number(b.order?.createdAtMs) || b.index) ||
         a.index - b.index
