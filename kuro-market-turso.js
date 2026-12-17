@@ -46,7 +46,7 @@ export function getKuroMarketPublicConfig(env) {
 export async function readKuroMarketPublicSnapshot(env, options = {}) {
   const force = options?.force === true;
   const now = Date.now();
-  if (!force && cachedPublicSnapshot && now - cachedPublicSnapshotAt < 5000) {
+  if (!force && cachedPublicSnapshot && now - cachedPublicSnapshotAt < 2000) {
     return cachedPublicSnapshot;
   }
   if (!force && publicSnapshotInflight) return publicSnapshotInflight;
