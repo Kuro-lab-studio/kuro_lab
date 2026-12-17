@@ -356,6 +356,11 @@ function getAvailableSellQuantity(account, symbol, exceptOrderId = "") {
   const held = Math.max(0, Math.floor(Number(account?.hold?.[symbol]?.q) || 0));
   return Math.max(0, held - getReservedSellQuantity(account, symbol, exceptOrderId));
 }
+function isMarketLimitPrice(value) {
+  const price = Number(value);
+  return Number.isFinite(price) && price > 0 && Number.isFinite(price * 100) &&
+    Math.abs(price * 100 - Math.round(price * 100)) < 1e-7;
+}
 
 function getReservedBuyCash(account, exceptOrderId = "") {
   return (Array.isArray(account?.ord) ? account.ord : []).reduce((sum, order) => {
@@ -868,9 +873,11 @@ async function executePendingOrders(db, sharedRow) {
       const symbol = String(order?.sym || "").trim().toUpperCase();
       const side = String(order?.side || "").trim().toLowerCase();
       const quantity = Math.floor(Number(order?.q));
-      const price = Number(order?.lp);
+      const rawPrice = Number(order?.lp);
+      const price = Math.round(rawPrice * 100) / 100;
       if (!symbol || !["buy", "sell"].includes(side) || !(quantity > 0) ||
-          !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price)) return;
+          !Number.isSafeInteger(quantity) || !(rawPrice > 0) ||
+          !Number.isFinite(rawPrice) || !Number.isFinite(price)) return;
       const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
       entries.push({
         participant, order, index, symbol, side, quantity, remaining: quantity,
@@ -880,8 +887,6 @@ async function executePendingOrders(db, sharedRow) {
       });
     });
   }
-  if (!entries.length) return sharedRow;
-
   let executed = false;
   const symbols = [...new Set(entries.map(item => item.symbol))];
   for (const symbol of symbols) {
@@ -978,17 +983,14 @@ async function executePendingOrders(db, sharedRow) {
     accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
   }
 
-  // Order removals caused by fills and the resulting quote/volume print are committed
-  // with the account balances in one transaction.
-  if (executed) {
-    const sharedUpdate = db.prepare(
-      "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
-    ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
-    await guardedBatch(db, [sharedUpdate, ...accountUpdates]);
-  } else {
-    await guardedBatch(db, accountUpdates);
-  }
-  return executed ? await getSharedRow(db) : sharedRow;
+  // Any public-book change, including cash-backed order cleanup without a fill,
+  // advances the same revision used by the published snapshot. This prevents
+  // equal-version snapshots from replacing a newer book.
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=CASE WHEN ?=1 THEN ? ELSE last_tick_ms END,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
+  ).bind(JSON.stringify(state), executed ? 1 : 0, Date.now(), now, Number(sharedRow.version));
+  await guardedBatch(db, [sharedUpdate, ...accountUpdates]);
+  return await getSharedRow(db);
 }
 async function getHeldStockShares(db, symbol) {
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
@@ -1115,6 +1117,9 @@ async function getClientOrderBook(db, state) {
   }
   for (const row of rows) {
     const account = accountFromRow(row);
+    // Only display bids that remain fully backed by unreserved account cash.
+    // This is a read-time safeguard; executePendingOrders persists the same cleanup.
+    trimBuyOrdersToCash(account);
     const orders = Array.isArray(account.ord) ? account.ord : [];
     const sellEntries = orders.map((order, index) => ({ order, index }))
       .filter(({ order }) => String(order?.side || "").trim().toLowerCase() === "sell")
@@ -1142,13 +1147,17 @@ async function getClientOrderBook(db, state) {
     orders.forEach((order, index) => {
       const symbol = String(order?.sym || "").trim().toUpperCase();
       const side = String(order?.side || "").trim().toLowerCase();
-      const price = Number(order?.lp);
+      const rawPrice = Number(order?.lp);
+      // Legacy orders are interpreted at the same cent precision used by the UI
+      // and matching engine, so displayed levels cannot disagree with execution.
+      const price = Math.round(rawPrice * 100) / 100;
       const quantity = side === "sell" ? Number(allowedByIndex.get(index) || 0) : Math.floor(Number(order?.q));
       if (!grouped[symbol] || !["buy", "sell"].includes(side) ||
-          !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) return;
-      const key = symbol + "|" + side + "|" + String(Math.round(price * 100) / 100);
+          !Number.isFinite(rawPrice) || rawPrice <= 0 || !Number.isFinite(price) ||
+          !Number.isSafeInteger(quantity) || quantity <= 0) return;
+      const key = symbol + "|" + side + "|" + String(price);
       const current = levels.get(key) || {
-        symbol, side, price: Math.round(price * 100) / 100, quantity: 0, orderCount: 0
+        symbol, side, price, quantity: 0, orderCount: 0
       };
       current.quantity += quantity;
       current.orderCount += 1;
@@ -4217,6 +4226,9 @@ export async function handleKuroMarketRequest(request, env) {
         const price = isPrimaryPurchase
           ? Number(issueLot?.price)
           : action === "place_limit_order" ? Number(body.limitPrice) : Number(company.p);
+        if (action === "place_limit_order" && !isMarketLimitPrice(price)) {
+          throw Object.assign(new Error("指値価格は0.01 KCO単位で入力してください。"), { status: 400 });
+        }
         if (!(price > 0) || !Number.isFinite(price) ||
             (action === "place_limit_order" && (!Number.isFinite(price * q) || !Number.isFinite(price * 100)))) {
           throw Object.assign(new Error(isPrimaryPurchase ? "購入できる新株が見つかりません。画面を再読み込みしてください。" : "価格を確認してください。"), { status: 400 });
@@ -4285,6 +4297,7 @@ export async function handleKuroMarketRequest(request, env) {
         const before = account.ord.length;
         account.ord = account.ord.filter(item => String(item.id) !== orderId);
         if (before === account.ord.length) throw Object.assign(new Error("注文が見つかりません。"), { status: 404 });
+        orderBookNeedsMatching = true;
       } else if (action === "edit_order") {
         const orderId = String(body.orderId || "");
         const order = account.ord.find(item => String(item?.id || "") === orderId);
@@ -4296,9 +4309,9 @@ export async function handleKuroMarketRequest(request, env) {
         const price = Number(body.limitPrice);
         if (!company || !["buy", "sell"].includes(side) ||
             !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100000000 ||
-            !Number.isFinite(price) || price <= 0 ||
+            !isMarketLimitPrice(price) ||
             !Number.isFinite(price * quantity) || !Number.isFinite(price * 100)) {
-          throw Object.assign(new Error("数量・指値価格を確認してください。"), { status: 400 });
+          throw Object.assign(new Error("数量・指値価格を確認してください。0.01 KCO単位で入力してください。"), { status: 400 });
         }
         if (account.ord.some(item => item !== order &&
             String(item?.sym || "").toUpperCase() === symbol &&
@@ -4372,7 +4385,7 @@ export async function handleKuroMarketRequest(request, env) {
         throw Object.assign(new Error("未対応の操作です。"), { status: 400 });
       }
       const now = new Date().toISOString();
-      const marketVersionOperation = sharedMarketChanged
+      const marketVersionOperation = (sharedMarketChanged || orderBookNeedsMatching)
         ? db.prepare(
             "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=?"
           ).bind(JSON.stringify(state), now, auth.user.id, Number(sharedRow.version))
