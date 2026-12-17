@@ -539,6 +539,10 @@ test("market buys settle against resting sell orders and write both accounts and
     assert.match(updates[0].values[1], /KRTC/);
     assert.equal(result.state.cos[0].p, 120.5);
     assert.equal(result.state.cos[0].vol, STATE.cos[0].vol + 1);
+    const archivedSecondBars = result.state.priceBars.KRTC["1000"];
+    assert.ok(Array.isArray(archivedSecondBars) && archivedSecondBars.length > 0);
+    assert.equal(archivedSecondBars.at(-1)[4], 120.5, "the last executed price is archived as the candle close");
+    assert.equal(archivedSecondBars.at(-1)[5], 1, "the OHLCV archive retains executed share volume");
     assert.equal(result.account.hist[0].p, 120.5);
   });
 });
