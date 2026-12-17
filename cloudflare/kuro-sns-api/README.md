@@ -15,11 +15,11 @@ Group member management uses the `group_members` and `group_invites` tables in `
 
 ## Data retention
 
-The API Worker has a daily Cron Trigger at 03:17 UTC (12:17 JST). It removes:
-- Posts and complete reply threads older than 365 days, unless any item in the thread is saved.
-- Direct, group and community messages older than 180 days.
-- Manually deleted chat messages 30 days after their deletion timestamp.
-- Expired stories after 24 hours, including story views and reactions.
-- Notifications older than 30 days.
+The daily Cron Trigger on `kuro-sns-api` runs the bounded retention sweep at 03:17 UTC (12:17 JST):
+- Posts, replies and their complete threads: 30 days.
+- Direct messages, group messages and community messages: 30 days.
+- Manually deleted chat messages: physically removed 30 days after deletion.
+- Pinned and bookmarked content does not extend retention.
+- Notifications and stories: 30 days, including story views and reactions.
 
-Pinned chat messages are excluded from age-based cleanup. The sweep is bounded to 20 post roots and 200 messages per chat type per run. It deletes related reactions, read receipts, pins, comments and edit records before deleting source rows.
+The sweep is bounded to 20 post roots and 200 messages per chat type per run, then continues on the next day. Related reactions, read receipts, pins, bookmarks, comments, polls and edit records are removed with their source content.
