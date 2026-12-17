@@ -328,6 +328,111 @@ async function maybeTick(db, row) {
   // 自動デモ値動きは停止。価格は実際の取引・管理操作でのみ変更する。
   return row;
 }
+async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, side, symbol, quantity) {
+  const company = state.cos.find(item => item.s === symbol);
+  if (!company || !(Number(company.p) > 0) || !(Number(company.o) > 0)) {
+    throw Object.assign(new Error("初値が未成立のため成行注文は利用できません。指値注文を利用してください。"), { status: 409 });
+  }
+  const rows = await marketAccountAll(db);
+  const participants = new Map();
+  const orders = [];
+  for (const row of rows) {
+    const id = String(row.user_id || "");
+    if (!id || id === String(userId)) continue;
+    const account = accountFromRow(row);
+    const participant = { row, account };
+    participants.set(id, participant);
+    for (let index = 0; index < account.ord.length; index++) {
+      const order = account.ord[index];
+      if (order?.sym !== symbol || order?.side !== (side === "buy" ? "sell" : "buy") ||
+          !(Number(order?.lp) > 0) || !(Number(order?.q) > 0)) continue;
+      const limitPrice = Number(order.lp);
+      const permittedPrice = clampPrice(company, limitPrice);
+      if (Math.abs(permittedPrice - limitPrice) > 0.0100001) continue;
+      orders.push({
+        participant, order, index, price: limitPrice,
+        time: Math.max(0, Number(order.createdAtMs) || Date.parse(row.updated_at || "") || index)
+      });
+    }
+  }
+  orders.sort((a, b) => side === "buy"
+    ? a.price - b.price || a.time - b.time || a.index - b.index
+    : b.price - a.price || a.time - b.time || a.index - b.index);
+
+  let remaining = Math.floor(Number(quantity));
+  const requestedQuantity = remaining;
+  let filledQuantity = 0;
+  let totalValue = 0;
+  for (const entry of orders) {
+    if (remaining <= 0) break;
+    const counterparty = entry.participant.account;
+    const price = entry.price;
+    let available;
+    if (side === "buy") {
+      const sellerHolding = counterparty.hold?.[symbol];
+      available = Math.max(0, Math.floor(Number(sellerHolding?.q) || 0));
+      if (!available) {
+        entry.order.q = 0;
+        continue;
+      }
+      const affordable = Math.floor(
+        Math.max(0, Number(buyerOrSeller.cash) || 0) / (price * (1 + MARKET_FEE))
+      );
+      available = Math.min(available, affordable, Math.floor(Number(entry.order.q)));
+    } else {
+      const buyerCash = Math.max(0, Number(counterparty.cash) || 0);
+      const affordable = Math.floor(buyerCash / (price * (1 + MARKET_FEE)));
+      available = Math.min(affordable, Math.floor(Number(entry.order.q)));
+      const ownHolding = buyerOrSeller.hold?.[symbol];
+      if (Number(ownHolding?.q || 0) <= 0) {
+        throw Object.assign(new Error("売却できる保有株がありません。"), { status: 400 });
+      }
+    }
+    const fillQuantity = Math.min(remaining, available);
+    if (!(fillQuantity > 0)) continue;
+
+    const buyer = side === "buy" ? buyerOrSeller : counterparty;
+    const seller = side === "sell" ? buyerOrSeller : counterparty;
+    const sellerResult = applyStockTrade(
+      seller, state, "sell", symbol, fillQuantity, price, Infinity, "matched"
+    );
+    if (sellerResult.error) continue;
+    const buyerResult = applyStockTrade(
+      buyer, state, "buy", symbol, fillQuantity, price, Infinity, "matched"
+    );
+    if (buyerResult.error) {
+      throw Object.assign(new Error("買い注文の残高確認に失敗しました。"), { status: 409 });
+    }
+    entry.order.q = Math.max(0, Math.floor(Number(entry.order.q)) - fillQuantity);
+    remaining -= fillQuantity;
+    filledQuantity += fillQuantity;
+    totalValue += price * fillQuantity;
+    recordStockExecution(state, symbol, fillQuantity, price);
+  }
+
+  if (!(filledQuantity > 0)) {
+    throw Object.assign(new Error("反対側の注文板に約定可能な注文がありません。指値注文を出すか、板に注文が入るまでお待ちください。"), { status: 409 });
+  }
+  const now = new Date().toISOString();
+  const counterpartyUpdates = [];
+  for (const participant of participants.values()) {
+    participant.account.ord = participant.account.ord.filter(order => Math.floor(Number(order?.q)) > 0);
+    const rowChanged = rows.some(row => String(row.user_id) === String(participant.row.user_id) &&
+      JSON.stringify(parseJson(row.orders_json, [])) !== JSON.stringify(participant.account.ord));
+    if (!rowChanged) continue;
+    const nextRow = marketAccountRowFromModel(
+      participant.row, participant.row.user_id, participant.account, now
+    );
+    counterpartyUpdates.push(await marketAccountPrepareUpdate(
+      db, nextRow, Number(participant.row.version)
+    ));
+  }
+  return {
+    requestedQuantity, filledQuantity, remainingQuantity: remaining,
+    averagePrice: totalValue / filledQuantity, totalValue, counterpartyUpdates
+  };
+}
+
 async function executePendingOrders(db, sharedRow) {
   if (!sharedRow) return sharedRow;
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
@@ -3092,6 +3197,8 @@ export async function handleKuroMarketRequest(request, env) {
       let sharedMarketChanged = false;
       let orderBookNeedsMatching = false;
       const companyProceedsBySymbol = new Map();
+      const counterpartyAccountUpdates = [];
+      let marketExecution = null;
       if (action === "stock_trade" || action === "place_limit_order" || action === "primary_stock_trade") {
         const isPrimaryPurchase = action === "primary_stock_trade";
         const symbol = String(body.symbol || "").toUpperCase();
@@ -3141,9 +3248,11 @@ export async function handleKuroMarketRequest(request, env) {
           account.ord = account.ord.slice(-100);
           orderBookNeedsMatching = true;
         } else {
-          const result = applyStockTrade(account, state, side, symbol, q, price, availableShares);
-          if (result.error) throw Object.assign(new Error(result.error), { status: state.halt ? 423 : 400 });
-          if (Number(result.companyProceeds) > 0) companyProceedsBySymbol.set(symbol, (companyProceedsBySymbol.get(symbol) || 0) + Number(result.companyProceeds));
+          if (state.halt) throw Object.assign(new Error("市場が停止中のため取引できません。"), { status: 423 });
+          marketExecution = await executeImmediateMarketOrder(
+            db, state, account, auth.user.id, side, symbol, q
+          );
+          counterpartyAccountUpdates.push(...marketExecution.counterpartyUpdates);
           sharedMarketChanged = true;
         }
       } else if (action === "cancel_order") {
@@ -3204,7 +3313,11 @@ export async function handleKuroMarketRequest(request, env) {
           .bind(amount, now, symbol)
       );
       try {
-        await guardedBatch(db, [marketVersionOperation, accountUpdate], companyCashUpdates);
+        await guardedBatch(
+          db,
+          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates],
+          companyCashUpdates
+        );
       } catch (_) {
         throw Object.assign(new Error("市場価格または口座残高が同時に更新されました。最新データを読み込んで再試行してください。"), { status: 409 });
       }
@@ -3219,6 +3332,13 @@ export async function handleKuroMarketRequest(request, env) {
         account: safeAccountForClient(updated),
         ...(latestState ? { state: latestState.state, marketVersion: latestState.version, shareInventory } : {}),
         orderBook,
+        ...(marketExecution ? { marketExecution: {
+          requestedQuantity: marketExecution.requestedQuantity,
+          filledQuantity: marketExecution.filledQuantity,
+          remainingQuantity: marketExecution.remainingQuantity,
+          averagePrice: marketExecution.averagePrice,
+          totalValue: marketExecution.totalValue
+        } } : {}),
         source: "cloudflare-d1"
       }, 200, origin);
     }
