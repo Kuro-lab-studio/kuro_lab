@@ -14,7 +14,7 @@ function tokenFor(userId = USER_ID) {
   const encode = value => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   return encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ sub: userId, session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", iat: Math.floor(Date.now() / 1000) }) + ".test-signature";
 }
-function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], state = STATE, calls = [] } = {}) {
+function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], state = STATE, calls = [], companySessionHash = "" } = {}) {
   const accountProvided = Boolean(account);
   let accountExists = accountProvided;
   const createdAt = new Date().toISOString();
@@ -49,6 +49,11 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
               return sum + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
             }, 0);
             return { total };
+          }
+          if (/FROM market_company_sessions/.test(sql)) {
+            const valid = String(values[0] || "") === companySessionHash && String(values[1] || "") === "KRTC" &&
+              String(values[2] || "") === USER_ID && Number(values[3] || 0) > Date.now();
+            return valid ? { token_hash: companySessionHash } : null;
           }
           if (/FROM market_user_accounts/.test(sql)) return accountExists ? accountRow : null;
           if (/FROM account_suspensions/.test(sql)) return null;
@@ -119,14 +124,18 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             accountRow.version += 1;
           }
           if (sql.includes("SET cash=?,holdings_json=?,wallets_json=")) {
-            accountRow.cash = Number(values[0]);
-            accountRow.holdings_json = values[1];
-            accountRow.wallets_json = values[2];
-            accountRow.orders_json = values[3];
-            accountRow.history_json = values[4];
-            accountRow.fx_history_json = values[5];
-            accountRow.updated_at = values[6];
-            accountRow.version += 1;
+            const targetUserId = String(values[7] || "");
+            const target = [accountRow, ...accounts].find(row => String(row?.user_id || "") === targetUserId);
+            if (target && Number(target.version || 1) === Number(values[8])) {
+              target.cash = Number(values[0]);
+              target.holdings_json = values[1];
+              target.wallets_json = values[2];
+              target.orders_json = values[3];
+              target.history_json = values[4];
+              target.fx_history_json = values[5];
+              target.updated_at = values[6];
+              target.version = Number(target.version || 1) + 1;
+            }
           }
           if (/INSERT INTO market_news_runtime/.test(sql)) runtimeValue = values[1];
           if (/UPDATE market_shared_state SET state_json=/.test(sql)) {
@@ -183,6 +192,104 @@ function request(path, method = "GET", body = null, withAuth = true, origin = OR
 }
 
 
+async function companySessionHashFor(token) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  let binary = "";
+  for (const value of new Uint8Array(digest)) binary += String.fromCharCode(value);
+  return btoa(binary);
+}
+function sellerAccount(userId, { cash, shares, orderQuantity, price, orderId }) {
+  const now = new Date().toISOString();
+  return {
+    user_id: userId, cash, holdings_json: JSON.stringify({ KRTC: { q: shares, a: price } }),
+    wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: orderId, side: "sell", sym: "KRTC", q: orderQuantity, lp: price, createdAtMs: price * 1000 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+}
+
+test("company buyback API executes real seller orders, caps fills by company cash, and updates both sides atomically", async () => {
+  const companySessionToken = "kuro-company-session-token-for-buyback-test-0001";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const accounts = [
+    sellerAccount(USER_ID, { cash: 0, shares: 100, orderQuantity: 100, price: 50, orderId: "owner-sell" }),
+    sellerAccount("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", { cash: 100, shares: 2, orderQuantity: 7, price: 100, orderId: "seller-a" }),
+    sellerAccount("cccccccc-cccc-4ccc-8ccc-cccccccccccc", { cash: 100, shares: 10, orderQuantity: 4, price: 105, orderId: "seller-b" })
+  ];
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 350, treasury: 2, auth: 1000000, log: [] } };
+  const db = fakeDb({ state, accounts, companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "buyback", symbol: "KRTC", quantity: 10, price: 110, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.buyback.requestedQuantity, 10);
+    assert.equal(result.buyback.executedQuantity, 3);
+    assert.equal(result.buyback.remainingQuantity, 7);
+    assert.equal(result.buyback.totalCost, 305);
+    assert.ok(Math.abs(result.buyback.averagePrice - (305 / 3)) < 1e-9);
+  });
+  const shared = await db.prepare("SELECT id,state_json,version,config_version,last_tick_ms,updated_at FROM market_shared_state").first();
+  const saved = JSON.parse(shared.state_json);
+  assert.equal(saved.corp.KRTC.cash, 45);
+  assert.equal(saved.corp.KRTC.treasury, 5);
+  assert.match(saved.corp.KRTC.log[0].a, /自社株買い/);
+  const owner = accounts.find(row => row.user_id === USER_ID);
+  assert.equal(JSON.parse(owner.orders_json)[0].q, 100, "company owner cannot sell to its own buyback");
+  const sellerA = accounts.find(row => row.user_id.startsWith("bbbb"));
+  assert.equal(sellerA.cash, 299.8);
+  assert.equal(JSON.parse(sellerA.holdings_json).KRTC, undefined);
+  assert.deepEqual(JSON.parse(sellerA.orders_json), [], "unbacked remainder of the seller order is removed");
+  assert.equal(JSON.parse(sellerA.history_json)[0].tradeType, "buyback");
+  const sellerB = accounts.find(row => row.user_id.startsWith("cccc"));
+  assert.ok(Math.abs(sellerB.cash - 204.895) < 1e-9);
+  assert.equal(JSON.parse(sellerB.holdings_json).KRTC.q, 9);
+  assert.equal(JSON.parse(sellerB.orders_json)[0].q, 3);
+  assert.equal(JSON.parse(sellerB.history_json)[0].tradeType, "buyback");
+  assert.ok(db.calls.some(call => call.method === "batch"), "shared state and seller accounts commit in one batch");
+});
+
+test("company buyback API limits fills to the remaining issued shares instead of rejecting a larger request", async () => {
+  const companySessionToken = "kuro-company-session-token-for-buyback-test-0002";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const accounts = [
+    sellerAccount("dddddddd-dddd-4ddd-8ddd-dddddddddddd", { cash: 0, shares: 5, orderQuantity: 5, price: 100, orderId: "seller-capacity" })
+  ];
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 99, auth: 1000000, log: [] } };
+  const db = fakeDb({ state, accounts, companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "buyback", symbol: "KRTC", quantity: 5, price: 110, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.buyback.executedQuantity, 1);
+    assert.equal(result.buyback.remainingQuantity, 4);
+  });
+  const shared = await db.prepare("SELECT id,state_json,version,config_version,last_tick_ms,updated_at FROM market_shared_state").first();
+  assert.equal(JSON.parse(shared.state_json).corp.KRTC.treasury, 100);
+});
+
+test("company buyback API rejects when no eligible seller orders exist without writing balances", async () => {
+  const companySessionToken = "kuro-company-session-token-for-buyback-test-0003";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 0, auth: 1000000, log: [] } };
+  const db = fakeDb({ state, accounts: [], companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "buyback", symbol: "KRTC", quantity: 5, price: 110, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 409);
+    assert.match(result.error, /売り注文がありません/);
+  });
+  assert.equal(db.calls.some(call => /UPDATE market_shared_state/.test(call.sql || "")), false);
+  assert.equal(db.calls.some(call => /UPDATE market_user_accounts SET cash=/.test(call.sql || "")), false);
+});
 test("market BOT API requires a full KURO MARKET admin role", async () => {
   await withAuthFetch(async () => {
     const db = fakeDb({ role: "support" });
