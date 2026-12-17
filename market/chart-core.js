@@ -89,6 +89,35 @@
     return [...map.values()].sort((a, b) => a.t - b.t);
   }
 
+  function aggregateBars(bars, range) {
+    const buckets = new Map();
+    for (const source of Array.isArray(bars) ? bars : []) {
+      const timestamp = Number(source?.t);
+      const open = Number(source?.o);
+      const high = Number(source?.h);
+      const low = Number(source?.l);
+      const close = Number(source?.c);
+      if (!(timestamp > 0 && open > 0 && high > 0 && low > 0 && close > 0) ||
+          ![timestamp, open, high, low, close].every(Number.isFinite)) continue;
+      const key = bucketStart(timestamp, range);
+      if (!Number.isFinite(key)) continue;
+      const volume = Math.max(0, Number(source?.v) || 0);
+      const bar = buckets.get(key);
+      if (!bar) {
+        buckets.set(key, { t: key, o: open, h: high, l: low, c: close, v: volume, _last: timestamp });
+      } else {
+        bar.h = Math.max(bar.h, high);
+        bar.l = Math.min(bar.l, low);
+        if (timestamp >= bar._last) {
+          bar.c = close;
+          bar._last = timestamp;
+        }
+        bar.v += volume;
+      }
+    }
+    return [...buckets.values()].sort((a, b) => a.t - b.t).map(({ _last, ...bar }) => bar);
+  }
+
   function visibleWindow(dataLength, requestedVisible, requestedOffset) {
     const length = Math.max(0, Math.floor(Number(dataLength) || 0));
     if (!length) return { start: 0, end: 0, visible: 0, offset: 0 };
@@ -159,6 +188,7 @@
     bucketStart,
     toOHLC,
     mergeLiveBars,
+    aggregateBars,
     visibleWindow,
     buildIndexSamples
   });
