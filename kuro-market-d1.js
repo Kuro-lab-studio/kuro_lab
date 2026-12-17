@@ -107,9 +107,10 @@ function normalizeMarketPriceBars(value, priceHistory) {
             ![t, o, h, l, c].every(Number.isFinite)) return null;
         return [t, o, h, l, c, Math.max(0, Number.isFinite(v) ? v : 0)];
       }).filter(Boolean).sort((a, b) => a[0] - b[0]);
-      if (rows.length) {
-        const cutoff = Date.now() - retention - Number(interval);
-        symbolBars[interval] = rows.filter(row => row[0] >= cutoff).slice(-Math.ceil(retention / Number(interval)) - 2);
+      const cutoff = Date.now() - retention - Number(interval);
+      const retained = rows.filter(row => row[0] >= cutoff).slice(-Math.ceil(retention / Number(interval)) - 2);
+      if (retained.length) {
+        symbolBars[interval] = retained;
       } else {
         const trades = Array.isArray(history[rawSymbol]) ? history[rawSymbol].slice().sort((a, b) => Number(a?.[0]) - Number(b?.[0])) : [];
         const seeded = {};
