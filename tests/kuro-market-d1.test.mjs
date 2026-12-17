@@ -260,11 +260,12 @@ test("company buyback API executes real seller orders, caps fills by company cas
   const publicSnapshot = await buildKuroMarketPublicSnapshot(db);
   const sellerBook = publicSnapshot.orderBook.KRTC;
   assert.deepEqual(sellerBook.asks, [
+    { price: 50, quantity: 100, orderCount: 1 },
     { price: 105, quantity: 6, orderCount: 1 },
     { price: 110, quantity: 3, orderCount: 1 }
   ]);
-  assert.equal(sellerBook.askTotal, 9,
-    "the public book must not expose more shares than the seller still owns");
+  assert.equal(sellerBook.askTotal, 109,
+    "the public book includes the owner's independent order plus only backed seller shares");
   assert.equal(JSON.parse(sellerB.history_json)[0].tradeType, "buyback");
   assert.ok(db.calls.some(call => call.method === "batch"), "shared state and seller accounts commit in one batch");
 });
