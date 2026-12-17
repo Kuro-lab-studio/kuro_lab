@@ -5940,14 +5940,15 @@ export default {
 
     if (url.pathname === "/api/kuro-market/public-snapshot") {
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      const forceSnapshot = url.searchParams.get("force") === "1";
       try {
-        const snapshot = await readKuroMarketPublicSnapshot(env);
+        const snapshot = await readKuroMarketPublicSnapshot(env, { force: forceSnapshot });
         if (!snapshot) return json({ ok: false, error: "market_snapshot_unavailable" }, 503);
         return new Response(JSON.stringify({ ok: true, snapshot }), {
           status: 200,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=1, s-maxage=2, stale-while-revalidate=0",
+            "Cache-Control": forceSnapshot ? "no-store" : "public, max-age=1, s-maxage=2, stale-while-revalidate=0",
             "Vary": "Accept-Encoding"
           }
         });
