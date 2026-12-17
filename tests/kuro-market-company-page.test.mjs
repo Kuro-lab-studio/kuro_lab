@@ -455,6 +455,18 @@ test("market detail combines all market participants into one holding total", ()
   assert.match(marketHtml, /新株発行・募集の残数/);
 });
 
+test("company console exposes a dedicated self-stock buyback tab and form", () => {
+  assert.ok(html.includes("[" + "'buyback'" + "," + "'自社株買い'" + "]"));
+  const start = html.indexOf("buyback(){const c=cur(),k=K(),st=stats(c,k)");
+  const end = html.indexOf("fin(){const c=cur(),k=K(),st=stats(c,k)", start);
+  assert.ok(start >= 0 && end > start, "dedicated buyback view exists");
+  const source = html.slice(start, end);
+  assert.match(source, /b_q/);
+  assert.match(source, /b_p/);
+  assert.match(source, /onclick="buyback\(\)"/);
+  assert.match(source, /売り注文がない場合は取得されません/);
+});
+
 test("company buybacks are executed against real market sell orders through the server", () => {
   const source = functionSource(html, "buyback", "retire");
   assert.match(source, /action:'buyback'/);
