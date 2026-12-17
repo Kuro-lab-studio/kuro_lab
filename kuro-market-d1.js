@@ -478,9 +478,9 @@ async function getClientShareInventory(db, state) {
     const symbol = String(company?.s || "").toUpperCase();
     if (!symbol) continue;
     const issuedShares = Math.max(0, Math.floor(Number(company.sh) || 0));
-    const userHeldShares = userTotals.get(symbol) || 0;
-    const botHeldShares = botTotals.get(symbol) || 0;
-    const heldShares = userHeldShares + botHeldShares;
+    const accountHeldShares = userTotals.get(symbol) || 0;
+    const botPortfolioHeldShares = botTotals.get(symbol) || 0;
+    const heldShares = accountHeldShares + botPortfolioHeldShares;
     const corp = ensureCompanyShareInventory(state, symbol, heldShares);
     const treasuryShares = Math.max(0, Math.floor(Number(corp?.treasury) || 0));
     const primaryAvailableShares = Math.max(0, Math.floor(Number(corp?.primaryAvailableShares) || 0));
@@ -492,8 +492,7 @@ async function getClientShareInventory(db, state) {
     const unallocatedShares = Math.max(0, unheldShares - secondaryAvailableShares);
     inventory[symbol] = {
       issuedShares,
-      userHeldShares,
-      botHeldShares,
+      participantHeldShares: heldShares,
       heldShares,
       treasuryShares,
       primaryAvailableShares,
