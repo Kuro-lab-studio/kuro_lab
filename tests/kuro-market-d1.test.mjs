@@ -940,3 +940,104 @@ test("public market state aggregates pending limit orders into price-level buy a
   assert.equal(book.bidOrderCount, 3);
   assert.ok(db.calls.some(call => call.method === "all" && /json_valid\(account\.orders_json\)/.test(call.sql)));
 });
+
+test("legacy duplicate market orders are removed and sell quantity is capped to actual holdings", async () => {
+  await withAuthFetch(async () => {
+    const createdAt = "2026-12-01T00:00:00.000Z";
+    const account = {
+      user_id: USER_ID, cash: 10000,
+      holdings_json: JSON.stringify({ KRTC: { q: 10, a: 100 } }),
+      wallets_json: "{}",
+      orders_json: JSON.stringify([
+        { id: "ask-old", side: "sell", sym: "KRTC", q: 14, lp: 125, createdAtMs: 10 },
+        { id: "ask-duplicate", side: "sell", sym: "KRTC", q: 4, lp: 126, createdAtMs: 20 },
+        { id: "bid", side: "buy", sym: "KRTC", q: 2, lp: 118, createdAtMs: 30 }
+      ]),
+      history_json: "[]", fx_history_json: "[]", version: 4,
+      created_at: createdAt, updated_at: createdAt
+    };
+    const db = fakeDb({ account, accounts: [account] });
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/state"),
+      { KURO_BACKEND_DB: db }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.state.orderPolicyVersion, 1);
+    assert.deepEqual(result.account.ord.map(order => order.id), ["ask-old", "bid"]);
+    assert.equal(result.account.ord[0].q, 10);
+    assert.equal(result.account.ord[0].lp, 125);
+    assert.ok(db.calls.some(call => typeof call.sql === "string" && call.sql.includes("UPDATE market_shared_state SET state_json=?")));
+  });
+});
+
+test("market refuses immediate sells and duplicate limit sells that use already reserved shares", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 10000,
+      holdings_json: JSON.stringify({ KRTC: { q: 10, a: 100 } }),
+      wallets_json: "{}",
+      orders_json: JSON.stringify([
+        { id: "ask-open", side: "sell", sym: "KRTC", q: 7, lp: 125, createdAtMs: 10 }
+      ]),
+      history_json: "[]", fx_history_json: "[]", version: 5,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account, accounts: [account] });
+    const immediate = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "stock_trade", side: "sell", symbol: "KRTC", quantity: 4
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const immediateResult = await immediate.json();
+    assert.equal(immediate.status, 400);
+    assert.match(immediateResult.error, /売却可能株数/);
+
+    const duplicate = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "sell", symbol: "KRTC", quantity: 1, limitPrice: 127
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const duplicateResult = await duplicate.json();
+    assert.equal(duplicate.status, 409);
+    assert.match(duplicateResult.error, /1件まで/);
+  });
+});
+
+test("market sell orders can be edited but cannot be increased above unreserved holdings", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 10000,
+      holdings_json: JSON.stringify({ KRTC: { q: 10, a: 100 } }),
+      wallets_json: "{}",
+      orders_json: JSON.stringify([
+        { id: "ask-edit", side: "sell", sym: "KRTC", q: 7, lp: 125, createdAtMs: 10 }
+      ]),
+      history_json: "[]", fx_history_json: "[]", version: 7,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account, accounts: [account] });
+    const tooLarge = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "edit_order", orderId: "ask-edit", quantity: 11, limitPrice: 126
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    assert.equal(tooLarge.status, 400);
+    assert.match((await tooLarge.json()).error, /売却可能株数/);
+
+    const changed = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "edit_order", orderId: "ask-edit", quantity: 5, limitPrice: 126
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const result = await changed.json();
+    assert.equal(changed.status, 200);
+    assert.equal(result.account.ord.length, 1);
+    assert.equal(result.account.ord[0].q, 5);
+    assert.equal(result.account.ord[0].lp, 126);
+  });
+});
