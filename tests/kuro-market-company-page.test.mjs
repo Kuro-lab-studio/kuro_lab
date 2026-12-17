@@ -533,7 +533,7 @@ test("forced market snapshots bypass browser cache and use a short public cache 
   assert.match(marketDataSource, /CACHE_MS = 2000/);
   assert.match(marketDataSource, /cache: force \? "no-store" : "default"/);
   assert.match(marketTursoSource, /cachedPublicSnapshotAt < 2000/);
-  assert.match(workerEntrySource, /Cache-Control": "public, max-age=1, s-maxage=2, stale-while-revalidate=0"/);
+  assert.match(workerEntrySource, /Cache-Control": forceSnapshot \? "no-store" : "public, max-age=1, s-maxage=2, stale-while-revalidate=0"/);
 });
 
 
