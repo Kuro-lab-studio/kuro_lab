@@ -760,6 +760,10 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
       changed: false
     });
   }
+  const openOrderRows = await getAll(db.prepare(
+    "SELECT order_id,user_id,symbol,side,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders ORDER BY symbol ASC,side ASC,limit_price ASC,created_at_ms ASC,order_id ASC"
+  ));
 
   const onlySymbol = String(requestedSymbol || "").trim().toUpperCase();
   if (onlySymbol && !/^[A-Z0-9]{2,6}$/.test(onlySymbol)) {
@@ -781,28 +785,33 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
     if (!company || !(Number(company.sh) > 0)) continue;
     const allSymbolOrders = [];
     const orderOwners = new Map();
-    for (const [userId, participant] of participants) {
-      const orders = Array.isArray(participant.account.ord) ? participant.account.ord : [];
-      orders.forEach((order, index) => {
-        if (String(order?.sym || "").toUpperCase() !== symbol ||
-            !["buy", "sell"].includes(String(order?.side || "").toLowerCase()) ||
-            !(Number(order?.q) > 0) || !(Number(order?.lp) > 0)) return;
-        const id = String(order.id || "");
-        if (!id) return;
-        const price = Number(order.lp);
-        const hasQuote = Number(company.p) > 0 && Number(company.o) > 0;
-        if (!isValidTickPrice(price)) return;
-        if (hasQuote && Math.abs(clampPrice(company, price) - price) > 0.0100001) return;
-        allSymbolOrders.push({
-          id,
-          userId,
-          side: String(order.side).toLowerCase(),
-          price,
-          quantity: Math.floor(Number(order.q)),
-          createdAtMs: Math.max(0, Number(order.createdAtMs) || Date.parse(participant.row.updated_at || "") || index)
-        });
-        orderOwners.set(id, { participant, order });
+    for (const orderRow of openOrderRows) {
+      if (String(orderRow?.symbol || "").toUpperCase() !== symbol) continue;
+      const userId = String(orderRow?.user_id || "");
+      const participant = participants.get(userId);
+      if (!participant) continue;
+      const id = String(orderRow?.order_id || "");
+      const order = participant.account.ord.find(item => String(item?.id || "") === id);
+      if (!order) continue;
+      const side = String(orderRow?.side || "").toLowerCase();
+      const price = Number(orderRow?.limit_price);
+      const quantity = Math.min(
+        Math.floor(Number(orderRow?.quantity)),
+        Math.floor(Number(order?.q))
+      );
+      const hasQuote = Number(company.p) > 0 && Number(company.o) > 0;
+      if (!id || !["buy", "sell"].includes(side) || !(quantity > 0) ||
+          !(price > 0) || !Number.isFinite(price) || !isValidTickPrice(price)) continue;
+      if (hasQuote && Math.abs(clampPrice(company, price) - price) > 0.0100001) continue;
+      allSymbolOrders.push({
+        id,
+        userId,
+        side,
+        price,
+        quantity,
+        createdAtMs: Math.max(0, Number(orderRow.created_at_ms) || Date.parse(participant.row.updated_at || "") || 0)
       });
+      orderOwners.set(id, { participant, order });
     }
     if (!allSymbolOrders.length) continue;
 
