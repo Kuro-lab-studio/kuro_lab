@@ -434,6 +434,6 @@ test("market public cosmetics use the same-origin Worker route instead of the cr
 
 test("market normalizes legacy KURO SNS avatar proxy URLs through the public Storage Relay", () => {
   assert.match(marketHtml, /legacyStoragePrefix="\/kurosns-api\/api\/supabase-proxy\/storage\/v1\/object\/public\//);
-  assert.match(marketHtml, /storagePath="\/storage\/v1\/object\/public\/"+url\.pathname\.slice\(legacyStoragePrefix\.length\)/);
+  assert.match(marketHtml, /url\.pathname\.slice\(legacyStorageIndex\+legacyStoragePrefix\.length\)/);
   assert.match(marketHtml, /\/api\/kuro-storage-relay\?resource=/);
 });
