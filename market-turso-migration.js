@@ -284,6 +284,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
 
     // Recreate the canonical schema and all indexes in a single network subrequest.
     const schemaStatements = [];
+    const triggerStatements = [];
     for (const table of tables) {
       const ddl = String(table.createSql || "").trim();
       if (!/^CREATE TABLE(?: IF NOT EXISTS)? /i.test(ddl)) {
@@ -300,9 +301,11 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
         if (!/^CREATE TRIGGER IF NOT EXISTS /i.test(String(triggerSql).trim())) {
           throw new Error("Invalid market order projection trigger for " + table.name);
         }
-        schemaStatements.push({ sql: String(triggerSql), wantRows: false });
+        triggerStatements.push({ sql: String(triggerSql), wantRows: false });
       }
     }
+    // Triggers are installed only after all referenced account and order tables exist.
+    schemaStatements.push(...triggerStatements);
     await tursoExecBatch(env, schemaStatements);
 
     const initialState = {
