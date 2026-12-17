@@ -268,6 +268,133 @@ const all=async s=>(await s.all()).results||[];
 const first=async s=>await s.first();
 const run=async s=>await s.run();
 
+
+// Cloudinary media is tracked separately so DB content can be removed first
+// while the original media remains queued for its own 30-day expiry.
+const CLOUDINARY_MEDIA_RETENTION_MS=30*86400000;
+const CLOUDINARY_MEDIA_BATCH=100;
+const CLOUDINARY_MEDIA_RESOURCE_TYPES=new Set(["image","video","raw"]);
+function cloudinaryMediaFromUrl(value,cloudName){
+ let parsed;
+ try{parsed=new URL(String(value||""))}catch{return null}
+ if(parsed.protocol!=="https:"||parsed.hostname!=="res.cloudinary.com")return null;
+ const cloud=String(cloudName||"").trim();
+ if(!cloud)return null;
+ const prefix="/"+cloud+"/";
+ if(!parsed.pathname.startsWith(prefix))return null;
+ const match=parsed.pathname.slice(prefix.length).match(/^(image|video|raw)\/upload\/(.+)$/);
+ if(!match)return null;
+ let path=match[2];
+ const versionMatch=path.match(/(?:^|\/)v[0-9]+\/(.+)$/);
+ if(versionMatch)path=versionMatch[1];
+ path=path.replace(/^\/+/,"");
+ if(!path||path.includes("/../")||path.includes("\\\\"))return null;
+ let publicId;
+ try{publicId=decodeURIComponent(path)}catch{return null}
+ const slash=publicId.lastIndexOf("/");
+ const dot=publicId.lastIndexOf(".");
+ if(dot>slash)publicId=publicId.slice(0,dot);
+ if(!publicId||publicId.length>1000)return null;
+ // Sticker packs are shared catalogue assets, not user-uploaded message media.
+ if(publicId.startsWith("kurosns/stickers/"))return null;
+ return{publicId,resourceType:match[1]};
+}
+async function enqueueCloudinaryMediaAsset(env,asset,dueAt,source="content"){
+ if(!env.DB_SOCIAL||!asset?.publicId||!CLOUDINARY_MEDIA_RESOURCE_TYPES.has(asset.resourceType))return false;
+ const publicId=String(asset.publicId).slice(0,1000);
+ const resourceType=String(asset.resourceType);
+ const assetKey=resourceType+":"+publicId;
+ const createdAt=Number(asset.createdAt)||Date.now();
+ const expiry=Math.max(0,Number(dueAt)||createdAt+CLOUDINARY_MEDIA_RETENTION_MS);
+ await run(stmt(env.DB_SOCIAL,
+  "INSERT INTO kurosns_media_retention_queue(asset_key,public_id,resource_type,created_at,due_at,source,attempts,last_error) VALUES(?,?,?,?,?,?,0,NULL) "+
+  "ON CONFLICT(asset_key) DO UPDATE SET due_at=MIN(kurosns_media_retention_queue.due_at,excluded.due_at),source=excluded.source",
+  assetKey,publicId,resourceType,createdAt,expiry,String(source).slice(0,32)
+ ));
+ return true;
+}
+async function enqueueCloudinaryMediaValue(env,value,dueAt,source="content"){
+ let items=value;
+ if(typeof items==="string"){
+  try{items=JSON.parse(items)}catch{items=[items]}
+ }
+ if(!Array.isArray(items))items=items&&typeof items==="object"?[items]:[];
+ let queued=0;
+ for(const item of items){
+  const url=typeof item==="string"?item:String(item?.url||item?.secure_url||"");
+  const asset=cloudinaryMediaFromUrl(url,env.CLOUDINARY_CLOUD_NAME);
+  if(asset&&await enqueueCloudinaryMediaAsset(env,{...asset,createdAt:dueAt-CLOUDINARY_MEDIA_RETENTION_MS},dueAt,source))queued++;
+ }
+ return queued;
+}
+async function enqueueCloudinaryUpload(env,data,uploadedAt){
+ const asset={
+  publicId:String(data?.public_id||""),
+  resourceType:String(data?.resource_type||""),
+  createdAt:uploadedAt
+ };
+ return await enqueueCloudinaryMediaAsset(env,asset,uploadedAt+CLOUDINARY_MEDIA_RETENTION_MS,"upload");
+}
+async function deleteExpiredCloudinaryMedia(env,currentTime){
+ if(!env.DB_SOCIAL)return{deleted:0,pending:0,disabled:true};
+ const rows=await all(stmt(env.DB_SOCIAL,
+  "SELECT asset_key,public_id,resource_type FROM kurosns_media_retention_queue WHERE due_at<=? ORDER BY due_at ASC LIMIT ?",
+  currentTime,CLOUDINARY_MEDIA_BATCH
+ ));
+ if(!rows.length)return{deleted:0,pending:0,disabled:false};
+ const apiKey=String(env.CLOUDINARY_API_KEY||"").trim();
+ const apiSecret=String(env.CLOUDINARY_API_SECRET||"").trim();
+ const cloudName=String(env.CLOUDINARY_CLOUD_NAME||"").trim();
+ if(!apiKey||!apiSecret||!cloudName){
+  console.warn("[kuro-sns-retention] Cloudinary deletion is queued; CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET are not configured");
+  return{deleted:0,pending:rows.length,disabled:true};
+ }
+ let deleted=0;
+ for(const resourceType of CLOUDINARY_MEDIA_RESOURCE_TYPES){
+  const batch=rows.filter(row=>row.resource_type===resourceType);
+  for(let offset=0;offset<batch.length;offset+=CLOUDINARY_MEDIA_BATCH){
+   const chunk=batch.slice(offset,offset+CLOUDINARY_MEDIA_BATCH);
+   if(!chunk.length)continue;
+   const endpoint=new URL("https://api.cloudinary.com/v1_1/"+encodeURIComponent(cloudName)+"/resources/"+resourceType+"/upload");
+   for(const row of chunk)endpoint.searchParams.append("public_ids[]",String(row.public_id));
+   endpoint.searchParams.set("invalidate","true");
+   try{
+    const response=await fetch(endpoint.toString(),{
+     method:"DELETE",
+     headers:{authorization:"Basic "+btoa(apiKey+":"+apiSecret),accept:"application/json"}
+    });
+    const result=await parse(response);
+    if(!response.ok)throw new Error("Cloudinary Admin API HTTP "+response.status+": "+String(result?.error?.message||"delete failed"));
+    const outcomes=result?.deleted&&typeof result.deleted==="object"?result.deleted:{};
+    for(const row of chunk){
+     const outcome=String(outcomes[String(row.public_id)]||"");
+     if(outcome==="deleted"||outcome==="not_found"){
+      await run(stmt(env.DB_SOCIAL,"DELETE FROM kurosns_media_retention_queue WHERE asset_key=?",row.asset_key));
+      deleted++;
+     }else{
+      await run(stmt(env.DB_SOCIAL,
+       "UPDATE kurosns_media_retention_queue SET attempts=attempts+1,last_error=? WHERE asset_key=?",
+       ("Cloudinary did not confirm deletion: "+outcome).slice(0,1000),row.asset_key
+      ));
+     }
+    }
+   }catch(error){
+    const message=String(error?.message||error).slice(0,1000);
+    for(const row of chunk){
+     await run(stmt(env.DB_SOCIAL,
+      "UPDATE kurosns_media_retention_queue SET attempts=attempts+1,last_error=? WHERE asset_key=?",
+      message,row.asset_key
+     ));
+    }
+    console.error("[kuro-sns-retention] Cloudinary asset batch deletion failed",{resourceType,count:chunk.length,error:message});
+   }
+  }
+ }
+ const remaining=await first(stmt(env.DB_SOCIAL,"SELECT COUNT(*) AS total FROM kurosns_media_retention_queue WHERE due_at<=?",currentTime));
+ return{deleted,pending:Number(remaining?.total||0),disabled:false};
+}
+
+
 // All user content is retained for 30 days. Threads, pins and bookmarks do not extend retention.
 const RETENTION_DAY_MS=86400000;
 const RETENTION_POST_DAYS=30;
@@ -315,12 +442,13 @@ async function cleanupExpiredPostRoots(env,cutoff,currentTime){
    "WITH RECURSIVE post_tree(id,depth,created_at) AS ("+
    "SELECT id,0,created_at FROM posts WHERE id=? UNION ALL "+
    "SELECT p.id,post_tree.depth+1,p.created_at FROM posts p JOIN post_tree ON p.parent_id=post_tree.id"+
-   ") SELECT id,depth,created_at FROM post_tree ORDER BY depth DESC,id ASC",
+   ") SELECT id,depth,created_at,media_json FROM post_tree JOIN posts USING(id) ORDER BY depth DESC,id ASC",
    rootId
   ));
   if(!threadRows.length)continue;
   const postIds=[...new Set(threadRows.map(row=>String(row.id||"")).filter(Boolean))];
   if(!postIds.includes(rootId))continue;
+  for(const row of threadRows)await enqueueCloudinaryMediaValue(env,row.media_json,Number(row.created_at||0)+CLOUDINARY_MEDIA_RETENTION_MS,"post");
 
   // The root post is the thread's retention anchor. Once it reaches 30 days,
   // the complete reply/comment/poll thread is removed, including saved items.
@@ -351,16 +479,17 @@ async function cleanupExpiredPostRoots(env,cutoff,currentTime){
  }
  return deletedRoots;
 }
-async function cleanupOldMessageRows(db,table,retentionCutoff,deletedCutoff,relatedTables=[],crossDatabaseDeletes=[]){
+async function cleanupOldMessageRows(env,db,table,retentionCutoff,deletedCutoff,relatedTables=[],crossDatabaseDeletes=[]){
  if(!db)return 0;
  const rows=await all(stmt(db,
-  "SELECT m.id FROM "+table+" m WHERE "+
+  "SELECT m.id,m.media_json,m.created_at FROM "+table+" m WHERE "+
   "(m.deleted_at IS NOT NULL AND m.deleted_at<?) OR "+
   "(m.deleted_at IS NULL AND m.created_at<?) "+
   "ORDER BY CASE WHEN m.deleted_at IS NOT NULL THEN m.deleted_at ELSE m.created_at END ASC,m.id ASC LIMIT ?",
   deletedCutoff,retentionCutoff,RETENTION_MESSAGE_BATCH
  ));
  const ids=[...new Set(rows.map(row=>String(row?.id||"")).filter(Boolean))];
+ for(const row of rows)await enqueueCloudinaryMediaValue({DB_SOCIAL:env?.DB_SOCIAL||db,CLOUDINARY_CLOUD_NAME:env?.CLOUDINARY_CLOUD_NAME},row.media_json,Number(row.created_at||0)+CLOUDINARY_MEDIA_RETENTION_MS,"chat");
  if(!ids.length)return 0;
  for(const [otherDb,otherTable,otherColumn] of crossDatabaseDeletes){
   await deleteRetentionRows(otherDb,otherTable,otherColumn,ids);
@@ -377,13 +506,13 @@ async function cleanupRetentionData(env,currentTime){
  const deletedChatCutoff=currentTime-RETENTION_DELETED_CHAT_DAYS*RETENTION_DAY_MS;
  const counts={
   posts:await cleanupExpiredPostRoots(env,postCutoff,currentTime),
-  directMessages:await cleanupOldMessageRows(env.DB_DM,"direct_messages",chatCutoff,deletedChatCutoff,[
+  directMessages:await cleanupOldMessageRows(env,env.DB_DM,"direct_messages",chatCutoff,deletedChatCutoff,[
    ["direct_read_receipts","message_id"],["direct_reactions","message_id"],["direct_pins","message_id"]
   ]),
-  groupMessages:await cleanupOldMessageRows(env.DB_GROUP,"group_messages",chatCutoff,deletedChatCutoff,[
+  groupMessages:await cleanupOldMessageRows(env,env.DB_GROUP,"group_messages",chatCutoff,deletedChatCutoff,[
    ["group_read_receipts","message_id"],["group_reactions","message_id"],["group_pins","message_id"]
   ]),
-  communityMessages:await cleanupOldMessageRows(env.DB_COMMUNITY,"community_messages",chatCutoff,deletedChatCutoff,[
+  communityMessages:await cleanupOldMessageRows(env,env.DB_COMMUNITY,"community_messages",chatCutoff,deletedChatCutoff,[
    ["community_message_reads","message_id"],["community_pins","message_id"]
   ],[
    [env.DB_LIKES,"community_message_reactions","message_id"]
@@ -2848,7 +2977,8 @@ export default {async fetch(request,env,ctx){
   const currentTime=Date.now();
   if(env.DB_SOCIAL){
    const storyCutoff=currentTime-30*86400000;
-   const expiredStories=await all(stmt(env.DB_SOCIAL,"SELECT id FROM stories WHERE created_at<=? ORDER BY created_at ASC LIMIT 500",storyCutoff));
+   const expiredStories=await all(stmt(env.DB_SOCIAL,"SELECT id,media_json,created_at FROM stories WHERE created_at<=? ORDER BY created_at ASC LIMIT 500",storyCutoff));
+   for(const story of expiredStories)await enqueueCloudinaryMediaValue(env,story.media_json,Number(story.created_at||0)+CLOUDINARY_MEDIA_RETENTION_MS,"story");
    for(let offset=0;offset<expiredStories.length;offset+=80){
     const ids=expiredStories.slice(offset,offset+80).map(row=>String(row.id)).filter(Boolean);
     if(!ids.length)continue;
