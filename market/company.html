@@ -257,7 +257,7 @@ function candles(sym,range,price,open){
 }
 function idxSeries(range){
  const now=Date.now();
- let bars=ChartCore.buildIndexBars(S?.cos||[],S?.priceBars||{},range,now);
+ let bars=ChartCore.buildIndexBars(S?.cos||[],S?.priceBars||{},range,now,S?.priceHistory||{});
  if(!bars.length){
   const samples=ChartCore.buildIndexSamples(S?.cos||[],S?.priceHistory||{},range,now);
   bars=ChartCore.toOHLC(samples,range);
