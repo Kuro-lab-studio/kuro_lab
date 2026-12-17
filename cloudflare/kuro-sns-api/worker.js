@@ -301,7 +301,7 @@ async function selectRetentionIds(db,table,filterColumn,values){
  }
  return [...new Set(found)];
 }
-async function cleanupExpiredPostRoots(env,cutoff){
+async function cleanupExpiredPostRoots(env,cutoff,currentTime){
  if(!env.DB_POSTS)return 0;
  const candidates=await all(stmt(env.DB_POSTS,
   "SELECT id FROM posts WHERE parent_id IS NULL AND created_at<? ORDER BY created_at ASC LIMIT ?",
@@ -313,15 +313,42 @@ async function cleanupExpiredPostRoots(env,cutoff){
   const rootId=String(candidate?.id||"");
   if(!rootId)continue;
   const threadRows=await all(stmt(env.DB_POSTS,
-   "WITH RECURSIVE post_tree(id,depth) AS ("+
-   "SELECT id,0 FROM posts WHERE id=? UNION ALL "+
-   "SELECT p.id,post_tree.depth+1 FROM posts p JOIN post_tree ON p.parent_id=post_tree.id"+
-   ") SELECT id,depth FROM post_tree ORDER BY depth DESC,id ASC",
+   "WITH RECURSIVE post_tree(id,depth,created_at) AS ("+
+   "SELECT id,0,created_at FROM posts WHERE id=? UNION ALL "+
+   "SELECT p.id,post_tree.depth+1,p.created_at FROM posts p JOIN post_tree ON p.parent_id=post_tree.id"+
+   ") SELECT id,depth,created_at FROM post_tree ORDER BY depth DESC,id ASC",
    rootId
   ));
   if(!threadRows.length)continue;
   const postIds=[...new Set(threadRows.map(row=>String(row.id||"")).filter(Boolean))];
   if(!postIds.includes(rootId))continue;
+
+  // Keep a thread intact while a recent reply/comment or active poll exists.
+  if(threadRows.some(row=>Number(row.created_at||0)>=cutoff))continue;
+  let hasRecentComment=false;
+  const commentRows=[];
+  if(env.DB_COMMENTS){
+   for(const chunk of retentionChunks(postIds)){
+    const placeholders=chunk.map(()=>"?").join(",");
+    const rows=await all(stmt(env.DB_COMMENTS,
+     "SELECT id,created_at FROM comments WHERE post_id IN ("+placeholders+")",...chunk
+    ));
+    commentRows.push(...rows);
+    if(rows.some(row=>Number(row.created_at||0)>=cutoff)){hasRecentComment=true;break;}
+   }
+  }
+  if(hasRecentComment)continue;
+  if(env.DB_SOCIAL){
+   let hasActivePoll=false;
+   for(const chunk of retentionChunks(postIds)){
+    const placeholders=chunk.map(()=>"?").join(",");
+    if(await first(stmt(env.DB_SOCIAL,
+     "SELECT 1 FROM polls WHERE post_id IN ("+placeholders+") AND (expires_at IS NULL OR expires_at>?) LIMIT 1",
+     ...chunk,currentTime
+    ))){hasActivePoll=true;break;}
+   }
+   if(hasActivePoll)continue;
+  }
 
   // A saved reply protects its whole thread, not just the individual row.
   let saved=false;
@@ -333,7 +360,7 @@ async function cleanupExpiredPostRoots(env,cutoff){
   }
   if(saved)continue;
 
-  const commentIds=await selectRetentionIds(env.DB_COMMENTS,"comments","post_id",postIds);
+  const commentIds=commentRows.map(row=>String(row.id||"")).filter(Boolean);
   const pollIds=await selectRetentionIds(env.DB_SOCIAL,"polls","post_id",postIds);
 
   // Remove cross-database references before deleting the source posts.
@@ -385,7 +412,7 @@ async function cleanupRetentionData(env,currentTime){
  const chatCutoff=currentTime-RETENTION_CHAT_DAYS*RETENTION_DAY_MS;
  const deletedChatCutoff=currentTime-RETENTION_DELETED_CHAT_DAYS*RETENTION_DAY_MS;
  const counts={
-  posts:await cleanupExpiredPostRoots(env,postCutoff),
+  posts:await cleanupExpiredPostRoots(env,postCutoff,currentTime),
   directMessages:await cleanupOldMessageRows(env.DB_DM,"direct_messages","direct_pins",chatCutoff,deletedChatCutoff,[
    ["direct_read_receipts","message_id"],["direct_reactions","message_id"],["direct_pins","message_id"]
   ]),
