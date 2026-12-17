@@ -842,9 +842,10 @@ test("public market state reports current share inventory including human and BO
   assert.equal(response.status, 200);
   const inventory = result.shareInventory.KRTC;
   assert.equal(inventory.issuedShares, 1000000);
-  assert.equal(inventory.userHeldShares, 1500);
-  assert.equal(inventory.botHeldShares, 250);
-  assert.equal(inventory.heldShares, 1750);
+  assert.equal(inventory.participantHeldShares, 1750);
+  assert.equal(inventory.heldShares, 1750, "legacy aggregate total remains available");
+  assert.equal(Object.hasOwn(inventory, "userHeldShares"), false);
+  assert.equal(Object.hasOwn(inventory, "botHeldShares"), false);
   assert.equal(inventory.treasuryShares, 50);
   assert.equal(inventory.primaryAvailableShares, 2000);
   assert.equal(inventory.secondaryAvailableShares, 996200);
