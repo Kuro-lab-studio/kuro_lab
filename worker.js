@@ -5,7 +5,7 @@ import { findKuroIpBan } from "./kuro-ip-utils.js";
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews } from "./kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, processMarketNewsImageQueueMessage } from "./kuro-market-d1.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
@@ -6585,6 +6585,31 @@ export default {
       statusText: assetResponse.statusText,
       headers: fallbackHeaders
     });
+  },
+
+  async queue(batch, env, ctx) {
+    let db = null;
+    try {
+      db = await getKuroMarketDb(env);
+    } catch (error) {
+      console.error("[KURO MARKET NEWS] image queue database connection failed", String(error?.message || error).slice(0, 180));
+    }
+    if (!db) {
+      for (const message of batch.messages) message.retry({ delaySeconds: 30 });
+      return;
+    }
+    for (const message of batch.messages) {
+      try {
+        const result = await processMarketNewsImageQueueMessage(db, env);
+        if (result?.error) {
+          console.error("[KURO MARKET NEWS] image queue processing failed", result.error);
+        }
+        message.ack();
+      } catch (error) {
+        console.error("[KURO MARKET NEWS] image queue consumer failed", String(error?.message || error).slice(0, 180));
+        message.retry({ delaySeconds: 30 });
+      }
+    }
   },
 
   async scheduled(controller, env, ctx) {
