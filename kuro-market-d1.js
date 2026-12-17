@@ -380,6 +380,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     ? a.price - b.price || a.time - b.time || a.index - b.index
     : b.price - a.price || a.time - b.time || a.index - b.index);
 
+  const ownReservations = getOrderReservations(buyerOrSeller);
   let remaining = Math.floor(Number(quantity));
   const requestedQuantity = remaining;
   let filledQuantity = 0;
@@ -397,18 +398,19 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
         entry.participant.modified = true;
         continue;
       }
-      const affordable = Math.floor(
-        Math.max(0, Number(buyerOrSeller.cash) || 0) / (price * (1 + MARKET_FEE))
-      );
+      const freeCash = Math.max(0, (Number(buyerOrSeller.cash) || 0) - ownReservations.cash);
+      const affordable = Math.floor(freeCash / (price * (1 + MARKET_FEE)));
       available = Math.min(available, affordable, Math.floor(Number(entry.order.q)));
     } else {
       const buyerCash = Math.max(0, Number(counterparty.cash) || 0);
       const affordable = Math.floor(buyerCash / (price * (1 + MARKET_FEE)));
       available = Math.min(affordable, Math.floor(Number(entry.order.q)));
       const ownHolding = buyerOrSeller.hold?.[symbol];
-      if (Number(ownHolding?.q || 0) <= 0) {
-        throw Object.assign(new Error("売却できる保有株がありません。"), { status: 400 });
+      const freeShares = Math.max(0, Math.floor(Number(ownHolding?.q || 0) - ownReservations.reservedShares));
+      if (freeShares <= 0) {
+        throw Object.assign(new Error("売却可能な未注文の保有株がありません。"), { status: 400 });
       }
+      available = Math.min(available, freeShares);
     }
     const fillQuantity = Math.min(remaining, available);
     if (!(fillQuantity > 0)) continue;
