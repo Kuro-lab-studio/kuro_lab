@@ -567,8 +567,7 @@ async function executePendingOrders(db, sharedRow) {
 
   // Read the single shared pool of user orders. Matching is price-time priority:
   // best bid/highest first, best ask/lowest first, then oldest order.
-  const rows = (await marketAccountAll(db))
-    .filter(row => Array.isArray(parseJson(row.orders_json, [])) && parseJson(row.orders_json, []).length);
+  const rows = await marketAccountAll(db);
   if (!rows.length) return sharedRow;
 
   const participants = rows.map(row => ({
@@ -576,24 +575,40 @@ async function executePendingOrders(db, sharedRow) {
     account: accountFromRow(row),
     changed: false
   }));
+  const participantByUserId = new Map(participants.map(item => [String(item.row.user_id || ""), item]));
+  const orderRows = await getAll(db.prepare(
+    "SELECT order_id,user_id,symbol,side,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders " +
+    "ORDER BY symbol ASC,side ASC,limit_price ASC,created_at_ms ASC,order_id ASC"
+  ));
+  if (!orderRows.length) return sharedRow;
+
+  // The indexed central order table supplies the active book. Account JSON is
+  // retained as a compatibility payload and is updated atomically by triggers.
   const entries = [];
-  for (const participant of participants) {
-    const orders = Array.isArray(participant.account.ord) ? participant.account.ord : [];
-    orders.forEach((order, index) => {
-      const symbol = String(order?.sym || "").trim().toUpperCase();
-      const side = String(order?.side || "").trim().toLowerCase();
-      const quantity = Math.floor(Number(order?.q));
-      const price = Number(order?.lp);
-      if (!symbol || !["buy", "sell"].includes(side) || !(quantity > 0) ||
-          !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price) ||
-          !isValidTickPrice(price)) return;
-      const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
-      entries.push({
-        participant, order, index, symbol, side, quantity, remaining: quantity,
-        price, userId: String(participant.row.user_id || ""),
-        time: Math.max(0, Number(order.createdAtMs) || fallbackTime || index),
-        changed: false
-      });
+  for (const orderRow of orderRows) {
+    const userId = String(orderRow?.user_id || "");
+    const participant = participantByUserId.get(userId);
+    if (!participant) continue;
+    const orderId = String(orderRow?.order_id || "");
+    const order = participant.account.ord.find(item => String(item?.id || "") === orderId);
+    if (!order) continue;
+    const symbol = String(orderRow?.symbol || "").trim().toUpperCase();
+    const side = String(orderRow?.side || "").trim().toLowerCase();
+    const quantity = Math.min(
+      Math.floor(Number(orderRow?.quantity)),
+      Math.floor(Number(order?.q))
+    );
+    const price = Number(orderRow?.limit_price);
+    if (!symbol || !["buy", "sell"].includes(side) || !(quantity > 0) ||
+        !Number.isSafeInteger(quantity) || !(price > 0) || !Number.isFinite(price) ||
+        !isValidTickPrice(price)) continue;
+    const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
+    entries.push({
+      participant, order, index: 0, symbol, side, quantity, remaining: quantity,
+      price, userId,
+      time: Math.max(0, Number(orderRow.created_at_ms) || fallbackTime),
+      changed: false
     });
   }
   if (!entries.length) return sharedRow;
@@ -1029,20 +1044,11 @@ async function getClientShareInventory(db, state) {
 }
 async function getClientOrderBook(db, state) {
   const sql =
-    "SELECT UPPER(TRIM(json_extract(order_item.value,'$.sym'))) AS symbol, " +
-    "LOWER(TRIM(json_extract(order_item.value,'$.side'))) AS side, " +
-    "CAST(json_extract(order_item.value,'$.lp') AS REAL) AS price, " +
-    "SUM(CAST(json_extract(order_item.value,'$.q') AS REAL)) AS quantity, " +
-    "COUNT(*) AS order_count " +
-    "FROM market_user_accounts AS account, " +
-    "json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS order_item " +
-    "WHERE UPPER(TRIM(COALESCE(json_extract(order_item.value,'$.sym'),'')))<>'' " +
-    "AND LOWER(TRIM(COALESCE(json_extract(order_item.value,'$.side'),''))) IN ('buy','sell') " +
-    "AND CAST(COALESCE(json_extract(order_item.value,'$.lp'),0) AS REAL)>0 " +
-    "AND CAST(COALESCE(json_extract(order_item.value,'$.q'),0) AS REAL)>0 " +
-    "GROUP BY UPPER(TRIM(json_extract(order_item.value,'$.sym'))), " +
-    "LOWER(TRIM(json_extract(order_item.value,'$.side'))), " +
-    "CAST(json_extract(order_item.value,'$.lp') AS REAL)";
+    "SELECT UPPER(TRIM(symbol)) AS symbol,LOWER(TRIM(side)) AS side," +
+    "CAST(limit_price AS REAL) AS price,SUM(CAST(quantity AS REAL)) AS quantity," +
+    "COUNT(*) AS order_count FROM market_exchange_orders " +
+    "WHERE symbol<>'' AND side IN ('buy','sell') AND limit_price>0 AND quantity>0 " +
+    "GROUP BY UPPER(TRIM(symbol)),LOWER(TRIM(side)),CAST(limit_price AS REAL)";
   const rows = await getAll(db.prepare(sql));
   const grouped = {};
   for (const company of Array.isArray(state?.cos) ? state.cos : []) {
