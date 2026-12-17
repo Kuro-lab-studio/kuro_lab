@@ -5980,6 +5980,15 @@ export default {
       return env.KURO_MARKET_REALTIME.get(id).fetch(request);
     }
 
+    if (url.pathname === "/api/kuro-market/company-site-image") {
+      try {
+        return await handleKuroMarketRequest(request, env);
+      } catch (error) {
+        console.error("KURO Market company-site image upload failed", error?.message || error);
+        return json({ error: error?.message || "企業サイトのTOP画像を保存できませんでした。" }, Number(error?.status) || 503);
+      }
+    }
+
     if (url.pathname === "/api/kuro-market/company") {
       try {
         const response = await handleKuroMarketRequest(request, env);
