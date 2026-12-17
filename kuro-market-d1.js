@@ -1518,8 +1518,8 @@ function validateCompanyState(next, current, symbol) {
   const nextBusiness = corp.business && typeof corp.business === "object" && !Array.isArray(corp.business)
     ? corp.business : { offers: [] };
   const rawOffers = Array.isArray(nextBusiness.offers) ? nextBusiness.offers : null;
-  if (!rawOffers || rawOffers.length > 25) {
-    throw Object.assign(new Error("商品・サービスは1社につき25件まで登録できます。"), { status: 400 });
+  if (!rawOffers || rawOffers.length > 250) {
+    throw Object.assign(new Error("商品・サービスは1社につき250件まで登録できます。"), { status: 400 });
   }
   const allowedModels = new Set(["goods", "subscription", "service", "booking", "advertising"]);
   const allowedSegments = new Set([
@@ -1639,7 +1639,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   let body = {};
   if (request.method === "POST") {
     const raw = await request.text();
-    if (new TextEncoder().encode(raw).byteLength > 100000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
+    if (new TextEncoder().encode(raw).byteLength > 524288) throw Object.assign(new Error("リクエストが大きすぎます（512KB上限）。商品数を分けて登録してください。"), { status: 413 });
     try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
   }
   const symbol = String(url.searchParams.get("symbol") || body.symbol || "").trim().toUpperCase();
