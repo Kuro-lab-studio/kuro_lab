@@ -58,16 +58,55 @@ function marketAccountRowFromModel(existing, userId, account, now) {
   };
 }
 async function marketAccountPrepareInsert(db, row) {
-  if (db?.marketAccounts?.prepareInsert) return db.marketAccounts.prepareInsert(row);
+  const canonicalRow = { ...row, orders_json: "[]" };
+  if (db?.marketAccounts?.prepareInsert) return db.marketAccounts.prepareInsert(canonicalRow);
   return db.prepare(
     "INSERT OR IGNORE INTO market_user_accounts(user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
-  ).bind(row.user_id,row.cash,row.holdings_json,row.wallets_json,row.orders_json,row.history_json,row.fx_history_json,row.version,row.created_at,row.updated_at);
+  ).bind(row.user_id,row.cash,row.holdings_json,row.wallets_json,"[]",row.history_json,row.fx_history_json,row.version,row.created_at,row.updated_at);
 }
 async function marketAccountPrepareUpdate(db, row, expectedVersion) {
-  if (db?.marketAccounts?.prepareUpdate) return db.marketAccounts.prepareUpdate(row, expectedVersion);
+  if (db?.marketAccounts?.prepareUpdate) {
+    const compatibilityRow = { ...row, orders_json: undefined };
+    return db.marketAccounts.prepareUpdate(compatibilityRow, expectedVersion);
+  }
   return db.prepare(
-    "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
-  ).bind(row.cash,row.holdings_json,row.wallets_json,row.orders_json,row.history_json,row.fx_history_json,row.updated_at,row.user_id,expectedVersion);
+    "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
+  ).bind(row.cash,row.holdings_json,row.wallets_json,row.history_json,row.fx_history_json,row.updated_at,row.user_id,expectedVersion);
+}
+function marketAccountOrderOperations(db, userId, orders, now = new Date().toISOString()) {
+  const owner = String(userId || "");
+  if (!owner) throw new Error("Order owner is required");
+  const valid = (Array.isArray(orders) ? orders : []).slice(0, 100).map(order => ({
+    id: String(order?.id || ""),
+    symbol: String(order?.sym || "").trim().toUpperCase(),
+    side: String(order?.side || "").trim().toLowerCase(),
+    quantity: Math.floor(Number(order?.q)),
+    price: Number(order?.lp),
+    createdAtMs: Math.max(0, Number(order?.createdAtMs) || 0)
+  })).filter(order =>
+    order.id && /^[A-Z0-9]{2,6}$/.test(order.symbol) &&
+    ["buy","sell"].includes(order.side) && Number.isSafeInteger(order.quantity) &&
+    order.quantity > 0 && Number.isFinite(order.price) && order.price > 0 &&
+    isValidTickPrice(order.price)
+  );
+  const operations = [
+    db.prepare("DELETE FROM market_exchange_orders WHERE user_id=?").bind(owner)
+  ];
+  for (const order of valid) {
+    operations.push(db.prepare(
+      "INSERT INTO market_exchange_orders(order_id,user_id,symbol,side,quantity,limit_price,created_at_ms,updated_at) " +
+      "VALUES(?,?,?,?,?,?,?,?)"
+    ).bind(order.id, owner, order.symbol, order.side, order.quantity, order.price, order.createdAtMs, now));
+  }
+  operations.push(db.prepare(
+    "UPDATE market_user_accounts SET orders_json=COALESCE((" +
+    "SELECT json_group_array(json_object(" +
+    "'id',order_id,'side',side,'sym',symbol,'q',quantity,'lp',limit_price,'createdAtMs',created_at_ms)) " +
+    "FROM (SELECT order_id,side,symbol,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders WHERE user_id=? ORDER BY created_at_ms ASC,order_id ASC)" +
+    "),'[]') WHERE user_id=?"
+  ).bind(owner, owner));
+  return operations;
 }
 function initCompany(company) {
   const c = { ...company };
@@ -184,7 +223,7 @@ function accountFromRow(row) {
 function accountColumns(account) {
   return [
     Number(account.cash), JSON.stringify(account.hold || {}), JSON.stringify(account.wal || {}),
-    JSON.stringify(account.ord || []), JSON.stringify(account.hist || []), JSON.stringify(account.fxh || [])
+    JSON.stringify(account.hist || []), JSON.stringify(account.fxh || [])
   ];
 }
 function getOrderReservations(account, symbol = null) {
@@ -253,21 +292,25 @@ async function ensureMarketTradeLedgerSchema(db) {
     "CREATE TABLE IF NOT EXISTS market_exchange_orders_migrations (" +
     "version TEXT PRIMARY KEY,applied_at TEXT NOT NULL)"
   ).run();
+  // Version 1 mirrored account JSON into the order book. Remove those
+  // projection triggers before switching the source of truth to the normalized
+  // order table; keep account deletion cleanup only.
+  await db.prepare("DROP TRIGGER IF EXISTS market_exchange_orders_account_insert").run();
+  await db.prepare("DROP TRIGGER IF EXISTS market_exchange_orders_account_update").run();
   for (const triggerSql of MARKET_TURSO_SYSTEM_SCHEMA.find(table => table.name === "market_exchange_orders")?.triggers || []) {
     await db.prepare(triggerSql).run();
   }
 
-  // One-time, idempotent projection of legacy account JSON into the indexed
-  // exchange book. Account JSON remains the compatibility write model while
-  // these triggers atomically keep the central book in sync with every change.
-  const projectionVersion = "orders-projection-v1";
-  const projected = await db.prepare(
+  // One-time migration of the previous orders_json write model. From this point
+  // the normalized order table is authoritative; orders_json is a read mirror.
+  const canonicalVersion = "orders-canonical-v2";
+  const canonical = await db.prepare(
     "SELECT version FROM market_exchange_orders_migrations WHERE version=? LIMIT 1"
-  ).bind(projectionVersion).first();
-  if (!projected) {
+  ).bind(canonicalVersion).first();
+  if (!canonical) {
     const now = new Date().toISOString();
     const backfill = db.prepare(
-      "INSERT OR REPLACE INTO market_exchange_orders(" +
+      "INSERT OR IGNORE INTO market_exchange_orders(" +
       "order_id,user_id,symbol,side,quantity,limit_price,created_at_ms,updated_at) " +
       "SELECT CAST(json_extract(item.value,'$.id') AS TEXT),account.user_id," +
       "UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT)))," +
@@ -283,11 +326,20 @@ async function ensureMarketTradeLedgerSchema(db) {
       "AND CAST(COALESCE(json_extract(item.value,'$.q'),0) AS INTEGER)>0 " +
       "AND CAST(COALESCE(json_extract(item.value,'$.lp'),0) AS REAL)>0"
     );
-    const markProjected = db.prepare(
+    const markCanonical = db.prepare(
       "INSERT OR IGNORE INTO market_exchange_orders_migrations(version,applied_at) VALUES(?,?)"
-    ).bind(projectionVersion, now);
-    await db.batch([backfill, markProjected]);
+    ).bind(canonicalVersion, now);
+    await db.batch([backfill, markCanonical]);
   }
+  await db.prepare(
+    "UPDATE market_user_accounts SET orders_json=COALESCE((" +
+    "SELECT json_group_array(json_object(" +
+    "'id',order_id,'side',side,'sym',symbol,'q',quantity,'lp',limit_price,'createdAtMs',created_at_ms)) " +
+    "FROM (SELECT order_id,side,symbol,quantity,limit_price,created_at_ms " +
+    "FROM market_exchange_orders WHERE user_id=market_user_accounts.user_id " +
+    "ORDER BY created_at_ms ASC,order_id ASC)" +
+    "),'[]')"
+  ).run();
   marketExchangeSchemaReady.add(db);
 }
 function prepareMarketExchangeTrade(db, trade) {
