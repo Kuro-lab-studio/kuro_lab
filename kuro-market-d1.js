@@ -447,7 +447,11 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
   if (!company || !(Number(company.p) > 0) || !(Number(company.o) > 0)) {
     throw Object.assign(new Error("初値が未成立のため成行注文は利用できません。指値注文を利用してください。"), { status: 409 });
   }
-  const rows = await marketAccountAll(db);
+  const rows = await getAll(db.prepare(
+    "SELECT account.* FROM market_user_accounts AS account " +
+    "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+    "WHERE active_order.user_id=account.user_id)"
+  ));
   const participants = new Map();
   const orders = [];
   for (const row of rows) {
@@ -567,7 +571,11 @@ async function executePendingOrders(db, sharedRow) {
 
   // Read the single shared pool of user orders. Matching is price-time priority:
   // best bid/highest first, best ask/lowest first, then oldest order.
-  const rows = await marketAccountAll(db);
+  const rows = await getAll(db.prepare(
+    "SELECT account.* FROM market_user_accounts AS account " +
+    "WHERE EXISTS (SELECT 1 FROM market_exchange_orders AS active_order " +
+    "WHERE active_order.user_id=account.user_id)"
+  ));
   if (!rows.length) return sharedRow;
 
   const participants = rows.map(row => ({
