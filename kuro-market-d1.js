@@ -2638,7 +2638,7 @@ function marketNewsImageProviderStatus(env) {
   };
 }
 
-async function processMarketNewsImageQueue(db, env) {
+export async function processMarketNewsImageQueue(db, env) {
   const initialRow = await ensureSharedState(db);
   const initialState = normalizeMarketState(parseJson(initialRow?.state_json, {}));
   const settings = marketNewsSettings(initialState.newsSettings);
