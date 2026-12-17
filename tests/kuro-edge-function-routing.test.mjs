@@ -264,7 +264,7 @@ test("KURO Admin visible user-detail coin adjustment buttons are bound directly"
   assert.ok(page.includes('$("#opsUserPointForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input"))submitOpsUserAdjustment("point",e);})'));
   assert.ok(page.includes('$("#opsUserXpForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input"))submitOpsUserAdjustment("xp",e);})'));
   assert.doesNotMatch(page, /document\.addEventListener\("click",event=>\{[\s\S]*?opsUserPointSubmit/);
-  assert.ok(page.includes('if(!userId||!opsUserDetailData){status.textContent="対象ユーザーの詳細を読み込み中です。読み込み完了後にもう一度お試しください。";return;}'),
+  assert.ok(page.includes('if(!userId||!opsUserDetailData){statusEl.textContent="対象ユーザーの詳細を読み込み中です。読み込み完了後にもう一度お試しください。";return;}'),
     "missing user detail state must show a visible status instead of silently returning");
   assert.ok(page.includes('id="opsCoinAdjustSubmit" type="submit"'),
     "the unused legacy form should not receive the visible detail-button handler");
