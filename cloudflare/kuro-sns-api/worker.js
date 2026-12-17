@@ -355,13 +355,15 @@ async function deleteExpiredCloudinaryMedia(env,currentTime){
   for(let offset=0;offset<batch.length;offset+=CLOUDINARY_MEDIA_BATCH){
    const chunk=batch.slice(offset,offset+CLOUDINARY_MEDIA_BATCH);
    if(!chunk.length)continue;
-   const endpoint=new URL("https://api.cloudinary.com/v1_1/"+encodeURIComponent(cloudName)+"/resources/"+resourceType+"/upload");
-   for(const row of chunk)endpoint.searchParams.append("public_ids[]",String(row.public_id));
-   endpoint.searchParams.set("invalidate","true");
+   const endpoint="https://api.cloudinary.com/v1_1/"+encodeURIComponent(cloudName)+"/resources/"+resourceType+"/upload";
+   const form=new URLSearchParams();
+   for(const row of chunk)form.append("public_ids[]",String(row.public_id));
+   form.set("invalidate","true");
    try{
-    const response=await fetch(endpoint.toString(),{
+    const response=await fetch(endpoint,{
      method:"DELETE",
-     headers:{authorization:"Basic "+btoa(apiKey+":"+apiSecret),accept:"application/json"}
+     headers:{authorization:"Basic "+btoa(apiKey+":"+apiSecret),accept:"application/json","content-type":"application/x-www-form-urlencoded"},
+     body:form.toString()
     });
     const result=await parse(response);
     if(!response.ok)throw new Error("Cloudinary Admin API HTTP "+response.status+": "+String(result?.error?.message||"delete failed"));
