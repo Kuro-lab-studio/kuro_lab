@@ -90,10 +90,16 @@ export async function publishKuroMarketPublicSnapshot(env) {
   await runTursoPipeline(url, token, [
     { type: "execute", stmt: { sql: "CREATE TABLE IF NOT EXISTS market_public_snapshot (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL)", want_rows: false } },
     { type: "execute", stmt: {
-      sql: "INSERT INTO market_public_snapshot (id, version, updated_at, payload) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at, payload=excluded.payload WHERE excluded.version >= market_public_snapshot.version",
+      sql: "INSERT INTO market_public_snapshot (id, version, updated_at, payload) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at, payload=excluded.payload WHERE excluded.version > market_public_snapshot.version",
       args: [hranaInteger(snapshot.version), hranaText(snapshot.updatedAt || new Date().toISOString()), hranaText(serialized)],
       want_rows: false
     }}
   ]);
+  // Keep this Worker isolate's read cache aligned with the snapshot just committed.
+  // Never let an older or same-revision publication replace a newer cached book.
+  if (!cachedPublicSnapshot || Number(snapshot.version) > Number(cachedPublicSnapshot.version || 0)) {
+    cachedPublicSnapshot = snapshot;
+    cachedPublicSnapshotAt = Date.now();
+  }
   return { published: true, version: snapshot.version, bytes: serialized.length };
 }
