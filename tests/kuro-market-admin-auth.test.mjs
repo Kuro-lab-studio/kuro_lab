@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifyKuroMarketAdmin } from "../kuro-market-admin-auth.js";
+import { verifyKuroMarketAdmin, verifyKuroMarketCompanyAccess } from "../kuro-market-admin-auth.js";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
@@ -86,4 +86,24 @@ test("KURO MARKET maps Supabase authorization failures without trusting D1", asy
     assert.equal(result.ok, false);
     assert.equal(result.status, 403);
   }, { error: "このアカウントには管理者権限がありません。" }, 403);
+});
+
+
+test("KURO MARKET company console accepts all four KUROADMIN roles", async () => {
+  for (const role of ["support", "moderator", "admin", "owner"]) {
+    await withFetch(async () => {
+      const result = await verifyKuroMarketCompanyAccess(request());
+      assert.equal(result.ok, true, role + " should access the company console");
+      assert.equal(result.role, role);
+      assert.equal(result.userId, USER_ID);
+    }, { isAdmin: true, userId: USER_ID, role, source: "supabase" });
+  }
+});
+
+test("KURO MARKET company console still rejects accounts without a recognized admin role", async () => {
+  await withFetch(async () => {
+    const result = await verifyKuroMarketCompanyAccess(request());
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 403);
+  }, { isAdmin: true, userId: USER_ID, role: "guest", source: "supabase" });
 });
