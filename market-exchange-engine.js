@@ -43,18 +43,32 @@ function simulateAtPrice(orders, price, accountLimits, feeRate) {
 
   const cashLeft = new Map();
   const sharesLeft = new Map();
+  const inactiveBuyReserve = new Map();
+  const inactiveSellReserve = new Map();
+  for (const order of orders) {
+    const id = String(order.userId || "");
+    if (order.side === "buy" && order.price + EPSILON < price) {
+      inactiveBuyReserve.set(id, (inactiveBuyReserve.get(id) || 0) +
+        order.quantity * order.price * (1 + feeRate));
+    }
+    if (order.side === "sell" && order.price - EPSILON > price) {
+      inactiveSellReserve.set(id, (inactiveSellReserve.get(id) || 0) + order.quantity);
+    }
+  }
   for (const order of buys) {
     const id = String(order.userId || "");
     if (!cashLeft.has(id)) {
       const raw = Number(accountLimits[id]?.cash);
-      cashLeft.set(id, Number.isFinite(raw) ? Math.max(0, raw) : Infinity);
+      const available = Number.isFinite(raw) ? Math.max(0, raw - (inactiveBuyReserve.get(id) || 0)) : Infinity;
+      cashLeft.set(id, available);
     }
   }
   for (const order of sells) {
     const id = String(order.userId || "");
     if (!sharesLeft.has(id)) {
       const raw = Number(accountLimits[id]?.shares);
-      sharesLeft.set(id, Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : Infinity);
+      const available = Number.isFinite(raw) ? Math.max(0, Math.floor(raw - (inactiveSellReserve.get(id) || 0))) : Infinity;
+      sharesLeft.set(id, available);
     }
   }
 
