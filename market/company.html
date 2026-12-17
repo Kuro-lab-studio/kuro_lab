@@ -157,6 +157,7 @@ details.card summary.dt{padding:12px 16px;cursor:pointer;font-weight:700;font-si
 <form class="company-gate-form" id="companyGateForm"></form></section></div>
 </div><!-- /#companyApp -->
 
+<script src="/market/chart-core.js?v=20261217-chart-archive1"></script>
 <script src="/market/industry-options.js?v=20261217-industry-options1"></script>
 <script>
 /* 会社データはKURO MARKETのCloudflare D1を正本にします。 */
@@ -189,7 +190,7 @@ function ask(o){return new Promise(res=>{const m=$('md');
 const SAFE='※ この変更は市場画面にただちに反映され、元に戻せない場合があります。';
 async function go(o,fn){if(!need())return;o.lines=[...(o.lines||[]),SAFE];if(o.danger&&!o.word)o.word='実行';if(await ask(o))await fn()}
 function marketStatePayload(s){
- return{cos:s.cos,fx:s.fx,news:s.news,newsArticles:s.newsArticles,newsSettings:s.newsSettings,notice:s.notice,halt:s.halt,peg:s.peg,corp:s.corp,fxUpdatedAt:s.fxUpdatedAt,priceHistory:s.priceHistory||{}};
+ return{cos:s.cos,fx:s.fx,news:s.news,newsArticles:s.newsArticles,newsSettings:s.newsSettings,notice:s.notice,halt:s.halt,peg:s.peg,corp:s.corp,fxUpdatedAt:s.fxUpdatedAt,priceHistory:s.priceHistory||{},priceBars:s.priceBars||{}};
 }
 async function save(s,a){
  const t=new Date().toLocaleString('ja-JP'),k=ens(s,SYM);
@@ -241,36 +242,27 @@ async function reload(){
 const GR={'1日':{vis:78},'1週間':{vis:72},'1か月':{vis:60},'1年':{vis:52}};
 let lrg='1か月';const LS={d:[],hov:null};
 function candles(sym,range,price,open){
- const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
- if(!points.length)return [];
- const span=({ "1日":86400000,"1週間":604800000,"1か月":2592000000,"1年":31536000000 })[range]||31536000000;
- const cutoff=Date.now()-span;
- return points.filter(p=>Number(p[0])>=cutoff).map(p=>({t:Number(p[0]),o:Number(p[1]),h:Number(p[1]),l:Number(p[1]),c:Number(p[1]),v:0}));
+ const interval=String(ChartCore.getCandleInterval(range));
+ const stored=S.priceBars?.[sym]?.[interval];
+ let bars=Array.isArray(stored)?stored.map(row=>({
+  t:Number(row?.[0]),o:Number(row?.[1]),h:Number(row?.[2]),l:Number(row?.[3]),c:Number(row?.[4]),v:Number(row?.[5])||0
+ })).filter(bar=>bar.t>0&&bar.o>0&&bar.h>0&&bar.l>0&&bar.c>0):[];
+ if(!bars.length){
+  const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
+  bars=ChartCore.toOHLC(points.map(point=>({
+   t:Number(point?.[0]),price:Number(point?.[1]),volume:Number(point?.[2])||0
+  })),range);
+ }
+ return ChartCore.fillGaps(bars,range);
 }
 function idxSeries(range){
- const span=({"1日":86400000,"1週間":604800000,"1か月":2592000000,"1年":31536000000})[range]||31536000000;
- const cutoff=Date.now()-span,latest=new Map(),events=[];
- for(const c of (S?.cos||[])){
-  const rows=Array.isArray(S.priceHistory?.[c.s])?S.priceHistory[c.s]:[];
-  let baseline=null;
-  for(const point of rows){
-   const t=Number(point?.[0]),price=Number(point?.[1]),volume=Math.max(0,Number(point?.[2])||0);
-   if(!(t>0&&price>0))continue;
-   if(t<cutoff){if(!baseline||t>baseline.t)baseline={t,price}}
-   else events.push({t,sym:c.s,price,volume});
-  }
-  if(baseline)latest.set(c.s,baseline.price);
+ const now=Date.now();
+ let bars=ChartCore.buildIndexBars(S?.cos||[],S?.priceBars||{},range,now);
+ if(!bars.length){
+  const samples=ChartCore.buildIndexSamples(S?.cos||[],S?.priceHistory||{},range,now);
+  bars=ChartCore.toOHLC(samples,range);
  }
- events.sort((a,b)=>a.t-b.t||a.sym.localeCompare(b.sym));if(!events.length)return[];
- const out=[];
- for(let i=0;i<events.length;){
-  const t=events[i].t;let volume=0;
-  while(i<events.length&&events[i].t===t){latest.set(events[i].sym,events[i].price);volume+=events[i].volume;i++}
-  if(!latest.size)continue;
-  const values=[...latest.values()],average=values.reduce((sum,value)=>sum+value,0)/values.length;
-  out.push({t,o:average,h:average,l:average,c:average,v:volume});
- }
- return out;
+ return ChartCore.fillGaps(bars,range,now);
 }
 const pd2=n=>String(n).padStart(2,'0');
 const tshort={'1日':t=>{const d=new Date(t);return pd2(d.getHours())+':'+pd2(d.getMinutes())},'1週間':t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()+' '+pd2(d.getHours())+'時'},'1か月':t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()},'1年':t=>{const d=new Date(t);return String(d.getFullYear()).slice(2)+'/'+(d.getMonth()+1)}};
