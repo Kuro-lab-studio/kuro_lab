@@ -315,7 +315,7 @@ function emptyMarketAdminState(){
  };
 }
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
-let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,virtualPopulation:10000,activeParticipantsPerTick:100},summary:{},batches:[],trades:[]},marketBotError='';
+let marketBotData={settings:{enabled:false,maxTradesPerTick:3,cooldownSeconds:180,virtualPopulation:10000,activeParticipantsPerTick:250},summary:{},batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
 const MARKET_ACCOUNT_PAGE_SIZE=100;
 const TABS=[['dash','ダッシュボード'],['co','企業管理'],['ops','市場操作'],['asset','資産管理'],['ord','注文・取引'],['fx','為替'],['news','AIニュース編集部'],['sns','公式SNSアカウント'],['bots','市場BOT'],['aico','AI経営企業'],['sys','ログ・バックアップ']];
@@ -673,7 +673,7 @@ bots(){
  field('BOT実行の最短間隔','<select id="marketBotCooldown">'+[120,180,300,600,900,1800,3600].map(v=>'<option value="'+v+'" '+(Number(settings.cooldownSeconds||180)===v?'selected':'')+'>'+Math.round(v/60)+'分</option>').join('')+'</select>')+
  '<button class="btn" style="align-self:end" onclick="saveMarketBotSettings()">設定を保存</button></div>'+
  '<div class="sw mt"><div><span class="pill '+(settings.enabled?'on':'off')+'">'+(settings.enabled?'BOT稼働中':'BOT停止中')+'</span><p class="note">'+(settings.enabled?'統合BOTの自動売買は有効です。':'統合BOTの自動売買を停止しています。')+'</p></div><button class="btn '+(settings.enabled?'r':'g')+'" onclick="setMarketBotRunState('+(settings.enabled?'false':'true')+')">'+(settings.enabled?'BOTを即時停止':'BOTを再開')+'</button></div>'+
- '<p class="note mt">1サイクルの仮想参加者規模：'+f(settings.virtualPopulation||10000,0)+'人 ／ 売買量の基準：'+f(settings.activeParticipantsPerTick||100,0)+'人分相当 ／ 最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
+ '<p class="note mt">1サイクルの仮想参加者規模：'+f(settings.virtualPopulation||10000,0)+'人 ／ 売買量の基準：'+f(settings.activeParticipantsPerTick||250,0)+'人分相当 ／ 最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
  '<div class="card mt"><h2>一括処理履歴</h2><div class="scroll"><table><thead><tr><th>処理時刻</th><th>仮想参加者規模</th><th>約定銘柄数</th><th>株数</th><th>取引金額</th><th class="l">バッチID</th></tr></thead><tbody>'+(batchRows||'<tr><td colspan="6" class="note">一括処理履歴はまだありません。</td></tr>')+'</tbody></table></div></div>'+
  '<div class="card mt"><h2>直近の統合BOT約定（'+trades.length+'件）</h2><div class="scroll"><table><thead><tr><th>日時</th><th>銘柄</th><th>売買</th><th>数量</th><th>約定価格</th><th>取引金額</th><th class="l">記録元</th></tr></thead><tbody>'+(tradeRows||'<tr><td colspan="7" class="note">まだBOT取引はありません。</td></tr>')+'</tbody></table></div></div>';
 },
