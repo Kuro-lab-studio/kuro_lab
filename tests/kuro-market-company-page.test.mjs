@@ -419,7 +419,7 @@ test("company buybacks are executed against real market sell orders through the 
 
 test("stock order book is placed immediately below the selected stock chart", () => {
   const chart = marketHtml.indexOf('<canvas id="ch">');
-  const book = marketHtml.indexOf('class="chart-orderbook"');
+  const book = marketHtml.indexOf('class="chart-orderbook card"');
   const orderForm = marketHtml.indexOf('class="card order"');
   assert.ok(chart >= 0 && book > chart && orderForm > book);
   assert.equal((marketHtml.match(/id="bd"/g) || []).length, 1);
