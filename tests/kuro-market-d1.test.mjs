@@ -1070,5 +1070,5 @@ test("public market state aggregates pending limit orders into price-level buy a
   assert.equal(book.bidTotal, 340);
   assert.equal(book.askOrderCount, 3);
   assert.equal(book.bidOrderCount, 3);
-  assert.ok(db.calls.some(call => call.method === "all" && /json_valid\(account\.orders_json\)/.test(call.sql)));
+  assert.ok(db.calls.some(call => call.method === "all" && /FROM market_exchange_orders/.test(call.sql)));
 });
