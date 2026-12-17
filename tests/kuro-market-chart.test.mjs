@@ -66,8 +66,8 @@ test("index chart includes a period-start baseline before the first execution", 
   };
   const samples = ChartCore.buildIndexSamples(companies, history, "1日", now);
   assert.equal(samples[0].t, now - 24 * 60 * 60 * 1000);
-  assert.equal(samples[0].price, 150);
-  assert.deepEqual(samples.slice(1).map(x => x.price), [155, 165]);
+  assert.equal(samples[0].price, 135);
+  assert.deepEqual(samples.slice(1).map(x => x.price), [145, 165]);
 });
 
 test("index chart starts a new listing from its opening quote when no earlier history exists", () => {
