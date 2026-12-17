@@ -420,6 +420,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
   const requestedQuantity = remaining;
   let filledQuantity = 0;
   let totalValue = 0;
+  const tradeLedgerOperations = [];
   for (const entry of orders) {
     if (remaining <= 0) break;
     const counterparty = entry.participant.account;
@@ -468,6 +469,16 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     filledQuantity += fillQuantity;
     totalValue += price * fillQuantity;
     recordStockExecution(state, symbol, fillQuantity, price);
+    tradeLedgerOperations.push(await prepareMarketExchangeTrade(db, {
+      symbol,
+      buyerId: side === "buy" ? userId : entry.participant.row.user_id,
+      sellerId: side === "sell" ? userId : entry.participant.row.user_id,
+      buyOrderId: side === "sell" ? entry.order.id : null,
+      sellOrderId: side === "buy" ? entry.order.id : null,
+      quantity: fillQuantity,
+      price,
+      mechanism: "market"
+    }));
   }
 
   if (!(filledQuantity > 0)) {
@@ -487,7 +498,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
   }
   return {
     requestedQuantity, filledQuantity, remainingQuantity: remaining,
-    averagePrice: totalValue / filledQuantity, totalValue, counterpartyUpdates
+    averagePrice: totalValue / filledQuantity, totalValue, counterpartyUpdates, tradeLedgerOperations
   };
 }
 
@@ -529,6 +540,7 @@ async function executePendingOrders(db, sharedRow) {
   if (!entries.length) return sharedRow;
 
   let executed = false;
+  const tradeLedgerOperations = [];
   const symbols = [...new Set(entries.map(item => item.symbol))];
   for (const symbol of symbols) {
     const company = state.cos.find(item => item.s === symbol);
@@ -599,6 +611,16 @@ async function executePendingOrders(db, sharedRow) {
         bid.order.q = bid.remaining;
         ask.order.q = ask.remaining;
         recordStockExecution(state, symbol, quantity, fillPrice);
+        tradeLedgerOperations.push(await prepareMarketExchangeTrade(db, {
+          symbol,
+          buyerId: bid.userId,
+          sellerId: ask.userId,
+          buyOrderId: bid.order.id,
+          sellOrderId: ask.order.id,
+          quantity,
+          price: fillPrice,
+          mechanism: "continuous"
+        }));
         executed = true;
 
         // A seller cannot keep an order for more shares than they still own.
@@ -632,7 +654,7 @@ async function executePendingOrders(db, sharedRow) {
     const sharedUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
     ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
-    await guardedBatch(db, [sharedUpdate, ...accountUpdates]);
+    await guardedBatch(db, [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations]);
   } else {
     await guardedBatch(db, accountUpdates);
   }
@@ -666,6 +688,7 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
     : state.cos.map(company => String(company.s || "").toUpperCase()).filter(Boolean);
   const auctions = [];
   const executions = [];
+  const tradeLedgerOperations = [];
   let hasChanges = false;
 
   for (const symbol of symbols) {
@@ -757,6 +780,16 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
       buyerOwner.participant.changed = true;
       sellerOwner.participant.changed = true;
       recordStockExecution(state, symbol, fill.quantity, auction.price);
+      tradeLedgerOperations.push(await prepareMarketExchangeTrade(db, {
+        symbol,
+        buyerId: fill.buyerId,
+        sellerId: fill.sellerId,
+        buyOrderId: fill.buyOrderId,
+        sellOrderId: fill.sellOrderId,
+        quantity: fill.quantity,
+        price: auction.price,
+        mechanism: "auction"
+      }));
       actualQuantity += fill.quantity;
       executions.push({
         symbol,
@@ -802,7 +835,7 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
   const sharedUpdate = db.prepare(
     "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
   ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
-  await guardedBatch(db, [sharedUpdate, ...accountUpdates]);
+  await guardedBatch(db, [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations]);
   return {
     sharedRow: await getSharedRow(db),
     auctions,
@@ -3451,6 +3484,7 @@ export async function handleKuroMarketRequest(request, env) {
       let orderBookNeedsMatching = false;
       const companyProceedsBySymbol = new Map();
       const counterpartyAccountUpdates = [];
+      const marketTradeLedgerUpdates = [];
       let marketExecution = null;
       if (action === "stock_trade" || action === "place_limit_order" || action === "primary_stock_trade") {
         const isPrimaryPurchase = action === "primary_stock_trade";
@@ -3525,6 +3559,7 @@ export async function handleKuroMarketRequest(request, env) {
             db, state, account, auth.user.id, side, symbol, q
           );
           counterpartyAccountUpdates.push(...marketExecution.counterpartyUpdates);
+          marketTradeLedgerUpdates.push(...marketExecution.tradeLedgerOperations);
           sharedMarketChanged = true;
         }
       } else if (action === "cancel_order") {
@@ -3587,7 +3622,7 @@ export async function handleKuroMarketRequest(request, env) {
       try {
         await guardedBatch(
           db,
-          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates],
+          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates, ...marketTradeLedgerUpdates],
           companyCashUpdates
         );
       } catch (_) {
