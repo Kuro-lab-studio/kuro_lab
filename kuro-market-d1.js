@@ -343,6 +343,48 @@ function getAvailableSellQuantity(account, symbol, exceptOrderId = "") {
   const held = Math.max(0, Math.floor(Number(account?.hold?.[symbol]?.q) || 0));
   return Math.max(0, held - getReservedSellQuantity(account, symbol, exceptOrderId));
 }
+/**
+ * Keep every outstanding sell order for a symbol covered by the seller's
+ * remaining shares. Preserve the best-priced, oldest orders first.
+ */
+function trimSellOrdersToHoldings(account, symbol) {
+  const target = String(symbol || "").trim().toUpperCase();
+  const orders = Array.isArray(account?.ord) ? account.ord : [];
+  const held = Math.max(0, Math.floor(Number(account?.hold?.[target]?.q) || 0));
+  const sells = orders.map((order, index) => ({ order, index }))
+    .filter(({ order }) =>
+      String(order?.sym || "").trim().toUpperCase() === target &&
+      String(order?.side || "").trim().toLowerCase() === "sell" &&
+      Number.isSafeInteger(Math.floor(Number(order?.q))) &&
+      Math.floor(Number(order?.q)) > 0 &&
+      Number.isFinite(Number(order?.lp)) && Number(order.lp) > 0
+    )
+    .sort((a, b) =>
+      Number(a.order.lp) - Number(b.order.lp) ||
+      Math.max(0, Number(a.order?.createdAtMs) || a.index) -
+        Math.max(0, Number(b.order?.createdAtMs) || b.index) ||
+      a.index - b.index
+    );
+  let remaining = held;
+  const kept = new Map();
+  for (const entry of sells) {
+    const quantity = Math.floor(Number(entry.order.q));
+    const allowed = Math.min(quantity, remaining);
+    remaining -= allowed;
+    if (allowed > 0) {
+      kept.set(entry.index, allowed === quantity
+        ? entry.order
+        : { ...entry.order, sym: target, side: "sell", q: allowed });
+    }
+  }
+  account.ord = orders.flatMap((order, index) => {
+    if (String(order?.sym || "").trim().toUpperCase() !== target ||
+        String(order?.side || "").trim().toLowerCase() !== "sell") return [order];
+    const replacement = kept.get(index);
+    return replacement ? [replacement] : [];
+  });
+  return account.ord;
+}
 /** One-time repair: keep the oldest order per user/symbol/side and cap sell orders to owned shares. */
 async function repairLegacyMarketOrders(db, sharedRow) {
   if (!sharedRow) return { sharedRow, changed: false, removedDuplicates: 0, trimmedSellOrders: 0 };
@@ -986,39 +1028,62 @@ async function getClientShareInventory(db, state) {
   return inventory;
 }
 async function getClientOrderBook(db, state) {
-  const sql =
-    "SELECT UPPER(TRIM(json_extract(order_item.value,'$.sym'))) AS symbol, " +
-    "LOWER(TRIM(json_extract(order_item.value,'$.side'))) AS side, " +
-    "CAST(json_extract(order_item.value,'$.lp') AS REAL) AS price, " +
-    "SUM(CAST(json_extract(order_item.value,'$.q') AS REAL)) AS quantity, " +
-    "COUNT(*) AS order_count " +
-    "FROM market_user_accounts AS account, " +
-    "json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS order_item " +
-    "WHERE UPPER(TRIM(COALESCE(json_extract(order_item.value,'$.sym'),'')))<>'' " +
-    "AND LOWER(TRIM(COALESCE(json_extract(order_item.value,'$.side'),''))) IN ('buy','sell') " +
-    "AND CAST(COALESCE(json_extract(order_item.value,'$.lp'),0) AS REAL)>0 " +
-    "AND CAST(COALESCE(json_extract(order_item.value,'$.q'),0) AS REAL)>0 " +
-    "GROUP BY UPPER(TRIM(json_extract(order_item.value,'$.sym'))), " +
-    "LOWER(TRIM(json_extract(order_item.value,'$.side'))), " +
-    "CAST(json_extract(order_item.value,'$.lp') AS REAL)";
-  const rows = await getAll(db.prepare(sql));
+  // Aggregate from each user's actual holdings and orders so a share already
+  // transferred to company treasury can never remain represented as a public ask.
+  const rows = await marketAccountAll(db);
   const grouped = {};
+  const levels = new Map();
   for (const company of Array.isArray(state?.cos) ? state.cos : []) {
     const symbol = String(company?.s || "").toUpperCase();
     if (symbol) grouped[symbol] = { asks: [], bids: [] };
   }
   for (const row of rows) {
-    const symbol = String(row?.symbol || "").toUpperCase();
-    const side = String(row?.side || "").toLowerCase();
-    const price = Number(row?.price);
-    const quantity = Math.max(0, Math.floor(Number(row?.quantity) || 0));
-    const orderCount = Math.max(0, Math.floor(Number(row?.order_count) || 0));
-    if (!grouped[symbol] || !["buy", "sell"].includes(side) ||
-        !Number.isFinite(price) || price <= 0 || quantity <= 0) continue;
-    grouped[symbol][side === "sell" ? "asks" : "bids"].push({
-      price: Math.round(price * 100) / 100,
-      quantity,
-      orderCount
+    const account = accountFromRow(row);
+    const orders = Array.isArray(account.ord) ? account.ord : [];
+    const sellEntries = orders.map((order, index) => ({ order, index }))
+      .filter(({ order }) => String(order?.side || "").trim().toLowerCase() === "sell")
+      .sort((a, b) =>
+        String(a.order?.sym || "").trim().toUpperCase().localeCompare(String(b.order?.sym || "").trim().toUpperCase()) ||
+        Number(a.order?.lp) - Number(b.order?.lp) ||
+        Math.max(0, Number(a.order?.createdAtMs) || a.index) -
+          Math.max(0, Number(b.order?.createdAtMs) || b.index) ||
+        a.index - b.index
+      );
+    const remainingBySymbol = new Map();
+    const allowedByIndex = new Map();
+    for (const { order, index } of sellEntries) {
+      const symbol = String(order?.sym || "").trim().toUpperCase();
+      if (!symbol || !grouped[symbol]) continue;
+      if (!remainingBySymbol.has(symbol)) {
+        remainingBySymbol.set(symbol, Math.max(0, Math.floor(Number(account.hold?.[symbol]?.q) || 0)));
+      }
+      const quantity = Math.floor(Number(order?.q));
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) continue;
+      const allowed = Math.min(quantity, remainingBySymbol.get(symbol));
+      remainingBySymbol.set(symbol, remainingBySymbol.get(symbol) - allowed);
+      if (allowed > 0) allowedByIndex.set(index, allowed);
+    }
+    orders.forEach((order, index) => {
+      const symbol = String(order?.sym || "").trim().toUpperCase();
+      const side = String(order?.side || "").trim().toLowerCase();
+      const price = Number(order?.lp);
+      const quantity = side === "sell" ? Number(allowedByIndex.get(index) || 0) : Math.floor(Number(order?.q));
+      if (!grouped[symbol] || !["buy", "sell"].includes(side) ||
+          !Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) return;
+      const key = symbol + "|" + side + "|" + String(Math.round(price * 100) / 100);
+      const current = levels.get(key) || {
+        symbol, side, price: Math.round(price * 100) / 100, quantity: 0, orderCount: 0
+      };
+      current.quantity += quantity;
+      current.orderCount += 1;
+      levels.set(key, current);
+    });
+  }
+  for (const row of levels.values()) {
+    grouped[row.symbol][row.side === "sell" ? "asks" : "bids"].push({
+      price: row.price,
+      quantity: row.quantity,
+      orderCount: row.orderCount
     });
   }
   for (const book of Object.values(grouped)) {
@@ -1850,6 +1915,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     corp.log = corp.log.slice(0, 200);
     const accountUpdates = [];
     for (const item of changedByUser.values()) {
+      // A shareholder may have multiple legacy sell orders for the same symbol.
+      // Re-reserve only the remaining shares after this buyback across all of them.
+      trimSellOrdersToHoldings(item.account, symbol);
       item.account.ord = item.account.ord.filter(order => Math.floor(Number(order?.q)) > 0);
       const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, nowIso);
       accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
