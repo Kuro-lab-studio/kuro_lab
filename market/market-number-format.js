@@ -8,13 +8,11 @@
     ".stat .value", ".stat-value", ".money", ".amount", ".balance"
   ].join(",");
   const excludedSelector = "script,style,noscript,textarea,option,svg,.market-decimal";
-  const decimalPattern = /(\\d[\\d,]*)(\\.\\d+)(?![\\d])/g;
+  const decimalPattern = /(\d[\d,]*)(\.\d+)(?![\d])/g;
 
   const style = document.createElement("style");
   style.id = "market-decimal-size-style";
-  style.textContent = [
-    ".market-decimal{font-size:80%;font-weight:inherit;letter-spacing:inherit;line-height:inherit;vertical-align:baseline;font-variant-numeric:tabular-nums;}"
-  ].join("");
+  style.textContent = ".market-decimal{font-size:80%;font-weight:inherit;letter-spacing:inherit;line-height:inherit;vertical-align:baseline;font-variant-numeric:tabular-nums;}";
   (document.head || document.documentElement).appendChild(style);
 
   function formatTextNode(node) {
