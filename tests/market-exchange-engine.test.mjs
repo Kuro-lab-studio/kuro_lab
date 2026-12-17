@@ -21,6 +21,27 @@ test("price tick size changes by price band and rejects off-tick prices", () => 
   assert.equal(isValidTickPrice(1200.26), false);
 });
 
+test("call auction handles a large two-sided order set without losing fills", () => {
+  const count = 600;
+  const orders = [];
+  for (let i = 0; i < count; i++) {
+    orders.push({
+      id: "large-bid-" + i, userId: "large-buyer-" + i,
+      side: "buy", price: 120.5, quantity: 1, createdAtMs: i
+    });
+    orders.push({
+      id: "large-ask-" + i, userId: "large-seller-" + i,
+      side: "sell", price: 120.5, quantity: 1, createdAtMs: i
+    });
+  }
+  const result = calculateCallAuction(orders);
+  assert.equal(result.price, 120.5);
+  assert.equal(result.quantity, count);
+  assert.equal(result.fills.length, count);
+  assert.equal(new Set(result.fills.map(fill => fill.buyOrderId)).size, count);
+  assert.equal(new Set(result.fills.map(fill => fill.sellOrderId)).size, count);
+});
+
 test("call auction validates prices against the selected security tick class", () => {
   assert.equal(isValidTickPrice(1200.5, "topix500"), true);
   assert.equal(isValidTickPrice(1200.5, "other"), false);
