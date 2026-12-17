@@ -481,15 +481,11 @@ function candles(sym,range,price,open){
  const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
  const cutoff=Date.now()-chartSpan(range);
  const samples=points.filter(p=>Number(p?.[0])>=cutoff).map(p=>({t:Number(p[0]),price:Number(p[1]),volume:Number(p[2])||0}));
- const history=toOHLC(samples,range);
- const live=ChartCore.aggregateBars(realtime.stock[sym]||[],range);
- return mergeLiveBars(history,live);
+ return toOHLC(samples,range);
 }
 function idxData(r){
  const samples=ChartCore.buildIndexSamples(S.cos,S.priceHistory,r);
- const history=toOHLC(samples,r);
- const live=ChartCore.aggregateBars(realtime.average,r);
- return mergeLiveBars(history,live);
+ return toOHLC(samples,r);
 }
 const tshort={
  '1秒':t=>{const d=new Date(t);return pd(d.getMinutes())+':'+pd(d.getSeconds())},
@@ -1093,22 +1089,56 @@ function fxCandles(k,r){if(r==='1秒')return (realtime.fx[k]||[]).map(bar=>({...
  if(r==='1年'){const w=[];for(let e=d.length;e>0;e-=5){const g=d.slice(Math.max(0,e-5),e);w.unshift({t:g[g.length-1].t,o:g[0].o,c:g[g.length-1].c,h:Math.max(...g.map(x=>x.h)),l:Math.min(...g.map(x=>x.l)),v:0})}d=w}
  return d}
 /* ===== KURO MARKET live feed: 1-second candles from the canonical D1 market state ===== */
-const realtime={socket:null,connected:false,retry:1000,retryTimer:null,stock:{},average:[],fx:{},lastQuotes:{},lastFx:{},lastSecond:0};
+const realtime={socket:null,connected:false,retry:1000,retryTimer:null,fx:{},lastFx:{},lastSecond:0};
 let marketServerTimeOffset=0,marketServerTimeSynced=false;
 function updateMarketClocks(){const now=new Date(Date.now()+marketServerTimeOffset),time=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(now),date=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',weekday:'short'}).format(now);document.querySelectorAll('[data-market-clock-time]').forEach(el=>el.textContent=time);document.querySelectorAll('[data-market-clock-date]').forEach(el=>el.textContent=date);document.querySelectorAll('[data-market-clock-status]').forEach(el=>{el.textContent=realtime.connected?(marketServerTimeSynced?'● LIVE':'同期中'):'再接続中';el.classList.toggle('live',realtime.connected&&marketServerTimeSynced);el.classList.toggle('offline',!realtime.connected)})}
 function appendLiveBar(list,bar){list.push(bar);if(list.length>3600)list.splice(0,list.length-3600)}
+function appendMarketTradeHistory(symbol,executions){
+ const key=String(symbol||"").trim().toUpperCase();
+ if(!key||!Array.isArray(executions)||!executions.length)return;
+ S.priceHistory=S.priceHistory&&typeof S.priceHistory==="object"?S.priceHistory:{};
+ S.priceHistory[key]=ChartCore.mergeTradeHistory(S.priceHistory[key],executions,500);
+}
 function onMarketRealtime(payload){
  if(!payload||payload.type!=="market_tick")return;
- const serverTimestamp=Number(payload.timestamp);if(serverTimestamp>0){marketServerTimeOffset=serverTimestamp-Date.now();marketServerTimeSynced=true;updateMarketClocks()}
- const second=Math.floor(Number(payload.timestamp||Date.now())/1000)*1000;if(second<realtime.lastSecond)return;
- const trades=payload.trades&&typeof payload.trades==="object"?payload.trades:{},quoteRows=Array.isArray(payload.quotes)?payload.quotes:[];
- for(const quote of quoteRows){const symbol=String(quote.s||"").toUpperCase(),price=Number(quote.p);if(!symbol||!(price>0))continue;const previous=Number(realtime.lastQuotes[symbol])||price,executions=Array.isArray(trades[symbol])?trades[symbol]:[],prices=executions.map(item=>Number(item.p)).filter(value=>value>0),open=prices.length?prices[0]:previous,close=prices.length?prices[prices.length-1]:price,all=[...prices,price],bar={t:second,o:open,h:Math.max(...all),l:Math.min(...all),c:close,v:executions.reduce((sum,item)=>sum+Math.max(0,Number(item.v)||0),0)},list=realtime.stock[symbol]||(realtime.stock[symbol]=[]),last=list[list.length-1];if(last&&last.t===second){last.h=Math.max(last.h,bar.h);last.l=Math.min(last.l,bar.l);last.c=bar.c;last.v+=bar.v}else appendLiveBar(list,bar);realtime.lastQuotes[symbol]=price;const company=S.cos.find(item=>item.s===symbol);if(company)company.p=price}
- for(const item of (Array.isArray(payload.fx)?payload.fx:[])){const pair=String(item.k||""),price=Number(item.v);if(!pair||!(price>0))continue;const previous=Number(realtime.lastFx[pair])||price,list=realtime.fx[pair]||(realtime.fx[pair]=[]),last=list[list.length-1],bar={t:second,o:previous,h:Math.max(previous,price),l:Math.min(previous,price),c:price,v:0};if(last&&last.t===second){last.h=Math.max(last.h,bar.h);last.l=Math.min(last.l,bar.l);last.c=price}else appendLiveBar(list,bar);realtime.lastFx[pair]=price;const fx=S.fx.find(row=>row.k===pair);if(fx)fx.v=price}
- if(payload.average!==null&&Number(payload.average)>0){const average=Number(payload.average),previous=realtime.average.length?realtime.average[realtime.average.length-1].c:average,volumes=Object.values(trades).flat().reduce((sum,item)=>sum+Math.max(0,Number(item.v)||0),0),last=realtime.average[realtime.average.length-1],bar={t:second,o:previous,h:Math.max(previous,average),l:Math.min(previous,average),c:average,v:volumes};if(last&&last.t===second){last.h=Math.max(last.h,bar.h);last.l=Math.min(last.l,bar.l);last.c=average;last.v+=volumes}else appendLiveBar(realtime.average,bar)}
+ const serverTimestamp=Number(payload.timestamp);
+ if(serverTimestamp>0){marketServerTimeOffset=serverTimestamp-Date.now();marketServerTimeSynced=true;updateMarketClocks()}
+ const second=Math.floor(Number(payload.timestamp||Date.now())/1000)*1000;
+ if(second<realtime.lastSecond)return;
+ const trades=payload.trades&&typeof payload.trades==="object"?payload.trades:{};
+ const quoteRows=Array.isArray(payload.quotes)?payload.quotes:[];
+ // Persisted executions and WebSocket executions share one de-duplicated point list.
+ // The charts are built only from this list, so the same fill cannot inflate volume twice.
+ for(const [symbol,executions] of Object.entries(trades))appendMarketTradeHistory(symbol,executions);
+ for(const quote of quoteRows){
+  const symbol=String(quote.s||"").toUpperCase(),price=Number(quote.p);
+  if(!symbol||!(price>0))continue;
+  const company=S.cos.find(item=>item.s===symbol);
+  if(company)company.p=price;
+ }
+ for(const item of (Array.isArray(payload.fx)?payload.fx:[])){
+  const pair=String(item.k||""),price=Number(item.v);
+  if(!pair||!(price>0))continue;
+  const previous=Number(realtime.lastFx[pair])||price;
+  const list=realtime.fx[pair]||(realtime.fx[pair]=[]);
+  const last=list[list.length-1],bar={t:second,o:previous,h:Math.max(previous,price),l:Math.min(previous,price),c:price,v:0};
+  if(last&&last.t===second){last.h=Math.max(last.h,bar.h);last.l=Math.min(last.l,bar.l);last.c=price}
+  else appendLiveBar(list,bar);
+  realtime.lastFx[pair]=price;
+  const fx=S.fx.find(row=>row.k===pair);if(fx)fx.v=price;
+ }
  realtime.lastSecond=Math.max(realtime.lastSecond,second);updTape();
- if(tab==='home'){if($('hk'))$('hk').innerHTML=homeKpi();if($('hm'))$('hm').innerHTML=homeMov();if($('hl'))$('hl').innerHTML=mrows(S.cos);if($('hc'))$('hc').textContent=realtime.connected?'LIVE・1秒更新':'再接続中';drawIx()}
- else if(tab==='market'){const company=cur();if(company){if($('hp'))$('hp').innerHTML=mHead(company);if($('st'))$('st').innerHTML=mStats(company);if($('ml'))$('ml').innerHTML=mrows(S.cos);drawMain();est()}}
- else if(tab==='fxtrade')fxUpd();else if(tab==='fxmkt'||tab==='fx')render();
+ if(tab==="home"){
+  if($("hk"))$("hk").innerHTML=homeKpi();
+  if($("hm"))$("hm").innerHTML=homeMov();
+  if($("hl"))$("hl").innerHTML=mrows(S.cos);
+  if($("hc"))$("hc").textContent=realtime.connected?"LIVE・1秒更新":"再接続中";
+  drawIx();
+ }else if(tab==="market"){
+  const company=cur();
+  if(company){if($("hp"))$("hp").innerHTML=mHead(company);if($("st"))$("st").innerHTML=mStats(company);if($("ml"))$("ml").innerHTML=mrows(S.cos);drawMain();est()}
+ }else if(tab==="fxtrade")fxUpd();
+ else if(tab==="fxmkt"||tab==="fx")render();
 }
 function connectMarketRealtime(){if(realtime.socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(realtime.socket.readyState))return;const scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/kuro-market/realtime');realtime.socket=socket;socket.addEventListener('open',()=>{realtime.connected=true;realtime.retry=1000;updateMarketClocks();if($('hc'))$('hc').textContent='LIVE・1秒更新';syncServerMarketState(false)});socket.addEventListener('message',event=>{try{onMarketRealtime(JSON.parse(event.data))}catch(error){console.warn('KURO MARKET realtime message invalid',error)}});socket.addEventListener('close',()=>{realtime.connected=false;realtime.socket=null;updateMarketClocks();if($('hc'))$('hc').textContent='再接続中';if(!realtime.retryTimer){realtime.retryTimer=setTimeout(()=>{realtime.retryTimer=null;connectMarketRealtime()},realtime.retry);realtime.retry=Math.min(15000,realtime.retry*1.8)}});socket.addEventListener('error',()=>{try{socket.close()}catch(_){}})}
 
