@@ -583,6 +583,7 @@ ops(){return`<div class="grid g2"><div class="card"><h2>株価ショック（一
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="sk_o">前日終値も同じ比率で動かす（値幅制限を回避）</label>
  <button class="btn mt" onclick="shock()">確認へ進む</button><p class="note">チェックなしの場合、前日終値±${LIMIT*100}%の範囲に収まるよう制限されます。</p></div></div>
  <div class="card"><h2>日次リセット（寄り付き）</h2><div class="body"><div class="frm">${field('対象','<select id="rs_t">'+coOpts(1)+'</select>')}</div><button class="btn mt" onclick="resetDay()">確認へ進む</button><p class="note">現在の株価を新しい前日終値にし、騰落率を0%に戻します。高値・安値・出来高もリセットされます。</p></div></div>
+ <div class="card"><h2>始値・終値の板寄せ（オークション）</h2><div class="body"><div class="frm">${field('対象銘柄','<select id="ca_t"><option value="">全銘柄</option>'+coOpts()+'</select>')}</div><button class="btn b mt" onclick="runCallAuction()">板寄せを実行</button><p class="note">買い・売り注文を集約し、成立可能数量が最大になる単一価格で約定します。初値未成立のIPOも、この方式で初値を決定します。実行時点の未約定注文が対象です。</p></div></div>
  <div class="card"><h2>株価の値動きデータを初期化</h2><div class="body"><p class="note" style="margin:0 0 12px">全銘柄の株価・始値・前日終値・高値・安値と値動き履歴を消去します。出来高を0にし、発行済株式数も未設定に戻します。銘柄名・コード・業種・企業情報・市場設定・実レートの為替データは保持されます。</p><button class="btn r" onclick="resetStockPrices()">全銘柄の値動きをリセット</button></div></div>
  <div class="card"><h2>株式分割</h2><div class="body"><div class="frm">${field('銘柄','<select id="sp_t">'+coOpts()+'</select>')}${field('分割倍率（2＝1株を2株に）','<input id="sp_n" type="number" min="2" step="1" placeholder="例 2">')}</div><button class="btn mt" onclick="split()">確認へ進む</button><p class="note">株価・前日終値は1/倍率、発行済株式数・保有数量・注文数量は倍率倍になります。時価総額と評価額は変わりません。</p></div></div>
  <div class="card"><h2>増資（新株の発行）</h2><div class="body"><div class="frm">${field('銘柄','<select id="cp_t">'+coOpts()+'</select>')}${field('新規発行株数','<input id="cp_v" type="number" min="1" step="1" placeholder="例 100000">')}${field('新株の募集価格 (KCO)','<input id="cp_p" type="number" min="0.01" step="0.01" placeholder="未入力なら現在値">')}</div><button class="btn mt" onclick="capital()">確認へ進む</button><p class="note">新株は募集価格で販売され、買い手が購入した時点で会社資金に入金されます。発行しただけでは株価は変わりません。既存株主の持分割合は希薄化します。</p></div></div>
@@ -832,6 +833,23 @@ function resetStockPrices(){
   '銘柄名・コード・業種・会社情報・市場設定・実レートの為替データは残します。',
   'リセット後に自動で株価は生成されません。管理者が初値と発行済株式数を設定するまで売買できません。'
  ]},()=>{void runMarketAdminAction('reset_stock_prices',{},'全銘柄の株価変動データを初期化しました')});
+}
+function runCallAuction(){
+ const symbol=val('ca_t')||'';
+ const target=symbol?S.cos.filter(company=>company.s===symbol):S.cos;
+ if(!target.length)return toast('対象の銘柄がありません',1);
+ const label=symbol?target[0].n+'（'+symbol+'）':'全銘柄 '+target.length+'社';
+ go({
+  title:'板寄せ方式で価格を決定します',
+  ok:'板寄せを実行',
+  lines:[
+   '対象：'+label,
+   '現在の買い注文・売り注文を集約し、約定可能数量が最大となる価格を計算します。',
+   '価格優先・時間優先を適用し、同一ユーザー同士の約定を防止します。',
+   '初値未成立の銘柄は、この約定価格が初値になります。',
+   '既存注文・残高・保有株式を確認して、全件をまとめて保存します。'
+  ]
+ },()=>{void runMarketAdminAction('run_call_auction',symbol?{symbol}:{},'板寄せ処理を実行しました')});
 }
 function split(){
  const t=val('sp_t'),n=Math.floor(inp('sp_n')),c=S.cos.find(x=>x.s===t);
