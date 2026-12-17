@@ -435,8 +435,6 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
       if (order?.sym !== symbol || order?.side !== (side === "buy" ? "sell" : "buy") ||
           !(Number(order?.lp) > 0) || !(Number(order?.q) > 0)) continue;
       const limitPrice = Number(order.lp);
-      const permittedPrice = clampPrice(company, limitPrice);
-      if (Math.abs(permittedPrice - limitPrice) > 0.0100001) continue;
       participants.set(id, participant);
       orders.push({
         participant, order, index, price: limitPrice,
@@ -588,12 +586,9 @@ async function executePendingOrders(db, sharedRow) {
 
         const maker = ask.time <= bid.time ? ask : bid;
         const rawPrice = maker.price;
-        const quoteExists = Number(company.p) > 0 && Number(company.o) > 0;
-        const fillPrice = quoteExists
-          ? Math.round(clampPrice(company, rawPrice) * 100) / 100
-          : Math.round(rawPrice * 100) / 100;
-        // Legacy orders outside today's price band are not executed at a different
-        // price from their limit. They remain visible until cancelled or amended.
+        // A limit-order execution must print at the maker's actual limit price.
+        // Daily quote movement limits do not cap the price entered on the order book.
+        const fillPrice = Math.round(rawPrice * 100) / 100;
         if (!(fillPrice > 0) || fillPrice > bid.price + 1e-8 || fillPrice < ask.price - 1e-8) break;
 
         const affordable = Math.floor(
@@ -878,10 +873,9 @@ function recordStockExecution(state, symbol, quantity, price, timestamp = Date.n
   const q = Math.max(0, Math.floor(Number(quantity) || 0));
   const rawPrice = Number(price);
   if (!company || !(q > 0) || !(rawPrice > 0) || !Number.isFinite(rawPrice)) return null;
-  const hadQuote = Number(company.p) > 0 && Number(company.o) > 0;
-  const executedPrice = hadQuote
-    ? Math.round(clampPrice(company, rawPrice) * 100) / 100
-    : Math.round(rawPrice * 100) / 100;
+  // This function records completed trades, including limit-order fills.
+  // Preserve the actual execution price instead of applying the quote-movement band.
+  const executedPrice = Math.round(rawPrice * 100) / 100;
   company.p = executedPrice;
   if (!hadQuote) {
     // The first actual execution is the opening/reference price, not an admin input.
@@ -3315,7 +3309,10 @@ export async function handleKuroMarketRequest(request, env) {
         const price = isPrimaryPurchase
           ? Number(issueLot?.price)
           : action === "place_limit_order" ? Number(body.limitPrice) : Number(company.p);
-        if (!(price > 0) || !Number.isFinite(price)) throw Object.assign(new Error(isPrimaryPurchase ? "購入できる新株が見つかりません。画面を再読み込みしてください。" : "価格を確認してください。"), { status: 400 });
+        if (!(price > 0) || !Number.isFinite(price) ||
+            (action === "place_limit_order" && (!Number.isFinite(price * q) || !Number.isFinite(price * 100)))) {
+          throw Object.assign(new Error(isPrimaryPurchase ? "購入できる新株が見つかりません。画面を再読み込みしてください。" : "価格を確認してください。"), { status: 400 });
+        }
         const availableShares = Math.max(0, Math.floor(Number(company.sh) - heldShares - Number(corp?.treasury || 0)));
         if (isPrimaryPurchase) {
           if (state.halt) throw Object.assign(new Error("現在、取引は停止されています。"), { status: 423 });
@@ -3325,12 +3322,6 @@ export async function handleKuroMarketRequest(request, env) {
           sharedMarketChanged = true;
         } else if (action === "place_limit_order") {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため注文できません。"), { status: 423 });
-          if (Number(company.p) > 0 && Number(company.o) > 0) {
-            const permitted = clampPrice(company, price);
-            if (Math.abs(permitted - price) > 0.0100001) {
-              throw Object.assign(new Error("指値価格が本日の値幅制限を超えています。"), { status: 400 });
-            }
-          }
           const duplicate = account.ord.find(order =>
             String(order?.sym || "").toUpperCase() === symbol &&
             String(order?.side || "").toLowerCase() === side
@@ -3385,14 +3376,9 @@ export async function handleKuroMarketRequest(request, env) {
         const price = Number(body.limitPrice);
         if (!company || !["buy", "sell"].includes(side) ||
             !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100000000 ||
-            !Number.isFinite(price) || price <= 0 || price > 1e12) {
+            !Number.isFinite(price) || price <= 0 ||
+            !Number.isFinite(price * quantity) || !Number.isFinite(price * 100)) {
           throw Object.assign(new Error("数量・指値価格を確認してください。"), { status: 400 });
-        }
-        if (Number(company.p) > 0 && Number(company.o) > 0) {
-          const permitted = clampPrice(company, price);
-          if (Math.abs(permitted - price) > 0.0100001) {
-            throw Object.assign(new Error("指値価格が本日の値幅制限を超えています。"), { status: 400 });
-          }
         }
         if (account.ord.some(item => item !== order &&
             String(item?.sym || "").toUpperCase() === symbol &&
