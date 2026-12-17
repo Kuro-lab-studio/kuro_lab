@@ -255,14 +255,17 @@ test("KURO COIN manual adjustment binds the exact number of ledger SQL parameter
     "coin ledger INSERT must bind exactly seven values in SQL order");
 });
 
-test("KURO Admin visible user-detail coin adjustment button handles direct clicks", () => {
+test("KURO Admin visible user-detail coin adjustment buttons are bound directly", () => {
   const page = read("admin/index.html");
   assert.ok(page.includes('type="button" id="opsUserPointSubmit"'));
   assert.ok(page.includes('type="button" id="opsUserXpSubmit"'));
-  assert.ok(page.includes('closest?.("#opsUserPointSubmit, #opsUserXpSubmit")'));
-  assert.ok(page.includes('submitOpsUserAdjustment(button.id==="opsUserPointSubmit"?"point":"xp",event);'));
-  assert.ok(page.includes('$("#opsUserPointForm").addEventListener("submit",e=>submitOpsUserAdjustment("point",e))'),
-    "keyboard form submission should remain available");
+  assert.ok(page.includes('$("#opsUserPointSubmit").addEventListener("click",e=>submitOpsUserAdjustment("point",e))'));
+  assert.ok(page.includes('$("#opsUserXpSubmit").addEventListener("click",e=>submitOpsUserAdjustment("xp",e))'));
+  assert.ok(page.includes('$("#opsUserPointForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input"))submitOpsUserAdjustment("point",e);})'));
+  assert.ok(page.includes('$("#opsUserXpForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input"))submitOpsUserAdjustment("xp",e);})'));
+  assert.doesNotMatch(page, /document\.addEventListener\("click",event=>\{[\s\S]*?opsUserPointSubmit/);
+  assert.ok(page.includes('if(!userId||!opsUserDetailData){status.textContent="対象ユーザーの詳細を読み込み中です。読み込み完了後にもう一度お試しください。";return;}'),
+    "missing user detail state must show a visible status instead of silently returning");
   assert.ok(page.includes('id="opsCoinAdjustSubmit" type="submit"'),
     "the unused legacy form should not receive the visible detail-button handler");
 });
