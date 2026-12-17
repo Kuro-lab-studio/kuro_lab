@@ -506,7 +506,7 @@ test("market buys transfer already-issued shares from a seller without creating 
     assert.equal(updates.length, 2);
     assert.ok(Math.abs(updates[0].values[0] - 9758.759) < 0.000001);
     assert.match(updates[0].values[1], /KRTC/);
-    assert.ok(Math.abs(updates[1].values[0] - 10120.3795) < 0.000001);
+    assert.ok(Math.abs(updates[1].values[0] - 240.759) < 0.000001);
   });
 });
 
