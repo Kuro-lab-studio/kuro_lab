@@ -6000,11 +6000,39 @@ export default {
     }
 
     if (url.pathname === "/api/kuro-d1/coin-summary") {
+      const authorization = request.headers.get("Authorization") || "";
+      if (!/^Bearer\\s+\\S+/i.test(authorization)) return json({ error: "unauthorized" }, 401);
       try {
-        return await handleKuroD1CoinSummary(request, env);
+        const upstream = await fetch(SUPABASE_URL + "/functions/v1/kuro-market-points", {
+          method: "POST",
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: authorization,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            Origin: "https://kurolab.cc.cd"
+          },
+          body: JSON.stringify({ action: "summary" }),
+          signal: AbortSignal.timeout(12000)
+        });
+        const payload = await upstream.json().catch(() => null);
+        if (!upstream.ok || !payload || payload.ok !== true ||
+            !Number.isSafeInteger(Number(payload.balance)) ||
+            !Array.isArray(payload.transactions)) {
+          const status = upstream.status >= 400 && upstream.status < 500 ? upstream.status : 503;
+          return json({ error: payload?.error || "point_summary_unavailable" }, status);
+        }
+        return json({
+          ok: true,
+          currency: "KC",
+          balance: Number(payload.balance),
+          updatedAt: payload.updatedAt || null,
+          transactions: payload.transactions,
+          source: "supabase"
+        });
       } catch (error) {
-        console.error("KURO D1 coin summary endpoint failed", error?.message || error);
-        return json({ error: "coin_summary_unavailable" }, 503);
+        console.error("KUROLAB Supabase point summary relay failed", error?.message || error);
+        return json({ error: "point_summary_unavailable" }, 503);
       }
     }
 

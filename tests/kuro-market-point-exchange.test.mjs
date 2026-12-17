@@ -38,3 +38,19 @@ test("point balance and ledger rows are RLS protected and exchange RPC is server
   assert.match(migration, /REVOKE ALL ON FUNCTION public\.kuro_market_apply_point_exchange/);
   assert.match(migration, /GRANT EXECUTE[\s\S]*TO service_role/);
 });
+
+test("legacy coin summary route proxies to the Supabase points summary", () => {
+  const worker = read("worker.js");
+  const start = worker.indexOf('if (url.pathname === "/api/kuro-d1/coin-summary")');
+  const end = worker.indexOf('if (url.pathname === "/api/kuro-d1/published-games")', start);
+  assert.ok(start >= 0 && end > start);
+  const block = worker.slice(start, end);
+  assert.ok(block.includes("/functions/v1/kuro-market-points"));
+  assert.doesNotMatch(block, /handleKuroD1CoinSummary/);
+});
+
+test("KuroGames my page loads the shared points from Supabase, not the D1 coin mirror", () => {
+  const page = read("games/mypage/index.html");
+  assert.match(page, /kuro-market-points/);
+  assert.equal(page.includes("/api/kuro-d1/coin-summary"), false);
+});

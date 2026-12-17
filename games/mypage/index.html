@@ -130,13 +130,13 @@ footer{border-top:1px solid var(--line);background:white;padding:20px 0;color:#8
 <div class="profile-copy"><div class="profile-name" id="myProfileName" data-kuro-profile-self role="button" tabindex="0" aria-label="自分の共通プロフィールを見る">KUROユーザー</div><div class="profile-meta" id="myProfileMeta">KURO共通アカウント</div><p class="profile-bio" id="myProfileBio">プロフィール紹介はまだ設定されていません。</p></div>
 <div class="profile-actions"><a class="action" href="/games/store/">ショップ・カスタマイズ</a><button class="action" type="button" data-kuro-profile-self>共通プロフィールを見る</button><a class="action" href="/account/">アカウント設定</a></div>
 </section>
-<section class="panel coin-summary" aria-label="KURO COIN残高">
+<section class="panel coin-summary" aria-label="KUROLABポイント残高">
  <div class="coin-summary-copy">
-  <div class="coin-summary-label">KURO LAB COMMON CURRENCY</div>
+  <div class="coin-summary-label">KUROLAB POINT BALANCE</div>
   <div class="coin-summary-value" id="myCoinBalance">— KC</div>
-  <div class="coin-summary-status" id="myCoinStatus">共通コイン残高を確認しています。</div>
+  <div class="coin-summary-status" id="myCoinStatus">共通ポイント残高を確認しています。</div>
  </div>
- <a class="coin-summary-action" href="/account/#accountCoinCard">残高・履歴を見る</a>
+ <a class="coin-summary-action" href="/account/points/">残高・履歴を見る</a>
 </section>
 <section class="section">
 <div class="section-title"><h2>ゲーム記録</h2><p id="recordsCount">0件</p></div>
@@ -350,28 +350,31 @@ async function loadCoinSummary(loadId,userId){
  try{
   var auth=await db.auth.getUser();
   if(auth.error||!auth.data||!auth.data.user||auth.data.user.id!==userId)return;
-  var data=null;
-  try{
-   var sessionResult=await db.auth.getSession();
-   var accessToken=sessionResult.data&&sessionResult.data.session&&sessionResult.data.session.access_token;
-   if(!accessToken)throw new Error("ログインセッションを取得できませんでした。");
-   var d1=await fetch("/api/kuro-d1/coin-summary",{method:"GET",credentials:"same-origin",cache:"no-store",headers:{accept:"application/json",Authorization:"Bearer "+accessToken}});
-   var payload=await d1.json().catch(function(){return null;});
-   if(!d1.ok||!payload||typeof payload.balance!=="number")throw new Error(payload&&payload.error||"Cloudflareから残高を取得できませんでした。");
-   data=payload;
-  }catch(d1Error){
-   console.warn("KURO D1 coin summary fallback:",d1Error);
-   var fallback=await db.functions.invoke("kurogames-online",{body:{action:"coin_summary"}});
-   if(fallback.error)throw fallback.error;
-   if(!fallback.data||fallback.data.error)throw new Error(fallback.data&&fallback.data.error||"KURO COINを取得できませんでした。");
-   data=fallback.data;
+  var sessionResult=await db.auth.getSession();
+  var accessToken=sessionResult.data&&sessionResult.data.session&&sessionResult.data.session.access_token;
+  if(!accessToken)throw new Error("ログインセッションを取得できませんでした。");
+  var result=await db.functions.invoke("kuro-market-points",{
+   body:{action:"summary"},
+   headers:{Authorization:"Bearer "+accessToken}
+  });
+  if(result.error){
+   console.warn("KUROLAB points summary failed; trying compatibility function",result.error);
+   result=await db.functions.invoke("kurogames-online",{
+    body:{action:"coin_summary"},
+    headers:{Authorization:"Bearer "+accessToken}
+   });
+  }
+  if(result.error)throw result.error;
+  var data=result.data;
+  if(!data||(!Number.isSafeInteger(Number(data.balance)))||Number(data.balance)<0){
+   throw new Error(data&&data.error||"Supabaseポイント情報を取得できませんでした。");
   }
   if(loadId!==loadToken)return;
-  $("myCoinBalance").textContent=Math.max(0,number(data.balance)).toLocaleString("ja-JP")+" KC";
-  $("myCoinStatus").textContent="KURO Lab全体で共通して使える残高です。";
+  $("myCoinBalance").textContent=Number(data.balance).toLocaleString("ja-JP")+" ポイント";
+  $("myCoinStatus").textContent="KUROLAB共通ポイント（Supabase管理）";
  }catch(error){
-  console.warn("KURO COIN summary unavailable:",error);
-  if(loadId===loadToken)$("myCoinStatus").textContent="コイン情報を取得できませんでした。";
+  console.warn("KUROLAB points summary unavailable:",error);
+  if(loadId===loadToken)$("myCoinStatus").textContent="ポイント情報を取得できませんでした。";
  }
 }
 function showError(error){
