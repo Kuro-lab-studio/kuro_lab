@@ -71,6 +71,44 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }
             return Array.from(totals, ([symbol, total]) => ({ symbol, total }));
           };
+          if (/FROM market_exchange_orders/i.test(sql)) {
+            const sourceRows = [...accounts];
+            if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
+            const orders = [];
+            for (const row of sourceRows) {
+              let accountOrders = [];
+              try { accountOrders = JSON.parse(row?.orders_json || "[]"); } catch (_) {}
+              for (const order of Array.isArray(accountOrders) ? accountOrders : []) {
+                const orderId = String(order?.id || "");
+                const symbol = String(order?.sym || "").trim().toUpperCase();
+                const side = String(order?.side || "").trim().toLowerCase();
+                const quantity = Math.floor(Number(order?.q));
+                const price = Number(order?.lp);
+                if (!orderId || !symbol || !["buy", "sell"].includes(side) ||
+                    !(quantity > 0) || !(price > 0)) continue;
+                orders.push({
+                  order_id: orderId, user_id: row.user_id, symbol, side,
+                  quantity, limit_price: price,
+                  created_at_ms: Number(order?.createdAtMs) || 0
+                });
+              }
+            }
+            if (/GROUP BY/i.test(sql)) {
+              const levels = new Map();
+              for (const order of orders) {
+                const key = [order.symbol, order.side, order.limit_price].join("|");
+                const current = levels.get(key) || {
+                  symbol: order.symbol, side: order.side, price: order.limit_price,
+                  quantity: 0, order_count: 0
+                };
+                current.quantity += order.quantity;
+                current.order_count++;
+                levels.set(key, current);
+              }
+              return { results: Array.from(levels.values()) };
+            }
+            return { results: orders };
+          }
           if (/json_each\(CASE WHEN json_valid\(account\.orders_json\)/i.test(sql)) {
             const sourceRows = [...accounts];
             if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
