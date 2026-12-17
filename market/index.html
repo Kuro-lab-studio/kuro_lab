@@ -285,7 +285,10 @@ async function marketTradeAction(payload){
   buildTape();
  }
  save();
- return{account:data.account,state:data.state||null};
+ if(data.marketExecution?.filledQuantity>0&&typeof loadRecentMarketTrades==="function"){
+  void loadRecentMarketTrades(cur()?.s);
+ }
+ return{account:data.account,state:data.state||null,marketExecution:data.marketExecution||null};
 }
 
 let exchangeDirection='kc_to_kco',exchangeBusy=false,exchangeRequestId=null,exchangeLoadSequence=0;
@@ -620,9 +623,10 @@ function mShares(c){
   <div><small>未配分株式</small><b>${total(inv.unallocatedShares)}</b></div>
  </div>`
 }
-function mStats(c){const w=candles(c.s,'1年',c.p,c.o),quoted=Number(c.p)>0,hi=w.length?Math.max(...w.map(k=>k.h)):null,lo=w.length?Math.min(...w.map(k=>k.l)):null,inventory=S.shareInventory?.[c.s]||null;
- const traded=Number(c.vol)>0;
- const it=[['始値',f(c.op)],['高値',f(c.h)],['安値',f(c.l)],['前日終値',f(c.o)],['出来高',f(c.vol,0)+' 株'],['売買代金',traded&&quoted?f(c.vol*(c.p+c.op)/2,0)+' KCO':'—'],
+function mStats(c){const w=candles(c.s,'1年',c.p,c.o),quoted=Number(c.p)>0,hi=w.length?Math.max(...w.map(k=>k.h)):null,lo=w.length?Math.min(...w.map(k=>k.l)):null;
+ const traded=Number(c.vol)>0,turnover=Number(c.turnover)||0,vwap=Number(c.vwap)||0;
+ const book=S.orderBook?.[c.s]||{},bestAsk=Array.isArray(book.asks)&&book.asks.length?Math.min(...book.asks.map(item=>Number(item.price)||Infinity)):null,bestBid=Array.isArray(book.bids)&&book.bids.length?Math.max(...book.bids.map(item=>Number(item.price)||0)):null;
+ const it=[['始値',f(c.op)],['高値',f(c.h)],['安値',f(c.l)],['前日終値',f(c.o)],['最良売気配',bestAsk?f(bestAsk)+' KCO':'—'],['最良買気配',bestBid?f(bestBid)+' KCO':'—'],['出来高',f(c.vol,0)+' 株'],['売買代金',traded&&turnover>0?f(turnover,0)+' KCO':'—'],['VWAP',vwap>0?f(vwap)+' KCO':'—'],
   ['時価総額',quoted&&Number(c.sh)>0?f(c.p*c.sh/1e6,1)+' 百万KCO':'—'],['発行済株式数',Number(c.sh)>0?f(c.sh,0)+' 株':'—'],
 ['年初来高値',hi===null?'—':f(hi)],['年初来安値',lo===null?'—':f(lo)],['PER（予想）','—'],['配当利回り','—']];
  return it.map(([a,b])=>`<div><small>${a}</small><span class="num">${b}</span></div>`).join('')}
@@ -723,7 +727,8 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
  </div>
  </div></div>
  <div class="card"><h2>株式の残数・流通状況</h2><div id="si">${mShares(c)}</div></div>
- <div class="card"><h2>板情報（未約定注文）</h2><div id="bd">${mBoard(c)}</div></div></div></div>
+ <div class="card"><h2>板情報（未約定注文）</h2><div id="bd">${mBoard(c)}</div></div>
+ <div class="card"><h2>歩み値（最近の約定）</h2><div class="scroll"><table><thead><tr><th>時刻</th><th>約定価格</th><th>数量</th><th>売買代金</th><th>方式</th></tr></thead><tbody id="marketRecentTrades"><tr><td colspan="5" class="note">約定履歴を読み込んでいます…</td></tr></tbody></table></div></div></div></div>
  <div class="card" style="margin-top:16px"><h2>銘柄情報</h2><div class="stats" id="st">${mStats(c)}</div></div>
  ${S.corp?.[c.s]?.aiManagement?.initialized
  ? '<div class="card" style="margin-top:16px"><h2>企業業績（AI経営シミュレーション） <span class="tag">'+esc(S.corp[c.s].aiManagement.status||'稼働状況')+'</span></h2>'+
@@ -830,8 +835,31 @@ function notice(){const e=$('nt');if(!e)return;e.textContent='';
  const add=(t,bg)=>{const d=document.createElement('div');d.textContent=t;d.style.cssText='background:'+bg+';color:#fff;padding:8px 16px;text-align:center;font-size:13px;font-weight:700';e.appendChild(d)};
  if(S.halt)add('現在、市場は取引停止中です（売買・株価変動は停止しています）','#d4303f');
  if(S.notice&&S.notice.text)add(S.notice.text,S.notice.lv==='warn'?'#b5862a':'#0c2b4b')}
+let marketRecentTradeRequest=0;
+async function loadRecentMarketTrades(symbol){
+ const target=String(symbol||'').trim().toUpperCase(),requestId=++marketRecentTradeRequest;
+ const body=$('marketRecentTrades');
+ if(!body||!target)return;
+ try{
+  const response=await fetch('/api/kuro-market/trades?symbol='+encodeURIComponent(target)+'&limit=30',{
+   credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}
+  });
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data?.ok)throw new Error(data?.error||'約定履歴を取得できませんでした');
+  if(requestId!==marketRecentTradeRequest||tab!=='market'||cur()?.s!==target)return;
+  const rows=Array.isArray(data.trades)?data.trades:[];
+  body.innerHTML=rows.length?rows.map(item=>{
+   const time=item.executed_at?new Date(item.executed_at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+   const mechanism=item.mechanism==='auction'?'板寄せ':item.mechanism==='market'?'成行': '連続売買';
+   return '<tr><td>'+esc(time)+'</td><td class="num">'+f(item.price)+' KCO</td><td class="num">'+f(item.quantity,0)+' 株</td><td class="num">'+f(item.notional,0)+' KCO</td><td>'+mechanism+'</td></tr>';
+  }).join(''):'<tr><td colspan="5" class="note" style="text-align:center;padding:18px">約定履歴はありません。</td></tr>';
+ }catch(error){
+  if(requestId===marketRecentTradeRequest&&body)body.innerHTML='<tr><td colspan="5" class="note">約定履歴を取得できませんでした。</td></tr>';
+  console.warn('KURO MARKET execution history failed:',error);
+ }
+}
 function render(){notice();chrome();$('view').innerHTML=views[tab]();$('cash').textContent=f(S.cash)+' KCO';if(tab==='home'){renderMarketNews(marketNewsItems);loadMarketNews()}if(tab==='exchange')loadExchangeView();
- if(tab==='home')drawIx();if(tab==='fxtrade')drawFx();if(tab==='market'){drawMain();otc()}}
+ if(tab==='home')drawIx();if(tab==='fxtrade')drawFx();if(tab==='market'){drawMain();otc();void loadRecentMarketTrades(cur()?.s)}}
 function refresh(){$('cash').textContent=f(S.cash)+' KCO';updTape();
  if(tab==='home'){$('hk').innerHTML=homeKpi();$('hm').innerHTML=homeMov();$('hl').innerHTML=mrows(S.cos);$('hc').textContent=idxData(ixr).length?'実際の約定データ':'約定データ待ち';drawIx()}
  else if(tab==='market'){const c=cur();if(!c)return;$('hp').innerHTML=mHead(c);$('bd').innerHTML=mBoard(c);$('si').innerHTML=mShares(c);$('st').innerHTML=mStats(c);$('hd').innerHTML=holdTxt(c);$('ml').innerHTML=mrows(S.cos);drawMain();est()}
