@@ -30,7 +30,7 @@ function parseJson(value, fallback) {
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
 import {
-  calculateCallAuction, isValidTickPrice, dailyPriceLimitBand, specialQuoteUpdateWidth
+  calculateCallAuction, isValidTickPrice, normalizePriceToTick, dailyPriceLimitBand, specialQuoteUpdateWidth
 } from "./market-exchange-engine.js";
 import { getMarketExchangeSession, getScheduledMarketAuctionEvent } from "./market-exchange-session.js";
 import { MARKET_TURSO_SYSTEM_SCHEMA } from "./market-turso-schema.js";
@@ -529,6 +529,7 @@ async function maybeTick(db, row) {
 }
 async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, side, symbol, quantity) {
   const company = state.cos.find(item => item.s === symbol);
+  if (company?.tradingHalt) throw Object.assign(new Error("この銘柄は売買停止中です。再開板寄せの成立後に取引できます。"), { status: 423 });
   if (!company || !(Number(company.p) > 0) || !(Number(company.o) > 0)) {
     throw Object.assign(new Error("初値が未成立のため成行注文は利用できません。指値注文を利用してください。"), { status: 409 });
   }
@@ -712,13 +713,15 @@ async function executePendingOrders(db, sharedRow) {
   if (!entries.length) return sharedRow;
 
   let executed = false;
+  let marketStateChanged = false;
   const tradeLedgerOperations = [];
   const symbols = [...new Set(entries.map(item => item.symbol))];
   for (const symbol of symbols) {
     const company = state.cos.find(item => item.s === symbol);
     // Unquoted IPOs must discover their first price through a call auction,
     // never through a maker-price continuous match.
-    if (!company || !(Number(company.sh) > 0) || !(Number(company.p) > 0) || !(Number(company.o) > 0)) continue;
+    if (!company || company.tradingHalt || !(Number(company.sh) > 0) ||
+        !(Number(company.p) > 0) || !(Number(company.o) > 0)) continue;
     const bids = entries.filter(item => item.symbol === symbol && item.side === "buy")
       .sort((a, b) => b.price - a.price || a.time - b.time || a.index - b.index);
     const asks = entries.filter(item => item.symbol === symbol && item.side === "sell")
@@ -749,6 +752,10 @@ async function executePendingOrders(db, sharedRow) {
         // Legacy orders outside today's price band are not executed at a different
         // price from their limit. They remain visible until cancelled or amended.
         if (!(fillPrice > 0) || fillPrice > bid.price + 1e-8 || fillPrice < ask.price - 1e-8) break;
+        if (setContinuousSpecialQuote(company, fillPrice, Date.now())) {
+          marketStateChanged = true;
+          break;
+        }
 
         const bidAccount = bid.participant.account;
         const reservedOtherCash = (Array.isArray(bidAccount.ord) ? bidAccount.ord : []).reduce((sum, order) => {
@@ -794,6 +801,10 @@ async function executePendingOrders(db, sharedRow) {
         bid.order.q = bid.remaining;
         ask.order.q = ask.remaining;
         recordStockExecution(state, symbol, quantity, fillPrice);
+        if (company.specialQuote) {
+          company.specialQuote = null;
+          marketStateChanged = true;
+        }
         tradeLedgerOperations.push(await prepareMarketExchangeTrade(db, {
           symbol,
           buyerId: bid.userId,
@@ -821,7 +832,7 @@ async function executePendingOrders(db, sharedRow) {
   }
 
   const changedParticipants = participants.filter(item => item.changed);
-  if (!changedParticipants.length) return sharedRow;
+  if (!changedParticipants.length && !marketStateChanged) return sharedRow;
   const now = new Date().toISOString();
   const accountUpdates = [];
   for (const item of changedParticipants) {
@@ -834,16 +845,78 @@ async function executePendingOrders(db, sharedRow) {
 
   // Order removals caused by fills and the resulting quote/volume print are committed
   // with the account balances in one transaction.
-  if (executed) {
+  if (executed || marketStateChanged) {
     const sharedUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
     ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
     await guardedBatch(db, [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations]);
-  } else {
-    await guardedBatch(db, accountUpdates);
+    return await getSharedRow(db);
   }
-  return executed ? await getSharedRow(db) : sharedRow;
+  if (accountUpdates.length) await guardedBatch(db, accountUpdates);
+  return sharedRow;
 }
+function setContinuousSpecialQuote(company, targetPrice, nowMs = Date.now()) {
+  const currentPrice = Number(company?.p);
+  const target = Number(targetPrice);
+  if (!(currentPrice > 0) || !(target > 0) || !Number.isFinite(target)) return false;
+  const existing = company.specialQuote;
+  if (existing && Number(existing.price) > 0) {
+    const beyond = existing.side === "buy"
+      ? target > Number(existing.price) + 1e-8
+      : target < Number(existing.price) - 1e-8;
+    return beyond;
+  }
+  const width = specialQuoteUpdateWidth(currentPrice);
+  if (Math.abs(target - currentPrice) <= width + 1e-8) return false;
+  const side = target > currentPrice ? "buy" : "sell";
+  const rawQuotePrice = currentPrice + (side === "buy" ? width : -width);
+  const quotePrice = normalizePriceToTick(clampPrice(company, rawQuotePrice), company.tickClass);
+  if (!(quotePrice > 0) || Math.abs(quotePrice - currentPrice) < 1e-8) return false;
+  company.specialQuote = {
+    side,
+    price: quotePrice,
+    startedAt: nowMs,
+    updatedAt: nowMs,
+    nextUpdateAt: nowMs + 3 * 60 * 1000,
+    updateCount: 0
+  };
+  return true;
+}
+
+async function refreshExpiredSpecialQuotes(db, scheduledAt = Date.now()) {
+  const sharedRow = await ensureSharedState(db);
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+  let updated = 0;
+  for (const company of state.cos) {
+    const quote = company.specialQuote;
+    if (!quote || !(Number(quote.nextUpdateAt) > 0) || scheduledAt < Number(quote.nextUpdateAt)) continue;
+    const width = specialQuoteUpdateWidth(Number(quote.price) || Number(company.p));
+    const direction = quote.side === "sell" ? -1 : 1;
+    const candidate = Number(quote.price) + direction * width;
+    const nextPrice = normalizePriceToTick(clampPrice(company, candidate), company.tickClass);
+    if (!(nextPrice > 0) || Math.abs(nextPrice - Number(quote.price)) < 1e-8) {
+      quote.nextUpdateAt = 0;
+      quote.atPriceLimit = true;
+    } else {
+      quote.price = nextPrice;
+      quote.updatedAt = scheduledAt;
+      quote.nextUpdateAt = scheduledAt + 3 * 60 * 1000;
+      quote.updateCount = Math.max(0, Number(quote.updateCount) || 0) + 1;
+    }
+    updated++;
+  }
+  if (!updated) return { updated: 0, sharedRow };
+  const now = new Date(scheduledAt).toISOString();
+  const save = await db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL " +
+    "WHERE id=1 AND version=?"
+  ).bind(JSON.stringify(state), scheduledAt, now, Number(sharedRow.version)).run();
+  if (Number(save?.meta?.changes || 0) !== 1) {
+    return { updated: 0, conflict: true, sharedRow: await getSharedRow(db) };
+  }
+  return { updated, sharedRow: await getSharedRow(db) };
+}
+
 function scheduledAuctionCompletionOperation(db, scheduledRun, result, completedAt) {
   if (!scheduledRun?.eventKey) return null;
   return db.prepare(
