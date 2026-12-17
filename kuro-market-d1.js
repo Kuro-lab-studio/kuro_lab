@@ -1731,16 +1731,15 @@ function validateCompanyState(next, current, symbol) {
   }
   const site = corp.site;
   if (site !== undefined) {
-    const sections = site && typeof site === "object" && !Array.isArray(site) ? site.sections : null;
-    const allowedSections = ["company", "policy", "business", "ir", "market", "performance"];
+    const imageUrl = String(site?.heroImageUrl || "");
     if (!site || typeof site !== "object" || Array.isArray(site) ||
-        typeof site.published !== "boolean" ||
-        typeof site.title !== "string" || site.title.length > 80 ||
-        typeof site.tagline !== "string" || site.tagline.length > 160 ||
-        !sections || typeof sections !== "object" || Array.isArray(sections) ||
-        allowedSections.some(key => typeof sections[key] !== "boolean") ||
+        (site.heroImageUrl !== undefined && (
+          typeof site.heroImageUrl !== "string" ||
+          imageUrl.length > 1200 ||
+          (imageUrl !== "" && !/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl))
+        )) ||
         (site.updatedAt !== undefined && (typeof site.updatedAt !== "string" || site.updatedAt.length > 40))) {
-      throw Object.assign(new Error("企業公式サイトの公開設定が正しくありません。"), { status: 400 });
+      throw Object.assign(new Error("企業公式サイトのTOP画像設定が正しくありません。"), { status: 400 });
     }
   }
   const info = corp.info || {}, policy = corp.policy || {};
@@ -1874,6 +1873,53 @@ function validateCompanyState(next, current, symbol) {
     }
   }
 }
+async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin) {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  const imageTypes = new Map([
+    ["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"], ["image/avif", "avif"]
+  ]);
+  if (!imageTypes.has(contentType)) throw Object.assign(new Error("TOP画像はJPEG・PNG・WebP・AVIFに対応しています。"), { status: 415 });
+  const length = Number(request.headers.get("Content-Length") || 0);
+  if (length > 8 * 1024 * 1024) throw Object.assign(new Error("TOP画像は8MB以下にしてください。"), { status: 413 });
+  const bytes = await request.arrayBuffer();
+  if (!bytes.byteLength) throw Object.assign(new Error("画像ファイルが空です。"), { status: 400 });
+  if (bytes.byteLength > 8 * 1024 * 1024) throw Object.assign(new Error("TOP画像は8MB以下にしてください。"), { status: 413 });
+
+  const url = new URL(request.url);
+  const symbol = String(url.searchParams.get("symbol") || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,6}$/.test(symbol)) throw Object.assign(new Error("企業コードが正しくありません。"), { status: 400 });
+  const auth = await requireMarketCompanyManager(request, env);
+  await verifyCompanySession(env, auth.user, symbol, request.headers.get("X-KURO-Company-Session") || "");
+  const shared = await ensureSharedState(db);
+  const state = normalizeMarketState(parseJson(shared?.state_json, {}));
+  if (!state.cos.some(item => item.s === symbol)) throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
+
+  const cloudName = String(env?.CLOUDINARY_CLOUD_NAME || "").trim();
+  const uploadPreset = String(env?.CLOUDINARY_UPLOAD_PRESET || "").trim();
+  if (!cloudName || !uploadPreset) throw Object.assign(new Error("画像保存サービスの設定が完了していません。"), { status: 503 });
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-top." + imageTypes.get(contentType));
+  form.append("upload_preset", uploadPreset);
+  form.append("folder", "kuro-market/company-sites/" + symbol);
+  form.append("tags", "kuro_market_company_site");
+  form.append("context", "app=kuro-market|asset=company-site-top|symbol=" + symbol);
+  let response;
+  try {
+    response = await fetch("https://api.cloudinary.com/v1_1/" + encodeURIComponent(cloudName) + "/image/upload", {
+      method: "POST", body: form, signal: AbortSignal.timeout(20000)
+    });
+  } catch (_) {
+    throw Object.assign(new Error("画像保存サービスに接続できませんでした。"), { status: 502 });
+  }
+  const result = await response.json().catch(() => null);
+  const imageUrl = String(result?.secure_url || "");
+  if (!response.ok || !/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl)) {
+    throw Object.assign(new Error("TOP画像を保存できませんでした。"), { status: 502 });
+  }
+  return json({ ok: true, url: imageUrl }, 200, origin);
+}
+
 async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const url = new URL(request.url);
   let body = {};
@@ -4058,6 +4104,9 @@ export async function handleKuroMarketRequest(request, env) {
   try {
     if (url.pathname === "/api/kuro-market/exchange") {
       return await handleMarketExchangeRequest(request, env, db, origin);
+    }
+    if (url.pathname === "/api/kuro-market/company-site-image") {
+      return await handleKuroMarketCompanySiteImageRequest(request, env, db, origin);
     }
     if (url.pathname === "/api/kuro-market/company") {
       if (request.method === "POST" && origin && !ALLOWED_ORIGINS.has(origin)) return json({ error: "Origin not allowed" }, 403, origin);
