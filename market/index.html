@@ -683,7 +683,7 @@ function homeMov(){const all=tradedCompanies(),L=[...all].filter(c=>pct(c)!==nul
  return`<div class="sub">値上がり率上位</div>${L.slice(-3).reverse().map(row).join('')||'<div class="note">該当なし</div>'}<div class="sub">値下がり率上位</div>${L.slice(0,3).map(row).join('')||'<div class="note">該当なし</div>'}
  <div class="sub">上昇 <b class="up">${u}</b> ／ 下落 <b class="down">${dn}</b> ／ 変わらず ${L.length-u-dn}</div>`}
 function mHead(c){const change=pct(c);if(!(Number(c.p)>0))return'<div class="num" style="font-size:22px;color:var(--sub)">初値未設定 —</div>';return`<div class="num" style="font-size:30px">${f(c.p)} <small style="font-size:14px;color:var(--sub)">KCO</small><span class="${cls(change)}" style="font-size:16px;margin-left:10px">${change===null?'':`${arw(change)} ${sg(Number(c.p)-Number(c.o))}（${sg(change)}%）`}</span></div>`}
-/* Render the shared public depth snapshot without exposing individual order owners. */
+/* Render price-aggregated public depth; keep executions in a separate tape. */
 function mBoard(c){
  const book=S.orderBook?.[c.s]||{};
  const levelList=value=>(Array.isArray(value)?value:[]).map(item=>({
