@@ -78,6 +78,9 @@ td .nm{font-weight:700}td .sec{display:block;font-size:12px;color:var(--sub);fon
 .dot{display:inline-block;width:10px;height:3px;margin:0 4px 3px 10px;vertical-align:middle}
 canvas{width:100%;display:block;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
 .chart-orderbook{border-top:1px solid var(--line);margin-top:2px;min-width:0}
+.market-orderbook-wide{margin-top:16px;border-top:0;overflow:hidden}
+.market-orderbook-wide>h2{padding:12px 16px;border-bottom:1px solid var(--line)}
+.market-orderbook-wide>#bd,.market-orderbook-wide>#trd{min-width:0}
 .chart-orderbook>h2{margin:0;padding:12px 16px;font-size:14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
 .chart-orderbook #bd{min-width:0}
 @media(max-width:520px){.chart-orderbook>h2{padding:10px 12px}.chart-orderbook .board td{padding:5px 8px;font-size:12px}}
@@ -851,8 +854,6 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
  return`<div class="grid g2"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
  <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas></div>
- <div class="chart-orderbook"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
- <div class="chart-orderbook"><h2>約定履歴 <small>実際に成立した取引</small></h2><div id="trd">${mTradeHistory(c)}</div></div>
  ${hintTxt}</div>
  <div class="grid" style="align-content:start"><div class="card order"><h2>株式の購入・売却</h2><div class="body">
  <div class="tabs buy-kind" role="group" aria-label="株式の購入方法">
@@ -883,6 +884,8 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
  </div>
  </div></div>
  <div class="card"><h2>株式の残数・流通状況</h2><div id="si">${mShares(c)}</div></div></div></div>
+ <div class="card chart-orderbook market-orderbook-wide"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
+ <div class="card chart-orderbook market-orderbook-wide"><h2>約定履歴 <small>実際に成立した取引</small></h2><div id="trd">${mTradeHistory(c)}</div></div>
  <div class="card" style="margin-top:16px"><h2>銘柄情報</h2><div class="stats" id="st">${mStats(c)}</div></div>
  ${S.corp?.[c.s]?.aiManagement?.initialized
  ? '<div class="card" style="margin-top:16px"><h2>企業業績（AI経営シミュレーション） <span class="tag">'+esc(S.corp[c.s].aiManagement.status||'稼働状況')+'</span></h2>'+
