@@ -77,6 +77,10 @@ td .nm{font-weight:700}td .sec{display:block;font-size:12px;color:var(--sub);fon
 .tools{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 4px;font-size:12px;color:var(--sub)}
 .dot{display:inline-block;width:10px;height:3px;margin:0 4px 3px 10px;vertical-align:middle}
 canvas{width:100%;display:block;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
+.chart-orderbook{border-top:1px solid var(--line);margin-top:2px;min-width:0}
+.chart-orderbook>h2{margin:0;padding:12px 16px;font-size:14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+.chart-orderbook #bd{min-width:0}
+@media(max-width:520px){.chart-orderbook>h2{padding:10px 12px}.chart-orderbook .board td{padding:5px 8px;font-size:12px}}
 .market-clock{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:9px 12px;border:1px solid var(--line);border-radius:3px;background:var(--bg)}.market-clock-main{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.market-clock-label{font-size:11px;color:var(--sub);font-weight:700}.market-clock-time{font:700 22px/1.2 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.04em}.market-clock-date{font-size:11px;color:var(--sub)}.market-clock-status{font-size:11px;font-weight:700;color:var(--sub);white-space:nowrap}.market-clock-status.live{color:var(--up)}.market-clock-status.offline{color:var(--down)}@media(max-width:520px){.market-clock{padding:8px 10px}.market-clock-time{font-size:19px}.market-clock-main{gap:7px}}
 .hint{font-size:11.5px;color:var(--sub);margin-top:6px}
 .order label{display:block;font-size:12px;color:var(--sub);margin:12px 0 4px}
@@ -438,12 +442,14 @@ function candles(sym,range,price,open){
  const cutoff=Date.now()-chartSpan(range);
  const samples=points.filter(p=>Number(p?.[0])>=cutoff).map(p=>({t:Number(p[0]),price:Number(p[1]),volume:Number(p[2])||0}));
  const history=toOHLC(samples,range);
- return range==='1秒'?mergeLiveBars(history,realtime.stock[sym]||[]):history;
+ const live=ChartCore.aggregateBars(realtime.stock[sym]||[],range);
+ return mergeLiveBars(history,live);
 }
 function idxData(r){
  const samples=ChartCore.buildIndexSamples(S.cos,S.priceHistory,r);
  const history=toOHLC(samples,r);
- return r==='1秒'?mergeLiveBars(history,realtime.average):history;
+ const live=ChartCore.aggregateBars(realtime.average,r);
+ return mergeLiveBars(history,live);
 }
 const tshort={
  '1秒':t=>{const d=new Date(t);return pd(d.getMinutes())+':'+pd(d.getSeconds())},
@@ -515,37 +521,56 @@ function chart(id,data,o){
 }
 function zoom(id,k){const st=CS[id];if(st){st.vis=Math.round(st.vis*k);st.draw()}}
 function latest(id){const st=CS[id];if(st){st.off=0;st.draw()}}
-function paintChart(cv,st){const o=st.o,d=st.data,dpr=devicePixelRatio||1,W=cv.clientWidth,H=o.h;if(!W)return;const f=(n,d=o.d??2)=>Number(n).toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
- cv.style.height=H+'px';cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
- const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
- st.vis=Math.max(15,Math.min(d.length,st.vis));st.off=Math.max(0,Math.min(d.length-st.vis,st.off));
- const end=d.length-st.off,start=end-st.vis,vs=d.slice(start,end);
- const L=6,R=60,T=24,AX=18,VH=Math.round(H*.16),PB=H-AX-VH-8,step=(W-L-R)/st.vis;st.step=step;
+function paintChart(cv,st){
+ const o=st.o,d=st.data,dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=o.h;
+ if(!W||!d.length)return;
+ const f=(n,d=o.d??2)=>Number(n).toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
+ cv.style.height=H+'px';cv.width=Math.max(1,Math.round(W*dpr));cv.height=Math.max(1,Math.round(H*dpr));
+ const g=cv.getContext('2d');if(!g)return;g.setTransform(dpr,0,0,dpr,0,0);
+ const wd=ChartCore.visibleWindow(d.length,st.vis,st.off);
+ st.vis=wd.visible;st.off=wd.offset;
+ const start=wd.start,vs=d.slice(start,wd.end);if(!vs.length)return;
+ const L=6,T=24,AX=18,VH=Math.round(H*.16),PB=H-AX-VH-8;
  const css=getComputedStyle(document.documentElement),C=n=>css.getPropertyValue(n).trim(),UP='#16a34a',DN='#dc2626',LN=C('--line'),SB=C('--sub'),INK=C('--ink');
- let mn=Math.min(...vs.map(k=>o.type==='line'?k.c:k.l)),mx=Math.max(...vs.map(k=>o.type==='line'?k.c:k.h));const pad=(mx-mn||1)*.06;mn-=pad;mx+=pad;
+ g.font='11px "IBM Plex Mono",ui-monospace,monospace';
+ let mn=Math.min(...vs.map(k=>o.type==='line'?k.c:k.l)),mx=Math.max(...vs.map(k=>o.type==='line'?k.c:k.h));
+ const pad=(mx-mn||Math.max(.01,Math.abs(mx)*.002))*.06;mn-=pad;mx+=pad;
+ const labels=Array.from({length:5},(_,i)=>f(mn+(mx-mn)*i/4)),last=d[d.length-1];
+ const axisWidth=Math.max(...labels.map(label=>g.measureText(label).width),g.measureText(f(last.c)).width);
+ const R=Math.min(Math.max(60,axisWidth+16),Math.max(60,W*.35));
+ const plotWidth=Math.max(1,W-L-R),step=plotWidth/vs.length;st.step=step;
  const y=p=>T+(1-(p-mn)/(mx-mn))*(PB-T),X=i=>L+(i+.5)*step,vmax=Math.max(1,...vs.map(k=>Number(k.v)||0));
- g.font='11px "IBM Plex Mono",ui-monospace,monospace';g.textBaseline='middle';
- g.lineWidth=1;g.strokeStyle=LN;g.fillStyle=SB;g.textAlign='left';
- for(let i=0;i<=4;i++){const p=mn+(mx-mn)*i/4,yy=Math.round(y(p))+.5;g.beginPath();g.moveTo(L,yy);g.lineTo(W-R,yy);g.stroke();g.fillText(f(p),W-R+6,yy)}
+ g.textBaseline='middle';g.lineWidth=1;g.strokeStyle=LN;g.fillStyle=SB;g.textAlign='left';
+ for(let i=0;i<=4;i++){const p=mn+(mx-mn)*i/4,yy=Math.round(y(p))+.5;g.beginPath();g.moveTo(L,yy);g.lineTo(W-R,yy);g.stroke();g.fillText(f(p),W-R+6,yy,Math.max(1,R-10))}
  const k0=Math.max(1,Math.ceil(84/step));g.textAlign='center';
  for(let i=0;i<vs.length;i++)if((start+i)%k0===0){const x=X(i);g.beginPath();g.moveTo(x,PB);g.lineTo(x,H-AX-VH);g.strokeStyle=LN;g.stroke();g.fillText(tshort[o.r](vs[i].t),x,H-8)}
- g.save();g.beginPath();g.rect(L,0,W-L-R,H);g.clip();
- if(o.type==='line'){const col=vs[vs.length-1].c>=vs[0].c?UP:DN;g.beginPath();vs.forEach((k,i)=>i?g.lineTo(X(i),y(k.c)):g.moveTo(X(i),y(k.c)));
-  g.strokeStyle=col;g.lineWidth=2;g.stroke();g.lineTo(X(vs.length-1),PB);g.lineTo(X(0),PB);const gr=g.createLinearGradient(0,T,0,PB);gr.addColorStop(0,col+'44');gr.addColorStop(1,col+'00');g.fillStyle=gr;g.fill();
-  vs.forEach((k,i)=>{g.globalAlpha=.3;g.fillStyle=col;const h=VH*k.v/vmax;g.fillRect(X(i)-Math.max(1,step*.33),H-AX-h,Math.max(1,step*.66),h);g.globalAlpha=1})}
- else{vs.forEach((k,i)=>{const x=X(i),col=k.c>=k.o?UP:DN,bw=Math.max(1,step*.66),yo=y(k.o),yc=y(k.c);g.strokeStyle=g.fillStyle=col;g.lineWidth=1;
-   g.beginPath();g.moveTo(x,y(k.h));g.lineTo(x,y(k.l));g.stroke();g.fillRect(x-bw/2,Math.min(yo,yc),bw,Math.max(1,Math.abs(yc-yo)));
-   const h=VH*k.v/vmax;g.globalAlpha=.35;g.fillRect(x-bw/2,H-AX-h,bw,h);g.globalAlpha=1});
-  [[5,'#e0a21c'],[25,'#8a63d2']].forEach(([n,col])=>{g.beginPath();let on=0;vs.forEach((k,i)=>{const j=start+i;if(j<n-1)return;let s=0;for(let m=0;m<n;m++)s+=d[j-m].c;const yy=y(s/n);on?g.lineTo(X(i),yy):g.moveTo(X(i),yy);on=1});g.strokeStyle=col;g.lineWidth=1.3;g.stroke()})}
+ g.save();g.beginPath();g.rect(L,0,plotWidth,H);g.clip();
+ if(o.type==='line'){
+  const col=vs[vs.length-1].c>=vs[0].c?UP:DN;g.beginPath();vs.forEach((k,i)=>i?g.lineTo(X(i),y(k.c)):g.moveTo(X(i),y(k.c)));
+  g.strokeStyle=col;g.lineWidth=2;g.stroke();g.lineTo(X(vs.length-1),PB);g.lineTo(X(0),PB);
+  const gr=g.createLinearGradient(0,T,0,PB);gr.addColorStop(0,col+'44');gr.addColorStop(1,col+'00');g.fillStyle=gr;g.fill();
+  vs.forEach((k,i)=>{g.globalAlpha=.3;g.fillStyle=col;const h=VH*k.v/vmax;g.fillRect(X(i)-Math.max(1,step*.33),H-AX-h,Math.max(1,step*.66),h);g.globalAlpha=1});
+ }else{
+  vs.forEach((k,i)=>{
+   const x=X(i),col=k.c>=k.o?UP:DN,bw=Math.max(1,step*.66),yo=y(k.o),yc=y(k.c);
+   g.strokeStyle=g.fillStyle=col;g.lineWidth=1;g.beginPath();g.moveTo(x,y(k.h));g.lineTo(x,y(k.l));g.stroke();
+   g.fillRect(x-bw/2,Math.min(yo,yc),bw,Math.max(1,Math.abs(yc-yo)));
+   const h=VH*k.v/vmax;g.globalAlpha=.35;g.fillRect(x-bw/2,H-AX-h,bw,h);g.globalAlpha=1;
+  });
+  [[5,'#e0a21c'],[25,'#8a63d2']].forEach(([n,col])=>{
+   g.beginPath();let on=0;vs.forEach((k,i)=>{const j=start+i;if(j<n-1)return;let sum=0;for(let m=0;m<n;m++)sum+=d[j-m].c;const yy=y(sum/n);on?g.lineTo(X(i),yy):g.moveTo(X(i),yy);on=1});
+   g.strokeStyle=col;g.lineWidth=1.3;g.stroke();
+  });
+ }
  g.restore();
- const last=d[d.length-1];
- if(st.off===0){const yy=Math.round(y(last.c))+.5,col=last.c>=last.o?UP:DN;g.setLineDash([4,3]);g.strokeStyle=col;g.beginPath();g.moveTo(L,yy);g.lineTo(W-R,yy);g.stroke();g.setLineDash([]);
-  g.fillStyle=col;g.fillRect(W-R+1,yy-9,R-2,18);g.fillStyle='#fff';g.textAlign='left';g.fillText(f(last.c),W-R+5,yy)}
+ const visibleLast=vs[vs.length-1];
+ if(st.off===0){const yy=Math.round(y(visibleLast.c))+.5,col=visibleLast.c>=visibleLast.o?UP:DN;g.setLineDash([4,3]);g.strokeStyle=col;g.beginPath();g.moveTo(L,yy);g.lineTo(W-R,yy);g.stroke();g.setLineDash([]);g.fillStyle=col;g.fillRect(W-R+1,yy-9,R-2,18);g.fillStyle='#fff';g.textAlign='left';g.fillText(f(visibleLast.c),W-R+5,yy,Math.max(1,R-10))}
  let hi=vs.length-1,cross=false;if(st.hov!=null){const j=Math.floor((st.hov-L)/step);if(j>=0&&j<vs.length){hi=j;cross=true}}
- const k=vs[hi];if(cross){const x=X(hi);g.setLineDash([3,3]);g.strokeStyle=SB;g.beginPath();g.moveTo(x,T-4);g.lineTo(x,H-AX);g.moveTo(L,y(k.c));g.lineTo(W-R,y(k.c));g.stroke();g.setLineDash([]);
-  g.fillStyle=SB;g.fillRect(W-R+1,y(k.c)-9,R-2,18);g.fillStyle='#fff';g.textAlign='left';g.fillText(f(k.c),W-R+5,y(k.c))}
+ const k=vs[hi];if(cross){const x=X(hi);g.setLineDash([3,3]);g.strokeStyle=SB;g.beginPath();g.moveTo(x,T-4);g.lineTo(x,H-AX);g.moveTo(L,y(k.c));g.lineTo(W-R,y(k.c));g.stroke();g.setLineDash([]);g.fillStyle=SB;g.fillRect(W-R+1,y(k.c)-9,R-2,18);g.fillStyle='#fff';g.textAlign='left';g.fillText(f(k.c),W-R+5,y(k.c),Math.max(1,R-10))}
  g.textAlign='left';g.fillStyle=INK;const wide=W>560;
- g.fillText((wide?tfull(k.t,o.r)+'  ':'')+'始'+f(k.o)+' 高'+f(k.h)+' 安'+f(k.l)+' 終'+f(k.c)+(wide?'  出来高'+f(k.v,0):''),L+2,10)}
+ const info=(wide?tfull(k.t,o.r)+'  ':'')+'始'+f(k.o)+' 高'+f(k.h)+' 安'+f(k.l)+' 終'+f(k.c)+(wide?'  出来高'+f(k.v,0):'');
+ g.fillText(info,L+2,10,Math.max(1,plotWidth-4));
+}
 addEventListener('resize',()=>Object.values(CS).forEach(s=>s.draw&&s.draw()));
 /* ===== 取引 ===== */
 function clamp(c,p){return Math.min(c.o*(1+LIMIT),Math.max(c.o*(1-LIMIT),Math.max(.01,p)))}
@@ -711,7 +736,9 @@ home(){return`<div class="grid g3" id="hk">${homeKpi()}</div>
 market(){const c=cur();if(!c)return'<div class="card body">銘柄がありません。現在、表示できる銘柄はありません。</div>';
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
  return`<div class="grid g2"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
- <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas>${hintTxt}</div></div>
+ <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas></div>
+ <div class="chart-orderbook"><h2>板情報（未約定注文）</h2><div id="bd">${mBoard(c)}</div></div>
+ ${hintTxt}</div>
  <div class="grid" style="align-content:start"><div class="card order"><h2>株式の購入・売却</h2><div class="body">
  <div class="tabs buy-kind" role="group" aria-label="株式の購入方法">
   <button id="buy_kind_market" aria-pressed="${buyType==='market'}" onclick="setBuyType('market')">市場で購入</button>
@@ -740,8 +767,7 @@ market(){const c=cur();if(!c)return'<div class="card body">銘柄がありませ
   <div class="msg" id="p_msg" role="status"></div>
  </div>
  </div></div>
- <div class="card"><h2>株式の残数・流通状況</h2><div id="si">${mShares(c)}</div></div>
- <div class="card"><h2>板情報（未約定注文）</h2><div id="bd">${mBoard(c)}</div></div></div></div>
+ <div class="card"><h2>株式の残数・流通状況</h2><div id="si">${mShares(c)}</div></div></div></div>
  <div class="card" style="margin-top:16px"><h2>銘柄情報</h2><div class="stats" id="st">${mStats(c)}</div></div>
  ${S.corp?.[c.s]?.aiManagement?.initialized
  ? '<div class="card" style="margin-top:16px"><h2>企業業績（AI経営シミュレーション） <span class="tag">'+esc(S.corp[c.s].aiManagement.status||'稼働状況')+'</span></h2>'+
