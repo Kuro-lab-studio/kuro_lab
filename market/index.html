@@ -542,7 +542,7 @@ function paintChart(cv,st){const o=st.o,d=st.data,dpr=devicePixelRatio||1,W=cv.c
  g.fillText((wide?tfull(k.t,o.r)+'  ':'')+'始'+f(k.o)+' 高'+f(k.h)+' 安'+f(k.l)+' 終'+f(k.c)+(wide?'  出来高'+f(k.v,0):''),L+2,10)}
 addEventListener('resize',()=>Object.values(CS).forEach(s=>s.draw&&s.draw()));
 /* ===== 取引 ===== */
-function clamp(c,p){return Math.min(c.o*(1+LIMIT),Math.max(c.o*(1-LIMIT),Math.max(.01,p)))}
+function clamp(c,p){const band=c.priceLimit&&Number.isFinite(Number(c.priceLimit.lower))&&Number.isFinite(Number(c.priceLimit.upper))?c.priceLimit:{lower:c.o*(1-LIMIT),upper:c.o*(1+LIMIT)};return Math.min(Number(band.upper),Math.max(Number(band.lower),Math.max(.01,p)))}
 function trade(side,sym,q,price){q=Math.floor(q);const c=S.cos.find(x=>x.s===sym);
  if(S.halt)return'現在、取引は停止されています';
  if(!c||!(q>0))return'数量を1以上の整数で入力してください';
