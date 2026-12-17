@@ -1749,7 +1749,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       const owned = Math.max(0, Math.floor(Number(seller.account.hold?.[symbol]?.q) || 0));
       const availableCash = Math.max(0, companyCash - spent);
       const affordable = Math.floor(availableCash / seller.price);
-      const fillQuantity = Math.min(remaining, Math.floor(Number(seller.order.q)), owned, affordable);
+            const remainingCapacity = Math.max(0, Math.floor(Number(company.sh) - Number(corp.treasury || 0)));
+      if (!remainingCapacity) break;
+      const fillQuantity = Math.min(remaining, Math.floor(Number(seller.order.q)), owned, affordable, remainingCapacity);
       if (!(fillQuantity > 0)) continue;
       const result = applyStockTrade(
         seller.account, current, "sell", symbol, fillQuantity, seller.price, Infinity, "buyback"
