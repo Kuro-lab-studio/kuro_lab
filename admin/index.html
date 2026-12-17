@@ -766,7 +766,7 @@
        <label>詳細・メモ（任意）<input id="opsCoinAdjustReasonNote" maxlength="150" placeholder="対象イベント名や対応内容など"></label>
       </div>
       <div id="opsCoinAdjustReasonHint" class="sns-muted">選択した理由は取引履歴と監査ログに記録されます。</div>
-      <div class="ops-form-actions"><button class="btn primary" id="opsCoinAdjustSubmit" type="button">この内容で補正する</button></div>
+      <div class="ops-form-actions"><button class="btn primary" id="opsCoinAdjustSubmit" type="submit">この内容で補正する</button></div>
       <div id="opsCoinAdjustStatus" class="sns-muted" role="status"></div>
      </form>
      <div class="ops-coin-history">
@@ -953,12 +953,12 @@
       <form id="opsUserPointForm" class="ops-user-adjust-form" novalidate><div><strong>KURO COIN / ポイント</strong><small>現在残高を確認し、増減量を指定します。</small></div>
        <label>増減量（+ / -）<input id="opsUserPointDelta" type="number" min="-100000" max="100000" step="1" required placeholder="例：500 または -100"></label>
        <label>補正理由<input id="opsUserPointReason" type="text" minlength="3" maxlength="200" required placeholder="問い合わせ対応・不具合修正など"></label>
-       <div class="ops-user-adjust-preview" id="opsUserPointPreview">現在残高を読み込んでいます。</div><button class="btn primary" type="submit" id="opsUserPointSubmit">ポイントを補正</button><div class="ops-user-adjust-status" id="opsUserPointStatus" role="status"></div>
+       <div class="ops-user-adjust-preview" id="opsUserPointPreview">現在残高を読み込んでいます。</div><button class="btn primary" type="button" id="opsUserPointSubmit">ポイントを補正</button><div class="ops-user-adjust-status" id="opsUserPointStatus" role="status"></div>
       </form>
       <form id="opsUserXpForm" class="ops-user-adjust-form" novalidate><div><strong>レベル / XP</strong><small>XPを増減し、必要XP設定に合わせてレベルを再計算します。</small></div>
        <label>XP増減量（+ / -）<input id="opsUserXpDelta" type="number" min="-1000000" max="1000000" step="1" required placeholder="例：500 または -100"></label>
        <label>補正理由<input id="opsUserXpReason" type="text" minlength="1" maxlength="200" required placeholder="補正理由"></label>
-       <div class="ops-user-adjust-preview" id="opsUserXpPreview">現在XPを読み込んでいます。</div><button class="btn primary" type="submit" id="opsUserXpSubmit">XPを補正</button><div class="ops-user-adjust-status" id="opsUserXpStatus" role="status"></div>
+       <div class="ops-user-adjust-preview" id="opsUserXpPreview">現在XPを読み込んでいます。</div><button class="btn primary" type="button" id="opsUserXpSubmit">XPを補正</button><div class="ops-user-adjust-status" id="opsUserXpStatus" role="status"></div>
       </form>
      </div>
     </section>
@@ -1994,6 +1994,16 @@ async function submitOpsUserAdjustment(kind,event){
  finally{button.disabled=false;updateOpsUserAdjustmentPreview(kind);}
 }
 
+ // ユーザー詳細のコイン・XP補正ボタンはcapture段階で先に処理する。
+ // 通常のフォーム送信イベントに依存せず、クリック直後に処理を開始する。
+ document.addEventListener("click",event=>{
+  const button=event.target?.closest?.("#opsUserPointSubmit, #opsUserXpSubmit");
+  if(!button)return;
+  event.preventDefault();
+  submitOpsUserAdjustment(button.id==="opsUserPointSubmit"?"point":"xp",event);
+ },true);
+
+
 function renderOpsUsers(){
  const query=($("#opsUsersSearch").value||"").trim().toLowerCase();
  const status=$("#opsStatusFilter").value,created=$("#opsCreatedFilter").value;
@@ -2524,14 +2534,6 @@ async function adjustOpsCoinBalance(event){
  finally{button.textContent="この内容で補正する";updateOpsCoinAdjustPreview();}
 }
 
-// コイン補正は管理画面の後続初期化に依存させず、capture段階でクリックを処理する。
-// Enterキーによるフォーム送信は既存のsubmitハンドラーで引き続き処理する。
-document.addEventListener("click",event=>{
- const button=event.target?.closest?.("#opsCoinAdjustSubmit");
- if(!button)return;
- event.preventDefault();
- adjustOpsCoinBalance(event);
-},true);
 
 let opsLevelData=null;
 function levelFormat(value){return Math.max(0,Number(value)||0).toLocaleString("ja-JP");}
