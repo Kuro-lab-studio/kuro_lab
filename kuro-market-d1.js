@@ -579,7 +579,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
 async function executePendingOrders(db, sharedRow) {
   if (!sharedRow) return sharedRow;
   const session = getMarketExchangeSession(Date.now());
-  if (!session.continuousTrading) return sharedRow;
+  if (!session.continuousTrading || getScheduledMarketAuctionEvent(Date.now())) return sharedRow;
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) return sharedRow;
 
@@ -3636,7 +3636,7 @@ export async function handleKuroMarketRequest(request, env) {
           const session = getMarketExchangeSession(Date.now());
           const allowedNow = action === "place_limit_order"
             ? session.acceptsOrders
-            : session.continuousTrading;
+            : session.continuousTrading && !getScheduledMarketAuctionEvent(Date.now());
           if (!allowedNow) {
             throw Object.assign(new Error(
               action === "place_limit_order"
