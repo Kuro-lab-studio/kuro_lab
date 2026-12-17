@@ -71,23 +71,14 @@ function simulateAtPrice(orders, price, accountLimits, feeRate) {
     if (sell.remaining <= 0) { sellIndex++; continue; }
 
     if (String(buy.userId || "") === String(sell.userId || "")) {
-      // Self-trade prevention: retain the order with the higher priority and
-      // skip the lower-priority order for this auction.
-      const buyIsHigherPriority = compareOrders(buy, buys.find(item => item.id === buy.id) || buy, "buy") === 0;
-      const buyPriority = [-Number(buy.price), orderTime(buy), String(buy.id || "")].join("|");
-      const sellPriority = [Number(sell.price), orderTime(sell), String(sell.id || "")].join("|");
-      const buyKey = [Number(buy.price), -orderTime(buy), String(buy.id || "")].join("|");
-      const sellKey = [-Number(sell.price), -orderTime(sell), String(sell.id || "")].join("|");
-      void buyIsHigherPriority; void buyPriority; void sellPriority;
-      const buyRank = [-Number(buy.price), orderTime(buy), String(buy.id || "")];
-      const sellRank = [Number(sell.price), orderTime(sell), String(sell.id || "")];
-      let skipBuy = false;
-      for (let index = 0; index < Math.max(buyRank.length, sellRank.length); index++) {
-        if (buyRank[index] === sellRank[index]) continue;
-        skipBuy = buyRank[index] > sellRank[index];
-        break;
-      }
-      if (skipBuy) { buyIndex++; } else { sellIndex++; }
+      // Self-trade prevention: preserve the older order; for equal timestamps,
+      // preserve the lexicographically smaller order ID.
+      const buyTime = orderTime(buy);
+      const sellTime = orderTime(sell);
+      const retainBuy = buyTime < sellTime ||
+        (buyTime === sellTime && String(buy.id).localeCompare(String(sell.id)) <= 0);
+      if (retainBuy) sellIndex++;
+      else buyIndex++;
       continue;
     }
 
