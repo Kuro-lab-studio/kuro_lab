@@ -183,6 +183,16 @@ test("market page inline JavaScript parses and lists issued shares and market ca
   assert.ok(marketHtml.includes("<th>発行済株式数</th>"));
   assert.ok(marketHtml.includes("<th>時価総額</th>"));
   assert.ok(marketHtml.includes("f(shares,0)+' 株'"));
+  assert.ok(marketHtml.includes("最良売気配（売り最安値）"));
+  assert.ok(marketHtml.includes("最良買気配（買い最高値）"));
+  assert.ok(marketHtml.includes("スプレッド"));
+  assert.ok(marketHtml.includes("買い数量比率"));
+  assert.ok(marketHtml.includes("売累計"));
+  assert.ok(marketHtml.includes("買累計"));
+  assert.ok(marketHtml.includes("function mTradeHistory(c)"));
+  assert.ok(marketHtml.includes("約定時刻"));
+  assert.ok(marketHtml.includes("保存履歴VWAP（最大500件）"));
+  assert.ok(marketHtml.includes("$('trd').innerHTML=mTradeHistory(c)"));
 });
 
 test("company share issuance updates the market listing data and news", () => {
