@@ -3814,6 +3814,9 @@ export async function handleKuroMarketRequest(request, env) {
           ).bind(Number(sharedRow.version));
       const nextAccountRow = marketAccountRowFromModel(userRow, auth.user.id, account, now);
       const accountUpdate = await marketAccountPrepareUpdate(db, nextAccountRow, Number(userRow.version));
+      const accountOrderUpdates = (action === "place_limit_order" || action === "cancel_order")
+        ? marketAccountOrderOperations(db, auth.user.id, account.ord, now)
+        : [];
       const companyCashUpdates = Array.from(companyProceedsBySymbol, ([symbol, amount]) =>
         db.prepare("UPDATE market_ai_companies SET cash=cash+?,version=version+1,updated_at=? WHERE symbol=?")
           .bind(amount, now, symbol)
@@ -3821,7 +3824,7 @@ export async function handleKuroMarketRequest(request, env) {
       try {
         await guardedBatch(
           db,
-          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates, ...marketTradeLedgerUpdates],
+          [marketVersionOperation, accountUpdate, ...accountOrderUpdates, ...counterpartyAccountUpdates, ...marketTradeLedgerUpdates],
           companyCashUpdates
         );
       } catch (_) {
@@ -4134,14 +4137,13 @@ export async function handleKuroMarketRequest(request, env) {
         } else {
           accountUpsert = db.prepare(
             "INSERT INTO market_user_accounts (user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) " +
-            "VALUES(?,?,?,?,?,?,?,1,?,?) ON CONFLICT(user_id) DO UPDATE SET " +
+            "VALUES(?,?,?,?,'[]',?,?,1,?,?) ON CONFLICT(user_id) DO UPDATE SET " +
             "cash=excluded.cash,holdings_json=excluded.holdings_json,wallets_json=excluded.wallets_json," +
-            "orders_json=excluded.orders_json,history_json=excluded.history_json,fx_history_json=excluded.fx_history_json," +
+            "history_json=excluded.history_json,fx_history_json=excluded.fx_history_json," +
             "version=market_user_accounts.version+1,updated_at=excluded.updated_at WHERE market_user_accounts.version=?"
           ).bind(
             targetUserId,nextAccount.cash,JSON.stringify(nextAccount.hold),JSON.stringify(nextAccount.wal),
-            JSON.stringify(nextAccount.ord),JSON.stringify(nextAccount.hist),JSON.stringify(nextAccount.fxh),
-            now,now,expectedAccountVersion
+            JSON.stringify(nextAccount.hist),JSON.stringify(nextAccount.fxh),now,now,expectedAccountVersion
           );
         }
         const auditInsert = db.prepare(
@@ -4149,7 +4151,11 @@ export async function handleKuroMarketRequest(request, env) {
         ).bind(crypto.randomUUID(),auth.user.id,"restore_market_backup",targetUserId,
           JSON.stringify({backupId,targetUserId,atomic:true}),now);
         try {
-          await guardedBatch(db,[backupSnapshot,sharedUpdate,accountUpsert,auditInsert]);
+          await guardedBatch(db,[
+            backupSnapshot,sharedUpdate,accountUpsert,
+            ...marketAccountOrderOperations(db,targetUserId,nextAccount.ord,now),
+            auditInsert
+          ]);
         } catch (error) {
           throw Object.assign(new Error("復元前のデータ退避、または市場設定・ユーザー資産の更新に失敗しました。データは変更されていません。最新データを読み込んで再試行してください。"),{status:409});
         }
