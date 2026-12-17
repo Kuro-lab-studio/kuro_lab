@@ -62,9 +62,26 @@ function safeText(value, max = 240) {
 }
 
 function parseModelObject(value) {
+  const candidates = [
+    value?.response,
+    value?.result?.response,
+    value?.choices?.[0]?.message?.content,
+    value?.result?.choices?.[0]?.message?.content,
+    value?.text,
+    value?.output
+  ];
+  for (const candidate of candidates) {
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      return candidate;
+    }
+  }
+  if (value && typeof value === "object" && !Array.isArray(value) &&
+      ("unitCost" in value || "quality" in value)) {
+    return value;
+  }
   const source = typeof value === "string"
     ? value
-    : String(value?.response || value?.text || value?.output || "");
+    : String(candidates.find(candidate => typeof candidate === "string") || "");
   const start = source.indexOf("{");
   const end = source.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("AI審査結果にJSONがありません。");
@@ -342,7 +359,8 @@ export async function handleKuroMarketSupplyReviewQueue(env, options = {}) {
       const modelResult = await env.AI.run(model, {
         messages: makePrompt(input),
         temperature: 0,
-        max_tokens: 512
+        max_tokens: 512,
+        response_format: { type: "json_object" }
       });
       const decision = normalizeProductAiDecision(parseModelObject(modelResult), input);
       const resultJson = JSON.stringify(decision);
