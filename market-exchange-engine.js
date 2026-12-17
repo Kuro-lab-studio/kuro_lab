@@ -1,25 +1,72 @@
 const EPSILON = 1e-8;
 
-export function tickSizeForPrice(price) {
+const TOPIX500_TICKS = [
+  [1000,0.1],[3000,0.5],[5000,1],[10000,1],[30000,5],[50000,10],
+  [100000,10],[300000,50],[500000,100],[1000000,100],[3000000,500],
+  [5000000,1000],[10000000,1000],[30000000,5000],[50000000,10000],[Infinity,10000]
+];
+const OTHER_TICKS = [
+  [1000,1],[3000,1],[5000,5],[10000,10],[30000,10],[50000,50],
+  [100000,100],[300000,100],[500000,500],[1000000,1000],[3000000,1000],
+  [5000000,5000],[10000000,10000],[30000000,10000],[50000000,50000],[Infinity,100000]
+];
+const PRICE_LIMIT_WIDTHS = [
+  [100,30],[200,50],[500,80],[700,100],[1000,150],[1500,300],[2000,400],
+  [3000,500],[5000,700],[7000,1000],[10000,1500],[15000,3000],[20000,4000],
+  [30000,5000],[50000,7000],[70000,10000],[100000,15000],[150000,30000],
+  [200000,40000],[300000,50000],[500000,70000],[700000,100000],
+  [1000000,150000],[1500000,300000],[2000000,400000],[3000000,500000],
+  [5000000,700000],[7000000,1000000],[10000000,1500000],[15000000,3000000],
+  [20000000,4000000],[30000000,5000000],[50000000,7000000],[Infinity,10000000]
+];
+const SPECIAL_QUOTE_WIDTHS = [
+  [200,5],[500,8],[700,10],[1000,15],[1500,30],[2000,40],[3000,50],
+  [5000,70],[7000,100],[10000,150],[15000,300],[20000,400],[30000,500],
+  [50000,700],[70000,1000],[100000,1500],[150000,3000],[200000,4000],
+  [300000,5000],[500000,7000],[700000,10000],[1000000,15000],
+  [1500000,30000],[2000000,40000],[3000000,50000],[5000000,70000],
+  [7000000,100000],[10000000,150000],[15000000,300000],[20000000,400000],
+  [30000000,500000],[50000000,700000],[Infinity,1000000]
+];
+
+function lookupStep(table, price, fallback) {
   const value = Number(price);
-  if (!Number.isFinite(value) || value <= 0) return 0.01;
-  if (value < 1000) return 0.01;
-  if (value < 5000) return 0.1;
-  return 1;
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return table.find(([upper]) => value <= upper)?.[1] || fallback;
 }
 
-export function normalizePriceToTick(price) {
+export function tickSizeForPrice(price, securityClass = "topix500") {
+  const table = securityClass === "other" ? OTHER_TICKS : TOPIX500_TICKS;
+  return lookupStep(table, price, securityClass === "other" ? 1 : 0.1);
+}
+
+export function normalizePriceToTick(price, securityClass = "topix500") {
   const value = Number(price);
   if (!Number.isFinite(value) || value <= 0) return null;
-  const tick = tickSizeForPrice(value);
-  const digits = tick < 1 ? (tick === 0.1 ? 1 : 2) : 0;
+  const tick = tickSizeForPrice(value, securityClass);
+  const digits = Math.max(0, (String(tick).split(".")[1] || "").length);
   return Number((Math.round(value / tick) * tick).toFixed(digits));
 }
 
-export function isValidTickPrice(price) {
+export function isValidTickPrice(price, securityClass = "topix500") {
   const value = Number(price);
   if (!Number.isFinite(value) || value <= 0) return false;
-  return Math.abs(value - normalizePriceToTick(value)) <= EPSILON;
+  return Math.abs(value - normalizePriceToTick(value, securityClass)) <= EPSILON;
+}
+
+export function dailyPriceLimitWidth(referencePrice) {
+  return lookupStep(PRICE_LIMIT_WIDTHS, referencePrice, 30);
+}
+
+export function dailyPriceLimitBand(referencePrice) {
+  const reference = Number(referencePrice);
+  if (!Number.isFinite(reference) || reference <= 0) return null;
+  const width = dailyPriceLimitWidth(reference);
+  return { lower: Math.max(0, reference - width), upper: reference + width, width };
+}
+
+export function specialQuoteUpdateWidth(referencePrice) {
+  return lookupStep(SPECIAL_QUOTE_WIDTHS, referencePrice, 5);
 }
 
 function orderTime(order) {
