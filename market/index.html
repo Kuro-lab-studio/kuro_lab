@@ -626,7 +626,7 @@ function mStats(c){const w=candles(c.s,'1年',c.p,c.o),quoted=Number(c.p)>0,hi=w
   ['時価総額',quoted&&Number(c.sh)>0?f(c.p*c.sh/1e6,1)+' 百万KCO':'—'],['発行済株式数',Number(c.sh)>0?f(c.sh,0)+' 株':'—'],
 ['年初来高値',hi===null?'—':f(hi)],['年初来安値',lo===null?'—':f(lo)],['PER（予想）','—'],['配当利回り','—']];
  return it.map(([a,b])=>`<div><small>${a}</small><span class="num">${b}</span></div>`).join('')}
-const holdTxt=c=>{const h=S.hold[c.s];return`<span>保有</span><span class="num">${h?f(h.q,0)+'株 ／ 平均 '+f(h.a):'なし'}</span>`};
+const holdTxt=c=>{const h=S.hold[c.s],held=Math.max(0,Math.floor(Number(h?.q)||0)),reserved=(S.ord||[]).filter(o=>String(o?.sym||'').toUpperCase()===String(c.s).toUpperCase()&&String(o?.side||'').toLowerCase()==='sell').reduce((sum,o)=>sum+Math.max(0,Math.floor(Number(o?.q)||0)),0),available=Math.max(0,held-reserved);return'<span>保有</span><span class="num">'+(held?f(held,0)+'株 ／ 平均 '+f(h.a):'なし')+' ／ 売り注文予約 '+f(reserved,0)+'株 ／ 売却可能 '+f(available,0)+'株</span>'};
 function primaryOffers(c){
  const corp=S.corp?.[c?.s]||{};
  const fallbackPrice=Number(corp.primaryIssuePrice)>0?Number(corp.primaryIssuePrice):Number(c?.p);
@@ -741,9 +741,9 @@ hold(){const rows=Object.entries(S.hold).map(([k,h])=>{const c=S.cos.find(x=>x.s
 fx(){return`<div class="card"><h2>為替市場<span class="pill">実レート</span></h2><div class="scroll"><table><thead><tr><th>通貨ペア</th><th>レート</th><th>前日比</th><th>推移</th></tr></thead><tbody>${S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr><td class="nm">${x.k}</td><td class="num">${f(x.v,4)}</td><td class="num ${cls(d)}">${arw(d)} ${f(Math.abs(d))}%</td><td>${spark(x.k,x.v,d>=0)}</td></tr>`}).join('')}</tbody></table></div><p class="note">実際の法定通貨とは交換できません。ゲーム内レートです。</p></div>`},
 rank(){const L=tradedCompanies().filter(c=>pct(c)!==null).sort((a,b)=>pct(b)-pct(a));
  return`<div class="card"><h2>株価ランキング（騰落率）</h2><div class="scroll"><table><thead><tr><th>順位／銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>推移</th></tr></thead><tbody>${L.length?L.map((c,i)=>`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${i+1}位　${c.n}</span><span class="sec">${c.s}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td><td>${spark(c.s,c.p,c.p>=c.o)}</td></tr>`).join(''):'<tr><td colspan="5" class="note">実際の約定データがまだありません。</td></tr>'}</tbody></table></div></div>`},
-hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${c?c.n:o.sym}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" onclick="cancelOrd(${o.id})">取消</button></td></tr>`}).join('');
+hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${c?c.n:o.sym}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" onclick="editOrd('${esc(o.id)}')">編集</button> <button class="mini" onclick="cancelOrd('${esc(o.id)}')">取消</button></td></tr>`}).join('');
  const rows=S.hist.map(h=>`<tr><td>${h.t}</td><td class="${h.side==='buy'?'buy':'sell'}" style="text-align:left">${h.side==='buy'?'買い':'売り'}</td><td style="text-align:left">${h.tradeType==='primary'?'新規発行':'市場'}</td><td style="text-align:left">${h.n}</td><td class="num">${f(h.q,0)}</td><td class="num">${f(h.p)}</td><td class="num">${f(h.p*h.q)}</td><td class="num">${f(h.fee||0)}</td></tr>`).join('');
- return`<div class="card" style="margin-bottom:16px"><h2>注文中（指値）</h2><div class="scroll"><table><thead><tr><th>銘柄</th><th style="text-align:left">種別</th><th>数量</th><th>指値</th><th>現在値</th><th></th></tr></thead><tbody>${table(od,'注文中の指値注文はありません。')}</tbody></table></div></div>
+ return`<div class="card" style="margin-bottom:16px"><h2>注文中（指値）</h2><p class="note">同じ銘柄・売買区分の注文は1件までです。編集から数量・価格を変更できます。売り注文は、未約定の売り注文に予約済みの株数を差し引いた範囲でのみ出せます。</p><div class="scroll"><table><thead><tr><th>銘柄</th><th style="text-align:left">種別</th><th>数量</th><th>指値</th><th>現在値</th><th></th></tr></thead><tbody>${table(od,'注文中の指値注文はありません。')}</tbody></table></div></div>
  <div class="card"><h2>売買履歴</h2><div class="scroll"><table><thead><tr><th>日時</th><th style="text-align:left">売買</th><th style="text-align:left">購入区分</th><th style="text-align:left">銘柄</th><th>数量</th><th>約定価格</th><th>約定金額 (KCO)</th><th>手数料</th></tr></thead><tbody>${table(rows,'まだ取引がありません。')}</tbody></table></div></div>`}};
 Object.assign(views,{
 exchange(){return `<div class="grid g2">
@@ -787,6 +787,21 @@ async function go(side){
  if(result.error){el.style.color='var(--up)';el.textContent=result.error;return}
  el.style.color='var(--sub)';const execution=result.marketExecution;el.textContent=lim?(Number(result.state?.cos?.find(x=>x.s===c.s)?.p)>0?'指値注文を受け付けました。':'指値注文を受け付けました。初回の売買成立を待っています。'):execution?('約定 '+f(execution.filledQuantity,0)+'株／平均 '+f(execution.averagePrice)+' KCO'):'成行注文が約定しました。';
  refresh();
+}
+async function editOrd(id){
+ const order=S.ord.find(item=>String(item?.id||'')===String(id));
+ if(!order){alert('注文が見つかりません。');return}
+ const quantityText=window.prompt('新しい未約定数量（株）',String(Math.floor(Number(order.q)||0)));
+ if(quantityText===null)return;
+ const priceText=window.prompt('新しい指値価格（KCO）',String(Number(order.lp)||0));
+ if(priceText===null)return;
+ const quantity=Math.floor(Number(quantityText)),limitPrice=Number(priceText);
+ if(!(quantity>0)||!(limitPrice>0)||!Number.isFinite(quantity)||!Number.isFinite(limitPrice)){
+  alert('数量と指値価格を確認してください。');return;
+ }
+ const result=await marketTradeAction({action:'edit_order',orderId:String(id),quantity,limitPrice});
+ if(result.error){alert(result.error);return}
+ render();
 }
 async function cancelOrd(id){
  const result=await marketTradeAction({action:"cancel_order",orderId:String(id)});
