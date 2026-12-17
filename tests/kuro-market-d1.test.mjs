@@ -477,54 +477,66 @@ test("legacy accounts with any existing market assets or history do not receive 
   });
 });
 
-test("stock buys cannot exceed the company's issued share count across all users", async () => {
+test("market buys transfer already-issued shares from a seller without creating new shares", async () => {
   await withAuthFetch(async () => {
     const limitedState = {
       ...STATE,
       cos: [{ ...STATE.cos[0], sh: 100 }]
     };
-    const db = fakeDb({
-      state: limitedState,
-      account: {
-        user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
-        orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1,
-        created_at: new Date().toISOString(), updated_at: new Date().toISOString()
-      },
-      accounts: [{
-        user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-        holdings_json: JSON.stringify({ KRTC: { q: 99, a: 120 } })
-      }]
-    });
+    const seller = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 0,
+      holdings_json: JSON.stringify({ KRTC: { q: 99, a: 120 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ask-99", side: "sell", sym: "KRTC", q: 99, lp: 120.5, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ state: limitedState, accounts: [seller] });
     const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
       action: "stock_trade", side: "buy", symbol: "KRTC", quantity: 2
     }), { KURO_BACKEND_DB: db });
     const result = await response.json();
-    assert.equal(response.status, 400);
-    assert.match(result.error, /発行済株式数の上限/);
-    assert.equal(db.calls.some(call => typeof call.sql === "string" &&
-      call.sql.includes("UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=")), false);
+    assert.equal(response.status, 200);
+    assert.equal(result.marketExecution.filledQuantity, 2);
+    assert.equal(result.state.cos[0].sh, 100);
+    const sellerUpdate = db.calls.find(call => typeof call.sql === "string" &&
+      call.sql.includes("SET cash=?,holdings_json=?,wallets_json=") && call.values[1].includes('"q":97'));
+    assert.ok(sellerUpdate);
+    assert.match(result.account.holdings_json || JSON.stringify(result.account.hold), /KRTC/);
   });
 });
 
-test("stock trades write the authenticated user's balance and holdings to D1", async () => {
+test("market buys settle against resting sell orders and write both accounts and execution volume", async () => {
   await withAuthFetch(async () => {
-    const db = fakeDb({ account: { user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() } });
+    const seller = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 1, a: 110 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "ask-1", side: "sell", sym: "KRTC", q: 1, lp: 120.5, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({
+      account: { user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+      accounts: [seller]
+    });
     const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
       action: "stock_trade", side: "buy", symbol: "KRTC", quantity: 1
     }), { KURO_BACKEND_DB: db });
     const result = await response.json();
     assert.equal(response.status, 200);
     assert.equal(result.ok, true);
-    const update = db.calls.find(call => typeof call.sql === "string" && call.sql.includes("UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json="));
-    assert.ok(update);
-    assert.ok(Math.abs(update.values[0] - 9879.3795) < 0.000001);
-    assert.match(update.values[1], /KRTC/);
-    assert.ok(result.state.cos[0].p > STATE.cos[0].p);
+    assert.equal(result.marketExecution.filledQuantity, 1);
+    assert.equal(result.marketExecution.averagePrice, 120.5);
+    const updates = db.calls.filter(call => typeof call.sql === "string" &&
+      call.sql.includes("SET cash=?,holdings_json=?,wallets_json="));
+    assert.equal(updates.length, 2, "buyer and seller are both persisted");
+    assert.ok(Math.abs(updates[0].values[0] - 9879.3795) < 0.000001);
+    assert.ok(Math.abs(updates[1].values[0] - 1120.3795) < 0.000001);
+    assert.match(updates[0].values[1], /KRTC/);
+    assert.equal(result.state.cos[0].p, 120.5);
     assert.equal(result.state.cos[0].vol, STATE.cos[0].vol + 1);
-    assert.equal(result.account.hist[0].p, STATE.cos[0].p);
+    assert.equal(result.account.hist[0].p, 120.5);
   });
 });
-
 
 test("the first purchase of newly issued shares credits the company once", async () => {
   await withAuthFetch(async () => {
@@ -562,11 +574,18 @@ test("the first purchase of newly issued shares credits the company once", async
   });
 });
 
-test("resold shares are treated as secondary and never fund the company again", async () => {
+test("market sells transfer held shares to resting buyers without paying the company", async () => {
   await withAuthFetch(async () => {
     const issuedState = {
       ...STATE,
       corp: { KRTC: { cash: 500, primaryAvailableShares: 5, secondaryAvailableShares: 0, auth: 1000, treasury: 0, log: [] } }
+    };
+    const buyer = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 10000,
+      holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "bid-1", side: "buy", sym: "KRTC", q: 2, lp: 120.5, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
     };
     const db = fakeDb({
       state: issuedState,
@@ -575,30 +594,20 @@ test("resold shares are treated as secondary and never fund the company again", 
         holdings_json: JSON.stringify({ KRTC: { q: 2, a: 110 } }),
         wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1,
         created_at: new Date().toISOString(), updated_at: new Date().toISOString()
-      }
+      },
+      accounts: [buyer]
     });
-    const sellResponse = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
       action: "stock_trade", side: "sell", symbol: "KRTC", quantity: 2
     }), { KURO_BACKEND_DB: db });
-    assert.equal(sellResponse.status, 200);
-    const afterSellCall = db.calls.filter(call => typeof call.sql === "string" && call.sql.includes("UPDATE market_shared_state SET state_json=?")).at(-1);
-    const afterSell = JSON.parse(afterSellCall.values[0]);
-    assert.equal(afterSell.corp.KRTC.cash, 500);
-    assert.equal(afterSell.corp.KRTC.secondaryAvailableShares, 2);
-    assert.equal(afterSell.corp.KRTC.primaryAvailableShares, 5);
-
-    const buyResponse = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
-      action: "stock_trade", side: "buy", symbol: "KRTC", quantity: 2
-    }), { KURO_BACKEND_DB: db });
-    assert.equal(buyResponse.status, 200);
-    const afterBuyCall = db.calls.filter(call => typeof call.sql === "string" && call.sql.includes("UPDATE market_shared_state SET state_json=?")).at(-1);
-    const afterBuy = JSON.parse(afterBuyCall.values[0]);
-    assert.equal(afterBuy.corp.KRTC.cash, 500);
-    assert.equal(afterBuy.corp.KRTC.secondaryAvailableShares, 0);
-    assert.equal(afterBuy.corp.KRTC.primaryAvailableShares, 5);
-    assert.equal(db.calls.some(call =>
-      typeof call.sql === "string" && call.sql.includes("UPDATE market_ai_companies SET cash=cash+?")
-    ), false);
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.marketExecution.filledQuantity, 2);
+    const saved = db.calls.find(call => typeof call.sql === "string" &&
+      call.sql.includes("UPDATE market_shared_state SET state_json=?"));
+    assert.equal(JSON.parse(saved.values[0]).corp.KRTC.cash, 500);
+    assert.equal(result.account.cash, 10239.759);
+    assert.equal(result.account.hold.KRTC, undefined);
   });
 });
 
