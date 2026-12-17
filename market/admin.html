@@ -310,7 +310,7 @@ function emptyMarketAdminState(){
   cos:[],fx:[],news:[],newsArticles:[],
   newsSettings:{autoGenerate:false,intervalHours:2,eventDriven:true,eventCooldownMinutes:2,dailyArticleLimit:120},
   newsMonitor:{lastCheckedAt:0,monitorStatus:'未接続',queuedEventCount:0,events:[],agentLogs:[]},
-  newsAgents:[],notice:null,halt:false,peg:{c:'USD',n:1},corp:{},fxUpdatedAt:0,chartEpoch:0,priceHistory:{},
+  newsAgents:[],notice:null,halt:false,peg:{c:'USD',n:1},corp:{},fxUpdatedAt:0,chartEpoch:0,priceHistory:{},priceBars:{},
   cash:0,hold:{},wal:{},ord:[],hist:[],fxh:[],log:[]
  };
 }
@@ -320,12 +320,12 @@ let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{}
 const MARKET_ACCOUNT_PAGE_SIZE=100;
 const TABS=[['dash','ダッシュボード'],['co','企業管理'],['ops','市場操作'],['asset','資産管理'],['ord','注文・取引'],['fx','為替'],['news','AIニュース編集部'],['sns','公式SNSアカウント'],['bots','市場BOT'],['aico','AI経営企業'],['sys','ログ・バックアップ']];
 let officialAccountData={enabled:false,chatEnabled:true,profile:{username:'kuro_market_news',display_name:'KURO MARKET NEWS',bio:'',avatar_url:'',website:''}},officialAccountError='',officialAccountLoading=false;
-const SHARED_FIELDS=['cos','fx','news','newsArticles','newsSettings','notice','halt','peg','corp','fxUpdatedAt','priceHistory'];
+const SHARED_FIELDS=['cos','fx','news','newsArticles','newsSettings','notice','halt','peg','corp','fxUpdatedAt','priceHistory','priceBars'];
 const ACCOUNT_FIELDS=['cash','hold','wal','ord','hist','fxh'];
 function pickFields(source,keys){
  const value={};
  for(const key of keys){
-  const fallback=['cos','fx','news','newsArticles','ord','hist','fxh'].includes(key)?[]:['hold','wal','corp','newsSettings','priceHistory'].includes(key)?{}:null;
+  const fallback=['cos','fx','news','newsArticles','ord','hist','fxh'].includes(key)?[]:['hold','wal','corp','newsSettings','priceHistory','priceBars'].includes(key)?{}:null;
   value[key]=source?.[key]??fallback;
  }
  return value;
