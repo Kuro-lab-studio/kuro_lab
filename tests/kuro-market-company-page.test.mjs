@@ -2,6 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import {
+  dailyPriceLimitBand,
+  tickSizeForPrice,
+  specialQuoteUpdateWidth
+} from "../market-exchange-engine.js";
 
 const html = readFileSync(new URL("../market/company.html", import.meta.url), "utf8");
 const marketHtml = readFileSync(new URL("../market/index.html", import.meta.url), "utf8");
@@ -255,7 +260,7 @@ test("legacy listings recover missing opening quote from their existing market q
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const source = worker.slice(start, end);
-  const sandbox = {};
+  const sandbox = { dailyPriceLimitBand, tickSizeForPrice, specialQuoteUpdateWidth };
   vm.runInNewContext(`${source}; this.initCompany = initCompany;`, sandbox);
   const repaired = sandbox.initCompany({ s: "AB", p: 42.5, o: null, op: null, h: null, l: null, sh: 5000 });
   assert.equal(repaired.p, 42.5);
