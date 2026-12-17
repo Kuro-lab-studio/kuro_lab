@@ -487,6 +487,13 @@ test("company console exposes a dedicated self-stock buyback tab and form", () =
   assert.match(source, /売り注文がない場合は取得されません/);
 });
 
+test("company buyback is also exposed as a persistent header shortcut after company login", () => {
+  assert.match(html, /id="companyBuybackShortcut"/);
+  assert.match(html, /onclick="setTab\('buyback'\)"/);
+  assert.match(html, /\$\('companyBuybackShortcut'\)\.hidden=!ok/);
+  assert.match(html, /aria-current',tab==='buyback'\?'page':'false'/);
+});
+
 test("company buybacks are executed against real market sell orders through the server", () => {
   const source = functionSource(html, "buyback", "retire");
   assert.match(source, /action:'buyback'/);
