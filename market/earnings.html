@@ -26,6 +26,33 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
 @media(max-width:900px){.columns{grid-template-columns:1fr}.company-list{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{align-items:start;flex-direction:column}.hero-meta{white-space:normal}}
 @media(max-width:620px){main{padding:16px 12px 48px}.top{padding:0 12px}.topnav{gap:10px}.topnav a{font-size:10px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat:nth-child(2){border-right:0}.stat:nth-child(-n+2){border-bottom:1px solid var(--line)}.stat{padding:11px 12px}.value{font-size:18px}.company-list{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px}.detail-head{padding:13px}.detail-title{flex-direction:column}.offer-grid{grid-template-columns:1fr}.hero-meta{font-size:10px}}
 </style>
+<style id="market-earnings-layout-fix">
+.columns > *, .company-list > *, .kpis > *, .offer-grid > *, .company-values > * { min-width: 0; }
+.value { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; word-break: normal; font-size: clamp(14px, 1.8vw, 21px); }
+.kpi strong { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; word-break: normal; font-size: clamp(12px, 1.35vw, 16px); }
+.subnote, .company-name, .sector, .company-values strong, .offer-stats span, .offer-stats b { overflow-wrap: anywhere; }
+.company-top { min-width: 0; flex-wrap: wrap; }
+.company-top > :first-child { min-width: 0; flex: 1 1 110px; }
+.sector { max-width: 100%; white-space: normal; text-align: right; }
+.company-values strong { white-space: normal; line-height: 1.4; }
+.offer-stats > span { min-width: 0; }
+.toolbar > * { min-width: 0; }
+@media (max-width: 620px) {
+  .top { flex-wrap: wrap; gap: 8px 14px; padding: 9px 12px; }
+  .topnav { margin-left: 0; flex: 1 0 100%; flex-wrap: wrap; gap: 8px 14px; padding-bottom: 7px; }
+  .topnav a { white-space: normal; }
+  .toolbar input { flex: 1 1 100%; min-width: 0; }
+  .toolbar select { flex: 1 1 140px; min-width: 0; }
+  .refresh { flex: 0 0 auto; }
+  .company-card { min-width: 0; }
+}
+@media (max-width: 360px) {
+  .stats { grid-template-columns: 1fr; }
+  .stat { border-right: 0; }
+  .stat:nth-child(-n+3) { border-bottom: 1px solid var(--line); }
+  .kpis { grid-template-columns: 1fr; }
+}
+</style>
 </head>
 <body>
 <header><div class="top"><a class="brand" href="/market/">KURO <b>MARKET</b></a><nav class="topnav"><a href="/market/">市場トップ</a><a href="/market/news.html">ニュース</a><a href="/market/earnings.html" aria-current="page">企業業績</a></nav></div></header>
