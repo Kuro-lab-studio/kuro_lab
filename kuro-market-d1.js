@@ -3878,7 +3878,7 @@ export async function handleKuroMarketRequest(request, env) {
           sharedMarketChanged = true;
         } else if (action === "place_limit_order") {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため注文できません。"), { status: 423 });
-          if (price > 1e12 || !isValidTickPrice(price)) {
+          if (price > 1e12 || !isValidTickPrice(price, company.tickClass)) {
             throw Object.assign(new Error("指値価格がKURO MARKETの呼値に合っていません。価格帯に応じた最小刻みで指定してください。"), { status: 400 });
           }
           if (Number(company.p) > 0 && Number(company.o) > 0) {
