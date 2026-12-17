@@ -1511,16 +1511,42 @@ test("market news image activation enables the live database and queues up to 50
   const db = fakeDb({ state });
   const activation = await enableKuroMarketNewsImageGeneration(db, {});
   assert.equal(activation.enabled, true);
-  assert.equal(activation.provider, "cloudflare", "FLUX should be selected when no OpenAI key is configured");
+  assert.equal(activation.provider, "openai", "OpenAI should remain selected until its secret is configured");
   assert.equal(activation.totalArticles, 52);
   assert.equal(activation.queued, 50);
   const saved = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first();
   const savedState = JSON.parse(saved.state_json);
   assert.equal(savedState.newsSettings.imageEnabled, true);
-  assert.equal(savedState.newsSettings.imageProvider, "cloudflare");
+  assert.equal(savedState.newsSettings.imageProvider, "openai");
   assert.equal(savedState.newsSettings.imageQueuedArticles, 50);
   assert.equal(savedState.newsArticles.slice(0, 50).filter(article => article.imageStatus === "pending").length, 50);
   assert.equal(savedState.newsArticles.slice(50).filter(article => article.imageStatus === "disabled").length, 2);
+});
+
+
+test("market news image queue waits safely when the OpenAI secret is missing", async () => {
+  const state = {
+    ...STATE,
+    newsSettings: { imageEnabled: true, imageProvider: "cloudflare" },
+    newsArticles: [{
+      id: "image-queue-no-key", status: "published", title: "APIキー待機テスト",
+      summary: "キー設定前の待機確認", body: "OpenAIのAPIキーが未設定の場合に待機します。",
+      imageProvider: "cloudflare", imageStatus: "pending", imageAttempts: 0
+    }]
+  };
+  const db = fakeDb({ state });
+  const queueMessages = [];
+  const result = await processMarketNewsImageQueueMessage(db, {
+    KURO_BACKEND_DB: db,
+    MARKET_NEWS_IMAGE_QUEUE: { async send(message) { queueMessages.push(message); } }
+  });
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, "openai_api_key_missing");
+  assert.equal(queueMessages.length, 0, "missing credentials must not create an endless queue loop");
+  const saved = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first();
+  const savedState = JSON.parse(saved.state_json);
+  assert.equal(savedState.newsArticles[0].imageStatus, "pending");
+  assert.equal(savedState.newsArticles[0].imageAttempts, 0);
 });
 
 test("market news image retry resets a failed article and requeues it", async () => {
@@ -1574,6 +1600,19 @@ test("market news image queue generates one image and persists its Cloudinary UR
   let imageCalls = 0;
   let uploadCalls = 0;
   globalThis.fetch = async (input, init = {}) => {
+    if (String(input) === "https://api.openai.com/v1/images/generations") {
+      imageCalls++;
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers?.Authorization, "Bearer test-openai-key");
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.model, "gpt-image-2.6-flare");
+      assert.equal(payload.size, "1536x1024");
+      assert.equal(payload.output_format, "jpeg");
+      assert.match(payload.prompt, /KURO TECHの値動き/);
+      return new Response(JSON.stringify({ data: [{ b64_json: btoa("fake-generated-image") }] }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
     assert.match(String(input), /^https:\/\/api\.cloudinary\.com\/v1_1\/test-cloud\/image\/upload$/);
     uploadCalls++;
     assert.equal(init.body?.get("upload_preset"), "test_unsigned");
@@ -1586,22 +1625,15 @@ test("market news image queue generates one image and persists its Cloudinary UR
     const queueMessages = [];
     const result = await processMarketNewsImageQueueMessage(db, {
       KURO_BACKEND_DB: db,
+      OPENAI_API_KEY: "test-openai-key",
       CLOUDINARY_CLOUD_NAME: "test-cloud",
       CLOUDINARY_UPLOAD_PRESET: "test_unsigned",
-      MARKET_NEWS_IMAGE_QUEUE: { async send(message) { queueMessages.push(message); } },
-      AI: {
-        async run(model, input) {
-          imageCalls++;
-          assert.equal(model, "@cf/black-forest-labs/flux-1-schnell");
-          assert.match(input.prompt, /KURO TECHの値動き/);
-          return { image: btoa("fake-generated-image") };
-        }
-      }
+      MARKET_NEWS_IMAGE_QUEUE: { async send(message) { queueMessages.push(message); } }
     });
     assert.equal(imageCalls, 1);
     assert.equal(uploadCalls, 1);
     assert.equal(result.status, "ready");
-    assert.equal(result.provider, "cloudflare");
+    assert.equal(result.provider, "openai");
     assert.equal(queueMessages.length, 1, "the next pending article should be chained as a queue message");
     assert.equal(queueMessages[0].type, "process_next");
     const saved = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first();
