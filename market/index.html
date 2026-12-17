@@ -173,6 +173,40 @@ nav{display:none}main{padding-bottom:70px}.bal{display:none}.mode{margin-left:au
 .market-auth-actions .logout{border-color:#edd8dc;background:#fff7f8;color:#b43a4a}
 @media(max-width:700px){.market-auth-overlay{padding:10px}.market-auth-head{padding:17px 17px 10px}.market-auth-intro{padding:0 17px 14px}.market-auth-body{padding:0 17px 18px}.market-auth-socials{grid-template-columns:1fr}.market-auth-social{min-height:38px}}
 </style>
+<style id="market-layout-overflow-fix">
+.grid > *, .card, .card .body, .stats > div { min-width: 0; }
+.card h2 > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.card .tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#hp > .num { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; overflow-wrap: anywhere; }
+.stats > div > span, .stats > div > b { min-width: 0; overflow-wrap: anywhere; }
+.mv { align-items: center; gap: 8px 12px; min-width: 0; }
+.mv > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.mv > span:last-child { flex: 0 0 auto; white-space: nowrap; }
+.book-summary > span { min-width: 0; overflow-wrap: anywhere; }
+.share-overview > *, .share-breakdown > * { min-width: 0; }
+.market-news-item strong, .market-news-item p { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .bar { height: auto; min-height: 54px; padding: 9px 12px; display: flex; flex-wrap: wrap; gap: 8px 10px; }
+  .bar .logo { order: 0; }
+  .bar .market-profile { order: 1; margin-left: auto; }
+  .bar .mode { order: 2; margin-left: 0; }
+  .bar .market-news-link { order: 3; padding: 5px 8px; letter-spacing: .06em; }
+  .bar .search { order: 4; flex: 1 0 100%; width: 100%; max-width: none; min-width: 0; }
+  .bar .search input { min-width: 0; }
+  .bal { display: none; }
+}
+@media (max-width: 420px) {
+  .bar { gap: 7px; }
+  .bar .logo { font-size: 16px; }
+  .bar .market-news-link { font-size: 10px; padding: 5px 7px; }
+  .mode button { padding: 6px 10px; }
+  .market-clock { align-items: flex-start; flex-wrap: wrap; }
+  .market-clock-status { white-space: normal; }
+  .share-overview { grid-template-columns: 1fr; }
+  .mv { align-items: flex-start; flex-wrap: wrap; }
+  .mv > span:last-child { margin-left: auto; }
+}
+</style>
 </head>
 <body>
 <header>
