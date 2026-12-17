@@ -350,6 +350,8 @@ const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
    })),500);
   }
   S={...S,...data.state,priceHistory:mergedHistory};
+  const incomingMarketVersion=Number(data.version??data.marketVersion);
+  if(Number.isSafeInteger(incomingMarketVersion)&&incomingMarketVersion>0)S.marketVersion=incomingMarketVersion;
   S.shareInventory=data.shareInventory&&typeof data.shareInventory==="object"?data.shareInventory:{};
   S.orderBook=data.orderBook&&typeof data.orderBook==="object"?data.orderBook:{};
   if(nextConfigVersion!==null)marketConfigVersion=nextConfigVersion;
@@ -373,6 +375,8 @@ async function marketTradeAction(payload){
  });
  const data=await response.json().catch(()=>null);
  if(!response.ok||!data?.ok)return{error:data?.error||"取引を保存できませんでした。"};
+ const marketVersion=Number(data.marketVersion);
+ if(Number.isSafeInteger(marketVersion)&&marketVersion>0)S.marketVersion=marketVersion;
  applyMarketAccount(data.account);
  if(data.shareInventory&&typeof data.shareInventory==="object")S.shareInventory=data.shareInventory;
  if(data.orderBook&&typeof data.orderBook==="object")S.orderBook=data.orderBook;
@@ -678,9 +682,13 @@ async function refreshMarketOrderBook(){
  try{
   const snapshot=await window.KuroMarketPublicData?.load({force:true});
   if(!snapshot||!snapshot.orderBook||tab!=='market'||marketScreen!=='detail'||symbol!==String(sel||'').trim().toUpperCase())return;
+  const snapshotVersion=Number(snapshot.version)||0;
+  // A delayed read must never roll the visible board back to an older revision.
+  if(snapshotVersion>0&&snapshotVersion<Number(S.marketVersion||0))return;
   const previous= S.orderBook&&typeof S.orderBook==='object'?S.orderBook[symbol]||null:null;
   const next= snapshot.orderBook[symbol]||null;
   S.orderBook=snapshot.orderBook;
+  if(snapshotVersion>0)S.marketVersion=snapshotVersion;
   if(JSON.stringify(previous)!==JSON.stringify(next)){
    const company=S.cos.find(item=>String(item.s).toUpperCase()===symbol),target=$('bd');
    if(company&&target)target.innerHTML=mBoard(company);
