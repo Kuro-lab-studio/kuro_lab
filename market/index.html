@@ -267,6 +267,13 @@ const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
   S.marketSession=data.marketSession&&typeof data.marketSession==="object"?data.marketSession:(S.marketSession||null);
   if(nextConfigVersion!==null)marketConfigVersion=nextConfigVersion;
   applyMarketAccount(data.account||null);
+  const currentBanner=$('marketSessionBanner');
+  if(currentBanner){
+   const nextBanner=document.createElement('div');
+   nextBanner.innerHTML=marketSessionBannerHtml(tab==='market'?cur():null);
+   if(nextBanner.firstElementChild)currentBanner.replaceWith(nextBanner.firstElementChild);
+  }
+  notice();
   save();
   buildTape();
   if(repaint){
