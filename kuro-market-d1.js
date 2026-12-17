@@ -757,11 +757,6 @@ async function executePendingOrders(db, sharedRow) {
         // Legacy orders outside today's price band are not executed at a different
         // price from their limit. They remain visible until cancelled or amended.
         if (!(fillPrice > 0) || fillPrice > bid.price + 1e-8 || fillPrice < ask.price - 1e-8) break;
-        if (setContinuousSpecialQuote(company, fillPrice, Date.now())) {
-          marketStateChanged = true;
-          break;
-        }
-
         const bidAccount = bid.participant.account;
         const reservedOtherCash = (Array.isArray(bidAccount.ord) ? bidAccount.ord : []).reduce((sum, order) => {
           if (String(order?.side || "").toLowerCase() !== "buy" || String(order?.id || "") === String(bid.order.id || "")) return sum;
@@ -778,6 +773,10 @@ async function executePendingOrders(db, sharedRow) {
         if (!(affordable > 0)) break;
         const quantity = Math.min(bid.remaining, ask.remaining, sellerOwned, affordable);
         if (!(quantity > 0)) break;
+        if (setContinuousSpecialQuote(company, fillPrice, Date.now())) {
+          marketStateChanged = true;
+          break;
+        }
 
         const buyer = bid.participant.account;
         const seller = ask.participant.account;
