@@ -5,7 +5,7 @@ import { findKuroIpBan } from "./kuro-ip-utils.js";
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews, processMarketNewsImageQueueMessage } from "./kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration } from "./kuro-market-d1.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
@@ -6600,6 +6600,10 @@ export default {
     }
     for (const message of batch.messages) {
       try {
+        if (message.body?.type === "enable_image_generation") {
+          const activation = await enableKuroMarketNewsImageGeneration(db, env);
+          console.log("[KURO MARKET NEWS] image generation enabled on active database", activation);
+        }
         const result = await processMarketNewsImageQueueMessage(db, env);
         if (result?.error) {
           console.error("[KURO MARKET NEWS] image queue processing failed", result.error);

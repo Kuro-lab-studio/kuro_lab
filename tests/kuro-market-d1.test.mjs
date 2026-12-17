@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueueMessage } from "../kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration } from "../kuro-market-d1.js";
 import { handleKuroMarketBotsRequest } from "../market-bots-d1.js";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -1491,6 +1491,36 @@ test("market news image settings select a provider and queue existing articles",
     assert.equal(result.articles[0].imageProvider, "openai");
     assert.equal(result.imageProviders.openai, false, "provider readiness must not be reported until its secret is configured");
   });
+});
+
+
+test("market news image activation enables the live database and queues up to 50 articles", async () => {
+  const state = {
+    ...STATE,
+    newsSettings: { imageProvider: "openai" },
+    newsArticles: Array.from({ length: 52 }, (_, index) => ({
+      id: "image-activation-" + index,
+      status: "published",
+      category: "市場速報",
+      title: "有効化テスト " + index,
+      summary: "有効化テストの要約",
+      body: "画像生成の有効化テストです。",
+      imageStatus: "disabled"
+    }))
+  };
+  const db = fakeDb({ state });
+  const activation = await enableKuroMarketNewsImageGeneration(db, {});
+  assert.equal(activation.enabled, true);
+  assert.equal(activation.provider, "cloudflare", "FLUX should be selected when no OpenAI key is configured");
+  assert.equal(activation.totalArticles, 52);
+  assert.equal(activation.queued, 50);
+  const saved = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first();
+  const savedState = JSON.parse(saved.state_json);
+  assert.equal(savedState.newsSettings.imageEnabled, true);
+  assert.equal(savedState.newsSettings.imageProvider, "cloudflare");
+  assert.equal(savedState.newsSettings.imageQueuedArticles, 50);
+  assert.equal(savedState.newsArticles.slice(0, 50).filter(article => article.imageStatus === "pending").length, 50);
+  assert.equal(savedState.newsArticles.slice(50).filter(article => article.imageStatus === "disabled").length, 2);
 });
 
 test("market news image retry resets a failed article and requeues it", async () => {

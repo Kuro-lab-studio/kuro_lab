@@ -2829,6 +2829,49 @@ export async function processMarketNewsImageQueueMessage(db, env) {
   return result;
 }
 
+
+/**
+ * Enable article image generation against the database selected by the live Worker.
+ * This is used by a privileged, one-time Queue message so the setting is written
+ * to the same D1/Turso backend that the Queue Consumer actually serves.
+ */
+export async function enableKuroMarketNewsImageGeneration(db, env = {}) {
+  const row = await ensureSharedState(db);
+  const state = normalizeMarketState(parseJson(row?.state_json, {}));
+  const settings = marketNewsSettings(state.newsSettings);
+  settings.imageEnabled = true;
+  // Prefer FLUX unless OpenAI is explicitly configured and its key is present.
+  settings.imageProvider = settings.imageProvider === "openai" && String(env?.OPENAI_API_KEY || "").trim()
+    ? "openai" : "cloudflare";
+  state.newsSettings = settings;
+
+  const now = new Date().toISOString();
+  let queued = 0;
+  const articles = Array.isArray(state.newsArticles) ? state.newsArticles : [];
+  for (const article of articles.slice(0, MARKET_NEWS_IMAGE_BACKLOG_LIMIT)) {
+    if (article.imageStatus === "ready" && article.imageUrl) continue;
+    if (article.imageStatus === "pending" || article.imageStatus === "processing") continue;
+    article.imageStatus = "pending";
+    article.imageUrl = "";
+    article.imageProvider = settings.imageProvider;
+    article.imageAttempts = 0;
+    article.imageNextAttemptAt = 0;
+    article.imageError = "";
+    article.imageUpdatedAt = now;
+    queued++;
+  }
+  settings.imageQueuedArticles = queued;
+  await persistMarketNewsState(db, state, row, null);
+  return {
+    enabled: true,
+    provider: settings.imageProvider,
+    totalArticles: articles.length,
+    queued,
+    alreadyPending: articles.filter(item => item.imageStatus === "pending").length - queued,
+    databaseType: String(db?.constructor?.name || "unknown")
+  };
+}
+
 async function generateKuroMarketNews(db, env, { force = false, scheduled = false, actorUserId = null, agentId = "editor", event = null } = {}) {
   const row = await ensureSharedState(db);
   const state = normalizeMarketState(parseJson(row?.state_json, {}));
