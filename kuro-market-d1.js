@@ -761,16 +761,7 @@ async function executePendingOrders(db, sharedRow) {
     const sharedUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
     ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
-    const auctionBatch = [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations];
-  if (scheduledRun?.eventKey) {
-    auctionBatch.push(scheduledAuctionCompletionOperation(
-      db,
-      scheduledRun,
-      { auctions, executions, changed: true },
-      now
-    ));
-  }
-  await guardedBatch(db, auctionBatch);
+    await guardedBatch(db, [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations]);
   } else {
     await guardedBatch(db, accountUpdates);
   }
@@ -981,7 +972,16 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
   const sharedUpdate = db.prepare(
     "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
   ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
-  await guardedBatch(db, [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations]);
+  const auctionBatch = [sharedUpdate, ...accountUpdates, ...tradeLedgerOperations];
+  if (scheduledRun?.eventKey) {
+    auctionBatch.push(scheduledAuctionCompletionOperation(
+      db,
+      scheduledRun,
+      { auctions, executions, changed: true },
+      now
+    ));
+  }
+  await guardedBatch(db, auctionBatch);
   return {
     sharedRow: await getSharedRow(db),
     auctions,
