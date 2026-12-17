@@ -428,12 +428,12 @@ test("stock order book is placed immediately below the selected stock chart", ()
 
 
 test("market public cosmetics use the same-origin Worker route instead of the cross-origin game API", () => {
-  assert.match(publicStoreSource, /fetch\("\/api\/kuro-economy\/public-cosmetics\?userId="/);
+  assert.match(publicStoreSource, /fetch\("\/api\/kurogame-public\/public-cosmetics\?userId="/);
   assert.doesNotMatch(publicStoreSource, /https:\/\/api\.kurogame\.cc\.cd\/api\/kuro-economy\/public-cosmetics/);
 });
 
 test("market normalizes legacy KURO SNS avatar proxy URLs through the public Storage Relay", () => {
   assert.match(marketHtml, /legacyStoragePrefix="\/kurosns-api\/api\/supabase-proxy\/storage\/v1\/object\/public\//);
   assert.match(marketHtml, /url\.pathname\.slice\(legacyStorageIndex\+legacyStoragePrefix\.length\)/);
-  assert.match(marketHtml, /\/api\/kuro-storage-relay\?resource=/);
+  assert.match(marketHtml, /\/api\/kurogame-public\/storage-relay\?resource=/);
 });
