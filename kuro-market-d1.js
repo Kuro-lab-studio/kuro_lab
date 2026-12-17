@@ -30,7 +30,8 @@ function parseJson(value, fallback) {
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
 import {
-  calculateCallAuction, isValidTickPrice, normalizePriceToTick, dailyPriceLimitBand, specialQuoteUpdateWidth
+  calculateCallAuction, isValidTickPrice, normalizePriceToTick, tickSizeForPrice,
+  dailyPriceLimitBand, specialQuoteUpdateWidth
 } from "./market-exchange-engine.js";
 import { getMarketExchangeSession, getScheduledMarketAuctionEvent } from "./market-exchange-session.js";
 import { MARKET_TURSO_SYSTEM_SCHEMA } from "./market-turso-schema.js";
@@ -122,6 +123,10 @@ function initCompany(company) {
   c.vwap = Number.isFinite(Number(c.vwap)) && Number(c.vwap) > 0 ? Number(c.vwap) : (c.vol > 0 && c.turnover > 0 ? c.turnover / c.vol : null);
   c.prevClose = positive(c.prevClose);
   c.tickClass = c.tickClass === "other" ? "other" : "topix500";
+  const referencePrice = c.prevClose || positive(c.o);
+  c.priceLimit = dailyPriceLimitBand(referencePrice);
+  c.tickSize = tickSizeForPrice(positive(c.p) || referencePrice || 1, c.tickClass);
+  c.specialQuoteUpdateWidth = specialQuoteUpdateWidth(positive(c.p) || referencePrice || 1);
   c.tradingHalt = Boolean(c.tradingHalt);
   c.haltReason = String(c.haltReason || "").slice(0, 160);
   c.haltedAt = Number.isFinite(Number(c.haltedAt)) && Number(c.haltedAt) > 0 ? Number(c.haltedAt) : null;
