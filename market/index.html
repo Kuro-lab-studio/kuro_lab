@@ -453,8 +453,8 @@ function idxData(r){
 }
 const tshort={
  '1秒':t=>{const d=new Date(t);return pd(d.getMinutes())+':'+pd(d.getSeconds())},
- '5秒':t=>{const d=new Date(t);return pd(d.getMinutes())+':'+pd(d.getSeconds())},
- '15秒':t=>{const d=new Date(t);return pd(d.getMinutes())+':'+pd(d.getSeconds())},
+ '5秒':t=>{const d=new Date(t);return pd(d.getHours())+':'+pd(d.getMinutes())},
+ '15秒':t=>{const d=new Date(t);return pd(d.getHours())+':'+pd(d.getMinutes())},
  '1分':t=>{const d=new Date(t);return pd(d.getHours())+':'+pd(d.getMinutes())},
  '5分':t=>{const d=new Date(t);return pd(d.getHours())+':'+pd(d.getMinutes())},
  '15分':t=>{const d=new Date(t);return pd(d.getHours())+':'+pd(d.getMinutes())},
@@ -464,7 +464,7 @@ const tshort={
  '1週間':t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()},
  '1か月':t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()},
  '1年':t=>{const d=new Date(t);return String(d.getFullYear()).slice(2)+'/'+(d.getMonth()+1)}};
-function tfull(t,r){const d=new Date(t),ymd=d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();return(['1秒','5秒','15秒','1分','5分','15分','1時間','4時間'].includes(r))?ymd+' '+pd(d.getHours())+':'+pd(d.getMinutes())+':'+pd(d.getSeconds()):ymd}
+function tfull(t,r){const d=new Date(t),ymd=d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();if(r==='1日')return ymd+' '+pd(d.getHours())+':00';return(['1秒','5秒','15秒','1分','5分','15分','1時間','4時間'].includes(r))?ymd+' '+pd(d.getHours())+':'+pd(d.getMinutes())+':'+pd(d.getSeconds()):ymd}
 /* ===== チャート描画：ドラッグで過去へ移動・ホイール/ボタンで拡大縮小・十字カーソル ===== */
 const CS={};
 function chart(id,data,o){
