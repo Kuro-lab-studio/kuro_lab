@@ -73,6 +73,17 @@ test("browser reader calls only the same-origin cached Worker endpoint", () => {
   assert.match(source, /market_public_snapshot/);
 });
 
+test("market snapshot publication is monotonic and forced refresh bypasses Worker cache", () => {
+  assert.ok(source.includes("WHERE excluded.version > market_public_snapshot.version"),
+    "a delayed snapshot with an equal or older revision cannot overwrite the current book");
+  assert.ok(source.includes("cachedPublicSnapshot = snapshot"),
+    "the publisher refreshes the current Worker isolate cache after the database commit");
+  assert.ok(worker.includes('const forceSnapshot = url.searchParams.get("force") === "1"'));
+  assert.ok(worker.includes('readKuroMarketPublicSnapshot(env, { force: forceSnapshot })'));
+  assert.ok(worker.includes('forceSnapshot ? "no-store"'));
+  assert.ok(reader.includes('SNAPSHOT_PATH + (force ? "?force=1" : "")'));
+});
+
 test("public Worker config never reveals database URL or access tokens", () => {
   const config = getKuroMarketPublicConfig({
     TURSO_DATABASE_URL: "libsql://private.example",
