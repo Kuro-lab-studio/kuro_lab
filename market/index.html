@@ -494,14 +494,26 @@ const chartSpan=range=>ChartCore.getChartSpan(range);
 const toOHLC=(points,range)=>ChartCore.toOHLC(points,range);
 const mergeLiveBars=(history,live)=>ChartCore.mergeLiveBars(history,live);
 function candles(sym,range,price,open){
- const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
- const cutoff=Date.now()-chartSpan(range);
- const samples=points.filter(p=>Number(p?.[0])>=cutoff).map(p=>({t:Number(p[0]),price:Number(p[1]),volume:Number(p[2])||0}));
- return toOHLC(samples,range);
+ const interval=String(candleInterval(range));
+ const stored=S.priceBars?.[sym]?.[interval];
+ let bars=Array.isArray(stored)?stored.map(row=>({
+  t:Number(row?.[0]),o:Number(row?.[1]),h:Number(row?.[2]),l:Number(row?.[3]),c:Number(row?.[4]),v:Number(row?.[5])||0
+ })).filter(bar=>bar.t>0&&bar.o>0&&bar.h>0&&bar.l>0&&bar.c>0):[];
+ if(!bars.length){
+  const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
+  const samples=points.map(point=>({t:Number(point?.[0]),price:Number(point?.[1]),volume:Number(point?.[2])||0}));
+  bars=toOHLC(samples,range);
+ }
+ return ChartCore.fillGaps(bars,range);
 }
 function idxData(r){
- const samples=ChartCore.buildIndexSamples(S.cos,S.priceHistory,r);
- return toOHLC(samples,r);
+ const now=Date.now();
+ let bars=ChartCore.buildIndexBars(S.cos,S.priceBars,r,now);
+ if(!bars.length){
+  const samples=ChartCore.buildIndexSamples(S.cos,S.priceHistory,r,now);
+  bars=toOHLC(samples,r);
+ }
+ return ChartCore.fillGaps(bars,r,now);
 }
 const tshort={
  '1秒':t=>{const d=new Date(t);return pd(d.getMinutes())+':'+pd(d.getSeconds())},
