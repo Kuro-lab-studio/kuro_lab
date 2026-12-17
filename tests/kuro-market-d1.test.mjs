@@ -24,12 +24,70 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
   };
   const sharedRow = { id: 1, state_json: JSON.stringify(state), version: 1, config_version: 1, last_tick_ms: Date.now(), updated_at: new Date().toISOString() };
   let runtimeValue = null;
+  const migrationVersions = new Set();
+  const canonicalOrders = new Map();
+  const sourceAccounts = () => {
+    const rows = [...accounts];
+    if (accountExists && !rows.some(row => row.user_id === accountRow.user_id)) rows.push(accountRow);
+    return rows;
+  };
+  const parseOrders = row => {
+    try {
+      const parsed = JSON.parse(row?.orders_json || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) { return []; }
+  };
+  const mapFromLegacyOrder = (row, order) => ({
+    order_id: String(order?.id || ""),
+    user_id: String(row?.user_id || ""),
+    symbol: String(order?.sym || "").trim().toUpperCase(),
+    side: String(order?.side || "").trim().toLowerCase(),
+    quantity: Math.floor(Number(order?.q)),
+    limit_price: Number(order?.lp),
+    created_at_ms: Math.max(0, Number(order?.createdAtMs) || 0),
+    updated_at: String(row?.updated_at || createdAt)
+  });
+  const validOrderRow = row => row.order_id && row.user_id &&
+    /^[A-Z0-9]{2,6}$/.test(row.symbol) && ["buy", "sell"].includes(row.side) &&
+    Number.isSafeInteger(row.quantity) && row.quantity > 0 &&
+    Number.isFinite(row.limit_price) && row.limit_price > 0;
+  const seedCanonicalOrders = () => {
+    for (const row of sourceAccounts()) {
+      const current = canonicalOrders.get(String(row.user_id)) || [];
+      for (const legacy of parseOrders(row)) {
+        const order = mapFromLegacyOrder(row, legacy);
+        if (validOrderRow(order) && !current.some(item => item.order_id === order.order_id)) current.push(order);
+      }
+      canonicalOrders.set(String(row.user_id), current);
+    }
+  };
+  const syncMirror = userId => {
+    for (const row of sourceAccounts()) {
+      if (String(row.user_id) !== String(userId)) continue;
+      row.orders_json = JSON.stringify((canonicalOrders.get(String(userId)) || [])
+        .sort((a,b)=>a.created_at_ms-b.created_at_ms||a.order_id.localeCompare(b.order_id))
+        .map(order=>({
+          id:order.order_id,side:order.side,sym:order.symbol,q:order.quantity,
+          lp:order.limit_price,createdAtMs:order.created_at_ms
+        })));
+    }
+  };
+  const syncAllMirrors = () => {
+    for (const row of sourceAccounts()) syncMirror(row.user_id);
+  };
+  const readCanonicalRows = () => Array.from(canonicalOrders.values()).flat().map(row=>({...row}));
+  seedCanonicalOrders();
   return {
     calls,
     prepare(sql) {
       const make = values => ({
         async first() {
           calls.push({ sql, values, method: "first" });
+          if (/FROM market_exchange_orders_migrations/.test(sql)) {
+            const version = String(values[0] || "");
+            return migrationVersions.has(version) ? { version } : null;
+          }
+          if (/FROM market_exchange_auction_runs/.test(sql)) return null;
           if (/FROM market_shared_state/.test(sql)) return sharedRow;
           if (/FROM market_news_runtime/.test(sql)) return runtimeValue ? { value_json: runtimeValue, updated_at: new Date().toISOString() } : null;
           if (/FROM market_user_accounts/.test(sql) && /SUM\(/i.test(sql)) {
@@ -73,32 +131,11 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           };
           if (/FROM market_user_accounts AS account/i.test(sql) &&
               /EXISTS \(SELECT 1 FROM market_exchange_orders/i.test(sql)) {
-            const sourceRows = [...accounts];
-            if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
-            return { results: sourceRows };
+            const activeUsers = new Set(readCanonicalRows().map(order=>order.user_id));
+            return { results: sourceAccounts().filter(row=>activeUsers.has(String(row.user_id))) };
           }
           if (/FROM market_exchange_orders/i.test(sql)) {
-            const sourceRows = [...accounts];
-            if (accountExists && !sourceRows.some(row => row.user_id === accountRow.user_id)) sourceRows.push(accountRow);
-            const orders = [];
-            for (const row of sourceRows) {
-              let accountOrders = [];
-              try { accountOrders = JSON.parse(row?.orders_json || "[]"); } catch (_) {}
-              for (const order of Array.isArray(accountOrders) ? accountOrders : []) {
-                const orderId = String(order?.id || "");
-                const symbol = String(order?.sym || "").trim().toUpperCase();
-                const side = String(order?.side || "").trim().toLowerCase();
-                const quantity = Math.floor(Number(order?.q));
-                const price = Number(order?.lp);
-                if (!orderId || !symbol || !["buy", "sell"].includes(side) ||
-                    !(quantity > 0) || !(price > 0)) continue;
-                orders.push({
-                  order_id: orderId, user_id: row.user_id, symbol, side,
-                  quantity, limit_price: price,
-                  created_at_ms: Number(order?.createdAtMs) || 0
-                });
-              }
-            }
+            const orders = readCanonicalRows();
             if (/GROUP BY/i.test(sql)) {
               const levels = new Map();
               for (const order of orders) {
@@ -147,31 +184,82 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
         },
         async run() {
           calls.push({ sql, values, method: "run" });
+          if (/INSERT OR IGNORE INTO market_user_accounts/.test(sql) && !accountExists) {
+            accountExists = true;
+            accountRow.user_id = String(values[0]);
+            accountRow.cash = Number(values[1]) || 0;
+            accountRow.holdings_json = String(values[2] || "{}");
+            accountRow.wallets_json = String(values[3] || "{}");
+            accountRow.orders_json = String(values[4] || "[]");
+            accountRow.history_json = String(values[5] || "[]");
+            accountRow.fx_history_json = String(values[6] || "[]");
+            accountRow.version = Number(values[7]) || 1;
+            accountRow.created_at = String(values[8] || createdAt);
+            accountRow.updated_at = String(values[9] || createdAt);
+            canonicalOrders.set(accountRow.user_id, []);
+          }
+
+          if (/INSERT OR IGNORE INTO market_exchange_orders_migrations/.test(sql)) {
+            migrationVersions.add(String(values[0] || ""));
+          }
+          if (/INSERT OR IGNORE INTO market_exchange_orders\(/.test(sql) && /SELECT CAST\(json_extract/.test(sql)) {
+            seedCanonicalOrders();
+          }
+          if (/DELETE FROM market_exchange_orders WHERE user_id=\?/.test(sql)) {
+            canonicalOrders.set(String(values[0]), []);
+          }
+          if (/INSERT INTO market_exchange_orders\(/.test(sql) && /VALUES\(/.test(sql)) {
+            const row = {
+              order_id:String(values[0]),user_id:String(values[1]),symbol:String(values[2]),
+              side:String(values[3]),quantity:Number(values[4]),limit_price:Number(values[5]),
+              created_at_ms:Number(values[6])||0,updated_at:String(values[7]||createdAt)
+            };
+            if (validOrderRow(row)) {
+              const list=canonicalOrders.get(row.user_id)||[];
+              const index=list.findIndex(item=>item.order_id===row.order_id);
+              if(index>=0)list[index]=row;else list.push(row);
+              canonicalOrders.set(row.user_id,list);
+            }
+          }
+          if (/UPDATE market_exchange_orders SET quantity=CAST\(quantity\*\?/.test(sql)) {
+            const multiplier=Number(values[0]), symbol=String(values[3]||"");
+            for(const list of canonicalOrders.values())for(const row of list)if(row.symbol===symbol){
+              row.quantity=Math.floor(row.quantity*multiplier);
+              row.limit_price=row.limit_price/multiplier;
+              row.updated_at=String(values[2]||createdAt);
+            }
+          }
           if (/INSERT OR IGNORE INTO market_user_accounts/.test(sql) && !accountProvided) {
             accountExists = true;
             accountRow.user_id = values[0];
             accountRow.cash = Number(values[1]);
-            accountRow.created_at = values[2];
-            accountRow.updated_at = values[3];
+            accountRow.created_at = values[8];
+            accountRow.updated_at = values[9];
           }
-          if (sql.includes("UPDATE market_user_accounts SET cash=") && sql.includes("AND cash=0") &&
-              Number(accountRow.cash) === 0 && accountRow.holdings_json === "{}" &&
-              accountRow.wallets_json === "{}" && accountRow.orders_json === "[]" &&
-              accountRow.history_json === "[]" && accountRow.fx_history_json === "[]") {
-            accountRow.cash = Number(values[0]);
-            accountRow.updated_at = values[1];
-            accountRow.version += 1;
+
+          if (/UPDATE market_user_accounts SET orders_json=COALESCE\(/.test(sql)) {
+            if (values.length >= 2) syncMirror(values[1]);
+            else syncAllMirrors();
           }
-          if (sql.includes("SET cash=?,holdings_json=?,wallets_json=")) {
-            accountRow.cash = Number(values[0]);
-            accountRow.holdings_json = values[1];
-            accountRow.wallets_json = values[2];
-            accountRow.orders_json = values[3];
-            accountRow.history_json = values[4];
-            accountRow.fx_history_json = values[5];
-            accountRow.updated_at = values[6];
-            accountRow.version += 1;
+
+          if (/UPDATE market_user_accounts SET cash=\?/.test(sql) && /AND cash=0/.test(sql)) {
+            const target=accountRow;
+            if(Number(target.cash)===0&&target.holdings_json==="{}"&&target.wallets_json==="{}"&&
+              target.orders_json==="[]"&&target.history_json==="[]"&&target.fx_history_json==="[]"){
+              target.cash=Number(values[0]);target.updated_at=values[1];target.version+=1;
+            }
+          } else if (/UPDATE market_user_accounts SET cash=\?,holdings_json=\?,wallets_json=\?,history_json=/.test(sql)) {
+            const target=sourceAccounts().find(row=>String(row.user_id)===String(values[6]))||accountRow;
+            target.cash=Number(values[0]);target.holdings_json=values[1];target.wallets_json=values[2];
+            target.history_json=values[3];target.fx_history_json=values[4];target.updated_at=values[5];
+            target.version=(Number(target.version)||1)+1;
+          } else if (/UPDATE market_user_accounts SET cash=\?,holdings_json=\?,wallets_json=\?,orders_json=/.test(sql)) {
+            const target=sourceAccounts().find(row=>String(row.user_id)===String(values[7]))||accountRow;
+            target.cash=Number(values[0]);target.holdings_json=values[1];target.wallets_json=values[2];
+            target.orders_json=values[3];target.history_json=values[4];target.fx_history_json=values[5];
+            target.updated_at=values[6];target.version=(Number(target.version)||1)+1;
           }
+
           if (/INSERT INTO market_news_runtime/.test(sql)) runtimeValue = values[1];
           if (/UPDATE market_shared_state SET state_json=/.test(sql)) {
             sharedRow.state_json = values[0];
