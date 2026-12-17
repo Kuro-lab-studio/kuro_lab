@@ -240,13 +240,7 @@ main{padding-top:30px}
 <body>
 <header><div class="top"><a class="brand" href="/market/">KURO <b>MARKET</b></a><nav class="topnav"><a href="/market/">市場トップ</a><a class="earnings-link" href="/market/earnings.html">企業業績を見る</a><a href="/market/admin.html">管理コンソール</a></nav></div></header>
 <main>
-<section class="hero"><div><div class="kicker">KURO ECONOMY / NEWS DESK</div><h1>マーケットニュース</h1><p>KURO経済で記録された企業活動と市場の変化を、確認できるデータに基づいて掲載します。速報から企業動向、マーケット分析まで、重要な情報を編集してお届けします。</p></div><div class="hero-meta" id="updated">市場データを確認しています…</div></section>
-<section class="market-pulse panel" aria-label="市場概況">
- <div class="pulse-item"><small>登録企業・銘柄</small><div class="pulse-value" id="stat-companies">—</div><div class="pulse-note">市場に登録された企業数</div></div>
- <div class="pulse-item"><small>上昇 / 下落</small><div class="pulse-value" id="stat-movers">—</div><div class="pulse-note" id="stat-movers-note">基準価格との比較</div></div>
- <div class="pulse-item"><small>為替ペア</small><div class="pulse-value" id="stat-fx">—</div><div class="pulse-note">登録済みの為替レート</div></div>
- <div class="pulse-item"><small>市場ステータス</small><div class="pulse-value" id="stat-status">—</div><div class="pulse-note" id="stat-asof">D1市場データ</div></div>
-</section>
+
 <section class="lead-section" id="lead-section" hidden aria-label="注目ニュース">
  <div class="section-head editorial-lead-head"><h2><span class="editorial-kicker">TOP STORY</span>注目ニュース</h2><small>市場の重要な動きをピックアップ</small></div>
  <div id="lead-story"></div>
@@ -283,7 +277,7 @@ const formatNum=value=>{const n=Number(value);return Number.isFinite(n)?n.toLoca
 const formatPct=value=>{const n=Number(value);return Number.isFinite(n)?(n>0?"+":"")+n.toFixed(2)+"%":"—"};
 const moveClass=value=>Number(value)>0?"up":Number(value)<0?"down":"flat";
 const signedDate=value=>{if(!value)return"";const d=new Date(value);return Number.isNaN(d.getTime())?String(value):d.toLocaleString("ja-JP",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});};
-let currentArticles=[],marketSummary={},marketData={},activeFilter="all";
+let currentArticles=[],marketData={},activeFilter="all";
 function quoteForArticle(article){
  const row=(marketData.articleQuotes||[]).find(item=>item.articleId===article.id);
  return row&&Array.isArray(row.quotes)?row.quotes:[];
@@ -373,18 +367,9 @@ function renderFx(){
  const rates=Array.isArray(marketData.fxRates)?marketData.fxRates:[];
  $("fx-rates").innerHTML=rates.length?'<div class="fx-list">'+rates.map(rate=>'<div class="fx-row"><span class="fx-name">'+esc(rate.pair)+'</span><span class="fx-rate">'+formatNum(rate.value)+'<span class="fx-change '+moveClass(rate.changePercent)+'">'+formatPct(rate.changePercent)+'</span></span></div>').join("")+'</div>':'<div class="status">為替レートは登録されていません。</div>';
 }
-function render(articles,summary,data){
+function render(articles,_summary,data){
  currentArticles=(Array.isArray(articles)?articles:[]).slice().sort((a,b)=>(Date.parse(b.publishedAt||b.createdAt||"")||0)-(Date.parse(a.publishedAt||a.createdAt||"")||0));
- marketSummary=summary||{};
  marketData=data||{};
- $("stat-companies").textContent=formatNum(marketSummary.companyCount);
- $("stat-movers").textContent=formatNum(marketSummary.risingCount)+" / "+formatNum(marketSummary.fallingCount);
- $("stat-movers-note").textContent="上昇 / 下落（基準価格比）";
- $("stat-fx").textContent=formatNum(marketSummary.fxCount);
- $("stat-status").textContent=marketSummary.marketHalted?"取引停止":"稼働中";
- $("stat-status").style.fontSize=marketSummary.marketHalted?"18px":"22px";
- $("stat-asof").textContent=marketData.asOf?"取得 "+signedDate(marketData.asOf):"D1市場データ";
- $("updated").textContent=marketData.asOf?"市場データ "+signedDate(marketData.asOf):"市場データを確認済み";
  renderMovers();renderFx();applyFilter();
 }
 async function load(){
@@ -401,10 +386,8 @@ async function load(){
   render(data.articles,data.summary,data.marketData);
  }catch(error){
   $("articles").innerHTML='<div class="empty"><strong>ニュースを読み込めませんでした</strong>'+esc(error.message||"通信エラー")+'<p><a href="/market/">市場トップへ戻る</a></p></div>';
-  ["stat-companies","stat-movers","stat-fx","stat-status"].forEach(id=>$(id).textContent="—");
   $("movers").textContent="市場データを取得できませんでした";
   $("fx-rates").textContent="市場データを取得できませんでした";
-  $("updated").textContent="読み込みエラー";
  }finally{$("reload").disabled=false;}
 }
 $("reload").addEventListener("click",load);
