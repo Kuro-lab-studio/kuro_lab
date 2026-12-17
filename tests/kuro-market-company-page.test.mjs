@@ -521,7 +521,7 @@ test("company console sends only its own company data instead of the full market
   assert.match(html, /function marketStatePayload\(s,symbol\)/);
   assert.match(html, /return\{cos:\[company\],corp:\{\[symbol\]:corp\}\}/);
   assert.match(html, /state:marketStatePayload\(s,SYM\)/);
-  assert.match(worker, /byteLength\(\) > 524288/);
+  assert.match(worker, /byteLength\(raw\) > 524288/);
   assert.match(worker, /rawOffers\.length > 250/);
   assert.match(html, /portfolio\.offers\.length>=250/);
 });
