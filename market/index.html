@@ -971,6 +971,7 @@ function connectMarketRealtime(){if(realtime.socket&&[WebSocket.OPEN,WebSocket.C
 addEventListener('storage',e=>{if(e.key===KEY)syncServerMarketState(true)});
 buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(loadMarketNews,60000);
 </script>
+<script src="/market/market-number-format.js?v=20261217-decimals-1" defer></script>
 </body>
 
 <script src="/kuro-store-public.js?v=20261128d1cosmetics"></script>
