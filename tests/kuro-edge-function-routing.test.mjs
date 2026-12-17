@@ -254,3 +254,11 @@ test("KURO COIN manual adjustment binds the exact number of ledger SQL parameter
   assert.ok(block.includes('.bind(ledgerId, amount, user.id, reason, JSON.stringify({ actorUserId: user.id, reason }), now, userId)'),
     "coin ledger INSERT must bind exactly seven values in SQL order");
 });
+
+test("KURO COIN adjustment submit button is handled at the capture stage", () => {
+  const page = read("admin/index.html");
+  assert.match(page, /id="opsCoinAdjustSubmit" type="button"/);
+  assert.match(page, /document\.addEventListener\("click",event=>\{[\s\S]*?closest\?\.\("#opsCoinAdjustSubmit"\)[\s\S]*?adjustOpsCoinBalance\(event\);[\s\S]*?\},true\)/);
+  assert.match(page, /\$\("#opsCoinAdjustForm"\)\.addEventListener\("submit",adjustOpsCoinBalance\)/,
+    "keyboard form submission should remain available");
+});
