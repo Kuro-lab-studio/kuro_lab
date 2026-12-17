@@ -1158,7 +1158,8 @@ test("public market order book caps legacy duplicate sell orders to each seller'
     history_json: "[]", fx_history_json: "[]", version: 1,
     created_at: new Date().toISOString(), updated_at: new Date().toISOString()
   }];
-  const db = fakeDb({ accounts });
+  const state = { ...STATE, orderPolicyVersion: 1 };
+  const db = fakeDb({ state, accounts });
   const response = await handleKuroMarketRequest(
     request("/api/kuro-market/state", "GET", null, false),
     { KURO_BACKEND_DB: db }
