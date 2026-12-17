@@ -625,14 +625,14 @@ test("crossed limit orders execute at the older maker price and update both acco
   await withAuthFetch(async () => {
     const buyer = {
       user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
-      orders_json: JSON.stringify([{ id: "bid-1", side: "buy", sym: "KRTC", q: 1, lp: 121, createdAtMs: 10 }]),
+      orders_json: JSON.stringify([{ id: "bid-1", side: "buy", sym: "KRTC", q: 1, lp: 150, createdAtMs: 10 }]),
       history_json: "[]", fx_history_json: "[]", version: 4,
       created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z"
     };
     const seller = {
       user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 10000,
       holdings_json: JSON.stringify({ KRTC: { q: 1, a: 110 } }), wallets_json: "{}",
-      orders_json: JSON.stringify([{ id: "ask-1", side: "sell", sym: "KRTC", q: 1, lp: 119, createdAtMs: 20 }]),
+      orders_json: JSON.stringify([{ id: "ask-1", side: "sell", sym: "KRTC", q: 1, lp: 149, createdAtMs: 20 }]),
       history_json: "[]", fx_history_json: "[]", version: 2,
       created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z"
     };
@@ -643,14 +643,14 @@ test("crossed limit orders execute at the older maker price and update both acco
     );
     const result = await response.json();
     assert.equal(response.status, 200);
-    assert.equal(result.state.cos[0].p, 121, "the older buy order is the maker and sets the execution price");
+    assert.equal(result.state.cos[0].p, 150, "the older buy order is the maker and sets the execution price");
     assert.equal(result.state.cos[0].vol, STATE.cos[0].vol + 1);
     const accountUpdates = db.calls.filter(call =>
       typeof call.sql === "string" && call.sql.includes("SET cash=?,holdings_json=?,wallets_json=")
     );
     assert.equal(accountUpdates.length, 2, "both counterparties are written");
-    assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 9878.879) < 0.000001));
-    assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 10120.879) < 0.000001));
+    assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 9849.85) < 0.000001));
+    assert.ok(accountUpdates.some(call => Math.abs(Number(call.values[0]) - 10149.85) < 0.000001));
     assert.ok(accountUpdates.every(call => call.values[3] === "[]"));
     assert.ok(db.calls.some(call => call.method === "batch"));
   });
