@@ -2,7 +2,7 @@
   "use strict";
   const SNAPSHOT_PATH = "/api/kuro-market/public-snapshot";
   let cachedSnapshot = null, cachedAt = 0, inflight = null;
-  const CACHE_MS = 5000;
+  const CACHE_MS = 2000;
 
   async function load(force) {
     if (!force && cachedSnapshot && Date.now() - cachedAt < CACHE_MS) return cachedSnapshot;
@@ -12,7 +12,7 @@
         method: "GET",
         headers: { Accept: "application/json" },
         credentials: "same-origin",
-        cache: "default"
+        cache: force ? "no-store" : "default"
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || result?.ok !== true) {
