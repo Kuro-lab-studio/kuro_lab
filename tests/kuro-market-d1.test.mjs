@@ -1587,3 +1587,52 @@ test("public market snapshot runs the matcher before returning the order book", 
   assert.equal(JSON.parse(buyer.history_json)[0].tradeType, "matched");
   assert.equal(JSON.parse(seller.history_json)[0].tradeType, "matched");
 });
+
+
+test("limit buy orders reject quantities that exceed available cash including fees", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 5000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account, accounts: [account] });
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "buy", symbol: "KRTC",
+        quantity: 2, limitPrice: 3000
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /必要な資金が不足/);
+  });
+});
+
+test("legacy buy orders are reduced to cash-backed quantity before matching", async () => {
+  const buyer = {
+    user_id: USER_ID, cash: 3050, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "underfunded-bid", side: "buy", sym: "KRTC", q: 2, lp: 3000, createdAtMs: 10
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const seller = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+    holdings_json: JSON.stringify({ KRTC: { q: 2, a: 120 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "backed-ask", side: "sell", sym: "KRTC", q: 2, lp: 3000, createdAtMs: 20
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const db = fakeDb({ account: buyer, accounts: [seller] });
+  const snapshot = await buildKuroMarketPublicSnapshot(db);
+  assert.deepEqual(snapshot.orderBook.KRTC.bids, []);
+  assert.deepEqual(snapshot.orderBook.KRTC.asks, [{ price: 3000, quantity: 1, orderCount: 1 }]);
+  assert.equal(JSON.parse(buyer.orders_json)[0].q, 2, "fixture input remains unchanged before persistence");
+  assert.ok(db.calls.some(call => typeof call.sql === "string" &&
+    call.sql.includes("SET cash=?,holdings_json=?,wallets_json=") &&
+    call.values[3] === "[]"));
+});
