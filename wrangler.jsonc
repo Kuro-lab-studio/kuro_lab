@@ -6,6 +6,24 @@
   "ai": {
     "binding": "AI"
   },
+  "queues": {
+    "producers": [
+      {
+        "binding": "MARKET_NEWS_IMAGE_QUEUE",
+        "queue": "kuro-market-news-images"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "kuro-market-news-images",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "retry_delay": 30,
+        "max_concurrency": 1
+      }
+    ]
+  },
   "vars": {
     "KURO_AI_ENABLED": "true",
     "KURO_MARKET_TURSO_MIGRATION": "false",
