@@ -348,6 +348,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
       const limitPrice = Number(order.lp);
       const permittedPrice = clampPrice(company, limitPrice);
       if (Math.abs(permittedPrice - limitPrice) > 0.0100001) continue;
+      participants.set(id, participant);
       orders.push({
         participant, order, index, price: limitPrice,
         time: Math.max(0, Number(order.createdAtMs) || Date.parse(row.updated_at || "") || index)
@@ -372,6 +373,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
       available = Math.max(0, Math.floor(Number(sellerHolding?.q) || 0));
       if (!available) {
         entry.order.q = 0;
+        entry.participant.modified = true;
         continue;
       }
       const affordable = Math.floor(
