@@ -218,6 +218,9 @@ async function ensureMarketTradeLedgerSchema(db) {
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_market_exchange_trades_symbol_time ON market_exchange_trades(symbol,executed_at DESC)"
   ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_exchange_trades_time ON market_exchange_trades(executed_at DESC)"
+  ).run();
   marketExchangeSchemaReady.add(db);
 }
 function prepareMarketExchangeTrade(db, trade) {
