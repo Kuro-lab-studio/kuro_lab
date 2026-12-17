@@ -890,7 +890,7 @@ test("pending order matching includes crossing orders after the first 200 open-o
     history_json: "[]", fx_history_json: "[]", version: 1,
     created_at: now, updated_at: now
   };
-  const db = fakeDb({ accounts: [...earlierNonCrossingBids, buyer, seller] });
+  const db = fakeDb({ account: buyer, accounts: [...earlierNonCrossingBids, seller] });
   const response = await handleKuroMarketRequest(
     request("/api/kuro-market/state", "GET", null, false),
     { KURO_BACKEND_DB: db }
