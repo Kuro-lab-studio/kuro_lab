@@ -43,32 +43,33 @@ function simulateAtPrice(orders, price, accountLimits, feeRate) {
 
   const cashLeft = new Map();
   const sharesLeft = new Map();
-  const inactiveBuyReserve = new Map();
-  const inactiveSellReserve = new Map();
+  const buyReserveByOrder = new Map();
+  const sellReserveByOrder = new Map();
+  const totalBuyReserve = new Map();
+  const totalSellReserve = new Map();
   for (const order of orders) {
     const id = String(order.userId || "");
-    if (order.side === "buy" && order.price + EPSILON < price) {
-      inactiveBuyReserve.set(id, (inactiveBuyReserve.get(id) || 0) +
-        order.quantity * order.price * (1 + feeRate));
-    }
-    if (order.side === "sell" && order.price - EPSILON > price) {
-      inactiveSellReserve.set(id, (inactiveSellReserve.get(id) || 0) + order.quantity);
+    if (order.side === "buy") {
+      const reserve = order.quantity * order.price * (1 + feeRate);
+      buyReserveByOrder.set(order.id, reserve);
+      totalBuyReserve.set(id, (totalBuyReserve.get(id) || 0) + reserve);
+    } else if (order.side === "sell") {
+      sellReserveByOrder.set(order.id, order.quantity);
+      totalSellReserve.set(id, (totalSellReserve.get(id) || 0) + order.quantity);
     }
   }
   for (const order of buys) {
     const id = String(order.userId || "");
     if (!cashLeft.has(id)) {
       const raw = Number(accountLimits[id]?.cash);
-      const available = Number.isFinite(raw) ? Math.max(0, raw - (inactiveBuyReserve.get(id) || 0)) : Infinity;
-      cashLeft.set(id, available);
+      cashLeft.set(id, Number.isFinite(raw) ? Math.max(0, raw) : Infinity);
     }
   }
   for (const order of sells) {
     const id = String(order.userId || "");
     if (!sharesLeft.has(id)) {
       const raw = Number(accountLimits[id]?.shares);
-      const available = Number.isFinite(raw) ? Math.max(0, Math.floor(raw - (inactiveSellReserve.get(id) || 0))) : Infinity;
-      sharesLeft.set(id, available);
+      sharesLeft.set(id, Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : Infinity);
     }
   }
 
@@ -98,10 +99,15 @@ function simulateAtPrice(orders, price, accountLimits, feeRate) {
 
     const buyerId = String(buy.userId || "");
     const sellerId = String(sell.userId || "");
+    const buyerOtherReserve = Math.max(0, (totalBuyReserve.get(buyerId) || 0) -
+      (buyReserveByOrder.get(buy.id) || 0));
+    const buyerAvailableCash = cashLeft.get(buyerId) - buyerOtherReserve;
     const affordable = unitCost > 0
-      ? Math.floor((cashLeft.get(buyerId) + EPSILON) / unitCost)
+      ? Math.floor((buyerAvailableCash + EPSILON) / unitCost)
       : 0;
-    const availableShares = sharesLeft.get(sellerId);
+    const sellerOtherReserve = Math.max(0, (totalSellReserve.get(sellerId) || 0) -
+      (sellReserveByOrder.get(sell.id) || 0));
+    const availableShares = Math.max(0, sharesLeft.get(sellerId) - sellerOtherReserve);
     const fillQuantity = Math.min(
       buy.remaining,
       sell.remaining,
@@ -126,7 +132,13 @@ function simulateAtPrice(orders, price, accountLimits, feeRate) {
     buy.remaining -= fillQuantity;
     sell.remaining -= fillQuantity;
     cashLeft.set(buyerId, cashLeft.get(buyerId) - fillQuantity * unitCost);
-    sharesLeft.set(sellerId, availableShares - fillQuantity);
+    buyReserveByOrder.set(buy.id, Math.max(0, (buyReserveByOrder.get(buy.id) || 0) -
+      fillQuantity * buy.price * (1 + feeRate)));
+    totalBuyReserve.set(buyerId, Math.max(0, (totalBuyReserve.get(buyerId) || 0) -
+      fillQuantity * buy.price * (1 + feeRate)));
+    sharesLeft.set(sellerId, sharesLeft.get(sellerId) - fillQuantity);
+    sellReserveByOrder.set(sell.id, Math.max(0, (sellReserveByOrder.get(sell.id) || 0) - fillQuantity));
+    totalSellReserve.set(sellerId, Math.max(0, (totalSellReserve.get(sellerId) || 0) - fillQuantity));
     quantity += fillQuantity;
   }
 
