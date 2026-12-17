@@ -73,10 +73,10 @@ test("company page inline JavaScript parses and loads the shared chart core", ()
 
 test("company information and policy fields have independent save actions", () => {
   for (const id of ["i_legal", "i_ceo", "i_found", "i_hq", "i_sec", "i_url", "i_biz"]) {
-    assert.match(html, new RegExp(id + ":\\["));
+    assert.match(html, new RegExp(id + ":\["));
   }
   for (const id of ["p_vis", "p_mid", "p_ret", "p_div", "p_pay"]) {
-    assert.match(html, new RegExp(id + ":\\["));
+    assert.match(html, new RegExp(id + ":\["));
   }
   assert.match(functionSource(html, "saveInfoField", "savePolicyField"), /k\.info\[key\]=value/);
   assert.match(functionSource(html, "savePolicyField", "saveInfo"), /k\.policy\[key\]=value/);
@@ -518,10 +518,10 @@ test("market normalizes legacy KURO SNS avatar proxy URLs through the public Sto
 
 
 test("company console sends only its own company data instead of the full market state", () => {
-  assert.match(html, /function marketStatePayload\\(s,symbol\\)/);
-  assert.match(html, /return\\{cos:\\[company\\],corp:\\{\\[symbol\\]:corp\\}\\}/);
-  assert.match(html, /state:marketStatePayload\\(s,SYM\\)/);
-  assert.match(worker, /byteLength\\(\\) > 524288/);
-  assert.match(worker, /rawOffers\\.length > 250/);
-  assert.match(html, /portfolio\\.offers\\.length>=250/);
+  assert.match(html, /function marketStatePayload\(s,symbol\)/);
+  assert.match(html, /return\{cos:\[company\],corp:\{\[symbol\]:corp\}\}/);
+  assert.match(html, /state:marketStatePayload\(s,SYM\)/);
+  assert.match(worker, /byteLength\(\) > 524288/);
+  assert.match(worker, /rawOffers\.length > 250/);
+  assert.match(html, /portfolio\.offers\.length>=250/);
 });
