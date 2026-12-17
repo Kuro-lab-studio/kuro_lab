@@ -2762,18 +2762,20 @@ function normalizeMarketNewsArticleSnapshot(value) {
 }
 
 function marketNewsSnapshotPoints(state, symbol, startAt, endAt) {
-  const bars = state && state.priceBars && state.priceBars[symbol] || {};
-  let rows = Array.isArray(bars["300000"]) ? bars["300000"] : [];
-  if (!rows.length) rows = Array.isArray(bars["60000"]) ? bars["60000"] : [];
-  let points = rows.map(row => Array.isArray(row) && row.length >= 5
-    ? { time: Number(row[0]), price: Number(row[4]) } : null
+  // Exact trade history is the preferred source. OHLC candles can collapse several
+  // executions in the same bucket into one point and would hide the original movement.
+  const history = state && state.priceHistory && Array.isArray(state.priceHistory[symbol])
+    ? state.priceHistory[symbol] : [];
+  let points = history.map(row => Array.isArray(row)
+    ? { time: Number(row[0]), price: Number(row[1]) } : null
   ).filter(point => point && point.time >= startAt && point.time <= endAt &&
     point.price > 0 && Number.isFinite(point.time) && Number.isFinite(point.price));
   if (!points.length) {
-    const history = state && state.priceHistory && Array.isArray(state.priceHistory[symbol])
-      ? state.priceHistory[symbol] : [];
-    points = history.map(row => Array.isArray(row)
-      ? { time: Number(row[0]), price: Number(row[1]) } : null
+    const bars = state && state.priceBars && state.priceBars[symbol] || {};
+    let rows = Array.isArray(bars["300000"]) ? bars["300000"] : [];
+    if (!rows.length) rows = Array.isArray(bars["60000"]) ? bars["60000"] : [];
+    points = rows.map(row => Array.isArray(row) && row.length >= 5
+      ? { time: Number(row[0]), price: Number(row[4]) } : null
     ).filter(point => point && point.time >= startAt && point.time <= endAt &&
       point.price > 0 && Number.isFinite(point.time) && Number.isFinite(point.price));
   }
