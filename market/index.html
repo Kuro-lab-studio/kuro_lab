@@ -571,8 +571,7 @@ function mShares(c){
   <div class="share-kpi"><small>自分の保有株数</small><strong>${total(held.q??0)}</strong><span>自分の口座で保有している数量</span></div>
  </div>
  <div class="share-breakdown">
-  <div><small>一般ユーザー保有（全体）</small><b>${total(inv.userHeldShares)}</b></div>
-  <div><small>BOT保有（全体）</small><b>${total(inv.botHeldShares)}</b></div>
+  <div><small>市場参加者保有（全体）</small><b>${total(inv.participantHeldShares??inv.heldShares)}</b></div>
   <div><small>自己株式</small><b>${total(inv.treasuryShares)}</b></div>
   <div><small>未配分株式</small><b>${total(inv.unallocatedShares)}</b></div>
  </div>`
