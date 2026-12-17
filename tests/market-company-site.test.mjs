@@ -21,37 +21,46 @@ test("company official website inline scripts are valid JavaScript", () => {
   }
 });
 
-test("company console saves a publication switch and per-section visibility through the existing mutation path", () => {
+test("company console exposes only the optional top image setting", () => {
   const html = read("market/company.html");
   assert.match(html, /\['site',\s*'公式サイト'\]/);
-  assert.match(html, /function saveCompanySiteSettings\(\)/);
-  assert.match(html, /published:!!\$\('site_published'\)\.checked/);
-  assert.match(html, /k\.site=\{\.\.\.next,updatedAt:new Date\(\)\.toISOString\(\)\}/);
-  assert.match(html, /mut\(\(s,k\)=>\{k\.site=/);
+  assert.match(html, /siteTopImageFile/);
+  assert.match(html, /uploadCompanySiteTopImage/);
+  assert.match(html, /removeCompanySiteTopImage/);
+  assert.match(html, /k\.site=\{heroImageUrl:imageUrl,updatedAt:new Date\(\)\.toISOString\(\)\}/);
+  assert.doesNotMatch(html, /site_published|site_show_company|site_show_policy|site_show_business|site_show_ir|site_show_market|site_show_performance|saveCompanySiteSettings/);
+  assert.match(html, /kuroMarketCompanySiteImageUpload/);
 });
 
-test("public company directory and detail page only show explicitly published sites", () => {
+test("public company pages automatically reflect registered company information", () => {
   const html = read("market/company-site.html");
-  assert.match(html, /item\.site\?\.published===true/);
-  assert.match(html, /settings\.published!==true/);
+  assert.match(html, /companies\.slice\(\)/);
+  assert.doesNotMatch(html, /published===true|published!==true/);
+  assert.match(html, /corp\.info/);
+  assert.match(html, /corp\.policy/);
+  assert.match(html, /corp\.business/);
+  assert.match(html, /corp\.fin/);
+  assert.match(html, /corp\.ir/);
+  assert.match(html, /heroImageUrl/);
   assert.match(html, /KuroMarketPublicData\.load\(\{force:true\}\)/);
-  assert.match(html, /performance:show\.performance/);
 });
 
-test("company publication settings are validated by the server and changes refresh the public snapshot", () => {
+test("company top image upload is persistent and protected by company session", () => {
   const api = read("kuro-market-d1.js");
   const worker = read("worker.js");
-  assert.match(api, /const site = corp\.site;/);
-  assert.match(api, /allowedSections\.some\(key => typeof sections\[key\] !== "boolean"\)/);
-  assert.ok(worker.includes('if (url.pathname === "/api/kuro-market/company")'));
-  assert.ok(worker.includes("queueKuroMarketPublicSnapshot(ctx, env)"));
+  assert.match(api, /handleKuroMarketCompanySiteImageRequest/);
+  assert.match(api, /verifyCompanySession\(env, auth\.user, symbol/);
+  assert.match(api, /folder", "kuro-market\/company-sites\/"/);
+  assert.match(api, /kuro-market-company-site-image/);
+  assert.match(api, /site\.heroImageUrl/);
+  assert.match(worker, /url\.pathname === "\\/api\\/kuro-market\\/company-site-image"/);
 });
 
-test("market and earnings pages expose links to published official company pages", () => {
+test("market and earnings pages always link to company websites", () => {
   const market = read("market/index.html");
   const earnings = read("market/earnings.html");
-  assert.match(market, /href="\/market\/company-site\.html"/);
-  assert.match(market, /S\.corp\?\.\[c\.s\]\?\.site\?\.published===true/);
-  assert.match(earnings, /snap\.corp\.site\?\.published===true/);
+  assert.match(market, /href="\/market\/company-site\.html\?symbol=/);
   assert.match(earnings, /href="\/market\/company-site\.html\?symbol=/);
+  assert.doesNotMatch(market, /site\?\.published===true/);
+  assert.doesNotMatch(earnings, /site\?\.published===true/);
 });
