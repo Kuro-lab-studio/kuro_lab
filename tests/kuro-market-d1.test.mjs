@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueue, processMarketNewsImageQueueMessage } from "../kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueueMessage } from "../kuro-market-d1.js";
 import { handleKuroMarketBotsRequest } from "../market-bots-d1.js";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
