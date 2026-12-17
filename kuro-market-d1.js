@@ -65,10 +65,7 @@ async function marketAccountPrepareInsert(db, row) {
   ).bind(row.user_id,row.cash,row.holdings_json,row.wallets_json,"[]",row.history_json,row.fx_history_json,row.version,row.created_at,row.updated_at);
 }
 async function marketAccountPrepareUpdate(db, row, expectedVersion) {
-  if (db?.marketAccounts?.prepareUpdate) {
-    const compatibilityRow = { ...row, orders_json: undefined };
-    return db.marketAccounts.prepareUpdate(compatibilityRow, expectedVersion);
-  }
+  if (db?.marketAccounts?.prepareUpdate) return db.marketAccounts.prepareUpdate(row, expectedVersion);
   return db.prepare(
     "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
   ).bind(row.cash,row.holdings_json,row.wallets_json,row.history_json,row.fx_history_json,row.updated_at,row.user_id,expectedVersion);
@@ -621,6 +618,9 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     counterpartyUpdates.push(await marketAccountPrepareUpdate(
       db, nextRow, Number(participant.row.version)
     ));
+    counterpartyUpdates.push(...marketAccountOrderOperations(
+      db, participant.row.user_id, participant.account.ord, now
+    ));
   }
   return {
     requestedQuantity, filledQuantity, remainingQuantity: remaining,
@@ -805,6 +805,7 @@ async function executePendingOrders(db, sharedRow) {
       .filter(order => Math.floor(Number(order?.q)) > 0);
     const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, now);
     accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
+    accountUpdates.push(...marketAccountOrderOperations(db, item.row.user_id, item.account.ord, now));
   }
 
   // Order removals caused by fills and the resulting quote/volume print are committed
@@ -1019,6 +1020,9 @@ async function executeCallAuction(db, sharedRow, requestedSymbol = "", scheduled
     );
     accountUpdates.push(await marketAccountPrepareUpdate(
       db, nextRow, Number(participant.row.version)
+    ));
+    accountUpdates.push(...marketAccountOrderOperations(
+      db, participant.row.user_id, participant.account.ord, now
     ));
   }
   const sharedUpdate = db.prepare(
@@ -1380,18 +1384,23 @@ function applyStockTrade(account, state, side, symbol, quantity, price, availabl
 }
 async function saveAccount(db, userId, account, expectedVersion) {
   const now = new Date().toISOString();
+  let accountUpdate;
   if (db?.marketAccounts?.prepareUpdate) {
     const existing = await marketAccountGet(db, userId);
     if (!existing || Number(existing.version) !== Number(expectedVersion)) return false;
     const next = marketAccountRowFromModel(existing, userId, account, now);
-    const result = await db.batch([await marketAccountPrepareUpdate(db, next, expectedVersion)]);
-    return Number(result?.[0]?.meta?.changes || 0) > 0;
+    accountUpdate = await marketAccountPrepareUpdate(db, next, expectedVersion);
+  } else {
+    const values = accountColumns(account);
+    accountUpdate = db.prepare(
+      "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
+    ).bind(...values, now, userId, expectedVersion);
   }
-  const values = accountColumns(account);
-  const result = await db.prepare(
-    "UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=?,orders_json=?,history_json=?,fx_history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?"
-  ).bind(...values, now, userId, expectedVersion).run();
-  return Number(result?.meta?.changes || 0) > 0;
+  const result = await db.batch([
+    accountUpdate,
+    ...marketAccountOrderOperations(db, userId, account.ord, now)
+  ]);
+  return Number(result?.[0]?.meta?.changes || 0) > 0;
 }
 async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
   if (db?.marketAccounts?.prepareUpdate) {
