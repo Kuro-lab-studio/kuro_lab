@@ -204,6 +204,7 @@ export function getScheduledMarketAuctionEvent(timestampMs = Date.now()) {
   const session = getMarketExchangeSession(timestampMs);
   if (!session.isBusinessDay) return null;
   const targets = [
+    { minute: 480, auctionType: "daily_reset" },
     { minute: 540, auctionType: "morning_open" },
     { minute: 750, auctionType: "afternoon_open" },
     { minute: 930, auctionType: "afternoon_close" }
