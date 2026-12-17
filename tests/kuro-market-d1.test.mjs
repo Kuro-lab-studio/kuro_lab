@@ -563,7 +563,7 @@ test("the first purchase of newly issued shares credits the company once", async
     const result = await response.json();
     assert.equal(response.status, 200);
     assert.equal(result.ok, true);
-    const sharedUpdate = db.calls.find(call => typeof call.sql === "string" && call.sql.includes("UPDATE market_shared_state SET state_json=?"));
+    const sharedUpdate = db.calls.filter(call => typeof call.sql === "string" && call.sql.includes("UPDATE market_shared_state SET state_json=?")).at(-1);
     assert.ok(sharedUpdate);
     const saved = JSON.parse(sharedUpdate.values[0]);
     assert.equal(saved.corp.KRTC.cash, 741);
