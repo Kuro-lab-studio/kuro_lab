@@ -646,8 +646,8 @@ function raise(){const c=cur(),k=K(),q=Math.floor(inp('r_q')),pp=txt('r_p'),pr=p
    finally{issueInProgress=false}
   })()})}
 function buyback(){const c=cur(),k=K(),q=Math.floor(inp('b_q')),pp=txt('b_p'),pr=pp?+pp:c.p;if(!(q>0)||!(pr>0))return toast('取得株数と取得上限価格を正しく入力してください',1);
- const estimated=q*pr;if(estimated>k.cash)return toast('会社資金が不足しています',1);if(k.treasury+q>c.sh)return toast('自己株式が発行済株式数を超えます',1);
- go({title:'市場から自社株を買い戻します',danger:estimated>=k.cash*.5,ok:'取得する',lines:[`${f(q,0)}株まで、1株 ${f(pr)} KCO 以下の売り注文から取得します。`,`最大予算：${f(estimated)} KCO（実際の支払いは成立数量・価格によって変わります）`,'会社自身の保有株や売り注文がない株式は買い戻しません。','約定した株式は自己株式になり、売り手の保有数・KCO残高と売買履歴にも反映されます。']},()=>{void(async()=>{
+ const availableShares=Math.max(0,Math.floor(Number(c.sh||0)-Number(k.treasury||0))),companyCash=Math.max(0,Number(k.cash)||0);if(!(companyCash>0))return toast('自社株買いに使える会社資金がありません',1);if(!(availableShares>0))return toast('買い戻し可能な流通株式がありません',1);if(q>100000000||pr>1e12)return toast('取得株数または上限価格が上限を超えています',1);const estimated=q*pr;
+ go({title:'市場から自社株を買い戻します',danger:Math.min(estimated,companyCash)>=companyCash*.5,ok:'取得する',lines:[`${f(q,0)}株まで、1株 ${f(pr)} KCO 以下の売り注文から取得します。`,`会社資金：${f(companyCash)} KCO。資金が足りる範囲で部分約定します。`,'会社自身の保有株や売り注文がない株式は買い戻しません。','約定した株式は自己株式になり、売り手の保有数・KCO残高と売買履歴にも反映されます。']},()=>{void(async()=>{
   try{
    const result=await window.kuroMarketCompanyApi('POST',{action:'buyback',symbol:SYM,quantity:q,price:pr,configVersion:marketSharedVersion});
    marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
