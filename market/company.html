@@ -163,6 +163,7 @@ details.card summary.dt{padding:12px 16px;cursor:pointer;font-weight:700;font-si
 /* 会社データはKURO MARKETのCloudflare D1を正本にします。 */
 const SKS='kuro_corp_sym',SKO='kuro_corp_ok',LIMIT=.2;
 const $=id=>document.getElementById(id);
+const ChartCore=window.KuroMarketChartCore;
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const f=(n,d=2)=>n===null||n===undefined||n===''||!Number.isFinite(Number(n))?'—':Number(n).toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
 const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(v>=0?'+':'')+f(v),cls=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':v>=0?'up':'down',arw=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':v>=0?'▲':'▼';
