@@ -774,11 +774,15 @@ async function executePendingOrders(db, sharedRow) {
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) return sharedRow;
 
-  // Read the single shared pool of user orders. Matching is price-time priority:
-  // best bid/highest first, best ask/lowest first, then oldest order.
+  // Read every account with an open order. The public book aggregates all accounts;
+  // truncating this list would leave visible orders permanently outside the matcher.
+  // Matching is price-time priority: best bid/highest first, best ask/lowest first,
+  // then oldest order.
   const rows = (await marketAccountAll(db))
-    .filter(row => Array.isArray(parseJson(row.orders_json, [])) && parseJson(row.orders_json, []).length)
-    .slice(0, 200);
+    .filter(row => {
+      const orders = parseJson(row.orders_json, []);
+      return Array.isArray(orders) && orders.length > 0;
+    });
   if (!rows.length) return sharedRow;
 
   const participants = rows.map(row => ({
@@ -882,8 +886,9 @@ async function executePendingOrders(db, sharedRow) {
           Number(seller.hold?.[symbol]?.q) || 0
         ));
         if (ask.remaining > remainingOwned) {
-          ask.remaining = 0;
-          ask.order.q = 0;
+          // Keep any still-backed remainder; remove only the unsupported excess.
+          ask.remaining = remainingOwned;
+          ask.order.q = remainingOwned;
           ask.changed = true;
           ask.participant.changed = true;
         }
