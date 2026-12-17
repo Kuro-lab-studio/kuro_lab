@@ -573,7 +573,7 @@ function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" 
  $('mnav').innerHTML=(mode==='fx'?T:T.filter(t=>['home','market','hold','hist','exchange'].includes(t[0]))).map(([k,l])=>`<button aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`).join('');
  $('m_s').setAttribute('aria-pressed',mode==='stock');$('m_f').setAttribute('aria-pressed',mode==='fx')}
 function table(rows,empty){return rows||`<tr><td colspan="9" style="text-align:center;color:var(--sub);padding:28px">${empty}</td></tr>`}
-function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${c.n}</span><span class="sec">${c.s} ・ ${c.sec}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,c.p>=c.o):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
+function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${c.n}</span><span class="sec">${c.s} ・ ${c.sec}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,c.p>=c.o):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
 const mhead='<thead><tr><th>銘柄</th><th>現在値 (KCO)</th><th>前日比</th><th>騰落率</th><th>発行済株式数</th><th>市場購入可能株数</th><th>新規発行残数</th><th>時価総額</th><th>推移</th></tr></thead>';
 const tabsHtml=(cur,fn)=>`<span class="tabs">${Object.keys(GR).map(r=>`<button aria-pressed="${r===cur}" onclick="${fn}('${r}')">${r}</button>`).join('')}</span>`;
 const typeHtml=()=>`<span class="tabs"><button aria-pressed="${ctype==='candle'}" onclick="setType('candle')">ローソク足</button><button aria-pressed="${ctype==='line'}" onclick="setType('line')">ライン</button></span>`;
@@ -778,13 +778,14 @@ function est(){const c=cur();if(!c||!$('x_est'))return;if(!(Number(c.p)>0)){$('x
  $('x_est').textContent=f(lp*q)+' KCO（手数料 '+f(lp*q*FEE)+'）'}
 async function go(side){
  const c=cur(),q=Math.floor($('x_q').value),lim=$('x_ot').value==='l',lp=+$('x_lp').value,el=$('x_msg');
- if(!(Number(c?.p)>0)||!(Number(c?.o)>0)||!(Number(c?.sh)>0)){el.style.color='var(--up)';el.textContent='初値・発行済株式数が未設定のため、まだ注文できません。';return}
+ if(!(Number(c?.sh)>0)){el.style.color='var(--up)';el.textContent='発行済株式数が未設定のため、注文できません。';return}
+ if(!lim&&(!(Number(c?.p)>0)||!(Number(c?.o)>0))){el.style.color='var(--up)';el.textContent='初値未成立です。買い・売りの指値注文を出すと、最初の約定価格が初値になります。';return}
  if(!(q>0)){el.style.color='var(--up)';el.textContent='数量を1以上の整数で入力してください';return}
  if(lim&&!(lp>0)){el.style.color='var(--up)';el.textContent='指値価格を入力してください';return}
  el.style.color='var(--sub)';el.textContent='サーバーに注文を送信しています…';
  const result=await marketTradeAction({action:lim?'place_limit_order':'stock_trade',side,symbol:c.s,quantity:q,limitPrice:lim?lp:null,tradeType:'secondary'});
  if(result.error){el.style.color='var(--up)';el.textContent=result.error;return}
- el.style.color='var(--sub)';el.textContent=lim?'指値注文を受け付けました。':'成行注文が約定しました。';
+ el.style.color='var(--sub)';el.textContent=lim?(Number(cur()?.p)>0?'指値注文を受け付けました。':'指値注文を受け付けました。初回の売買成立を待っています。'):'成行注文が約定しました。';
  refresh();
 }
 async function cancelOrd(id){
