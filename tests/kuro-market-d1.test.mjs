@@ -1156,6 +1156,53 @@ test("legacy duplicate market orders are removed and sell quantity is capped to 
   });
 });
 
+test("confirmed stale coat sell order is removed once without changing account assets", async () => {
+  await withAuthFetch(async () => {
+    const state = structuredClone(STATE);
+    state.orderPolicyVersion = 1;
+    state.cos.push({
+      s: "SUZUKI", n: "coat", sec: "transportation",
+      p: 700, o: 700, op: 700, h: 700, l: 700, sh: 350, vol: 0
+    });
+    const account = {
+      user_id: USER_ID, cash: 321,
+      holdings_json: JSON.stringify({
+        SUZUKI: { q: 2, a: 700 },
+        KRTC: { q: 5, a: 100 }
+      }),
+      wallets_json: JSON.stringify({ USD: { q: 3, c: 3 } }),
+      orders_json: JSON.stringify([
+        { id: "coat-stale-ask", side: "sell", sym: "SUZUKI", q: 2, lp: 700, createdAtMs: 100 },
+        { id: "keep-coat-bid", side: "buy", sym: "SUZUKI", q: 1, lp: 650, createdAtMs: 200 },
+        { id: "keep-other-ask", side: "sell", sym: "KRTC", q: 1, lp: 120, createdAtMs: 300 }
+      ]),
+      history_json: JSON.stringify([{ type: "unchanged", amount: 1 }]),
+      fx_history_json: "[]", version: 9,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const originalHoldings = JSON.parse(account.holdings_json);
+    const db = fakeDb({ state, account, accounts: [account] });
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/state"),
+      { KURO_BACKEND_DB: db }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.state.legacyOrderCleanupVersion, 1);
+    assert.deepEqual(result.account.ord.map(order => order.id), [
+      "keep-coat-bid", "keep-other-ask"
+    ]);
+    assert.deepEqual(JSON.parse(account.holdings_json), originalHoldings);
+    assert.equal(account.cash, 321);
+    assert.deepEqual(JSON.parse(account.wallets_json), { USD: { q: 3, c: 3 } });
+    assert.deepEqual(JSON.parse(account.history_json), [{ type: "unchanged", amount: 1 }]);
+    assert.deepEqual(result.orderBook.SUZUKI.asks, []);
+    assert.deepEqual(result.orderBook.SUZUKI.bids, [
+      { price: 650, quantity: 1, orderCount: 1 }
+    ]);
+  });
+});
+
 test("market refuses immediate sells and duplicate limit sells that use already reserved shares", async () => {
   await withAuthFetch(async () => {
     const account = {
