@@ -377,11 +377,12 @@ test("company Worker accepts a new product queued for AI metrics and rejects cli
 });
 
 
-test("market list and company detail display separate live share availability counts", () => {
+test("market detail combines all market participants into one holding total", () => {
   assert.match(marketHtml, /市場購入可能株数/);
   assert.match(marketHtml, /新規発行残数/);
-  assert.match(marketHtml, /userHeldShares/);
-  assert.match(marketHtml, /botHeldShares/);
+  assert.match(marketHtml, /participantHeldShares/);
+  assert.match(marketHtml, /市場参加者保有（全体）/);
+  assert.doesNotMatch(marketHtml, /userHeldShares|botHeldShares|BOT保有/);
   assert.match(marketHtml, /S\.shareInventory/);
   assert.match(marketHtml, /S\.orderBook/);
   assert.match(marketHtml, /売り注文残高/);
