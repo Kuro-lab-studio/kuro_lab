@@ -51,31 +51,27 @@ function upsertMarketPriceBar(symbolBars, interval, timestamp, price, volume) {
   const quantity = Math.max(0, Number(volume) || 0);
   const last = rows[rows.length - 1];
   let index = last && Number(last[0]) === bucket ? rows.length - 1 : -1;
-  if (index < 0 && (!last || Number(last[0]) < bucket)) {
-    rows.push([bucket, quote, quote, quote, quote, quantity]);
-    index = rows.length - 1;
-  } else if (index < 0) {
-    index = rows.findIndex(item => Array.isArray(item) && Number(item[0]) >= bucket);
-    if (index >= 0 && Number(rows[index][0]) === bucket) {
-      // Reuse an existing bucket when a delayed execution arrives.
+  let isNew = false;
+  if (index < 0) {
+    if (!last || Number(last[0]) < bucket) {
+      rows.push([bucket, quote, quote, quote, quote, quantity]);
+      index = rows.length - 1;
+      isNew = true;
     } else {
-      rows.splice(index < 0 ? rows.length : index, 0, [bucket, quote, quote, quote, quote, quantity]);
-      index = index < 0 ? rows.length - 1 : index;
+      index = rows.findIndex(item => Array.isArray(item) && Number(item[0]) >= bucket);
+      if (index < 0 || Number(rows[index][0]) !== bucket) {
+        if (index < 0) index = rows.length;
+        rows.splice(index, 0, [bucket, quote, quote, quote, quote, quantity]);
+        isNew = true;
+      }
     }
   }
-  if (rows[index] && Number(rows[index][0]) === bucket &&
-      !(rows[index][1] === quote && rows[index][2] === quote && rows[index][3] === quote &&
-        rows[index][4] === quote && rows[index][5] === quantity)) {
+  if (!isNew) {
     const bar = rows[index];
-    if (Number(bar[1]) === quote && Number(bar[2]) === quote &&
-        Number(bar[3]) === quote && Number(bar[4]) === quote && Number(bar[5]) === quantity) {
-      // This is the newly inserted bucket; no aggregation is needed.
-    } else {
-      bar[2] = Math.max(Number(bar[2]) || quote, quote);
-      bar[3] = Math.min(Number(bar[3]) || quote, quote);
-      bar[4] = quote;
-      bar[5] = Math.max(0, Number(bar[5]) || 0) + quantity;
-    }
+    bar[2] = Math.max(Number(bar[2]) || quote, quote);
+    bar[3] = Math.min(Number(bar[3]) || quote, quote);
+    bar[4] = quote;
+    bar[5] = Math.max(0, Number(bar[5]) || 0) + quantity;
   }
   const retention = MARKET_PRICE_BAR_RETENTION[key] || size;
   const cutoff = time - retention - size;
