@@ -873,6 +873,7 @@ function recordStockExecution(state, symbol, quantity, price, timestamp = Date.n
   const q = Math.max(0, Math.floor(Number(quantity) || 0));
   const rawPrice = Number(price);
   if (!company || !(q > 0) || !(rawPrice > 0) || !Number.isFinite(rawPrice)) return null;
+  const hadQuote = Number(company.p) > 0 && Number(company.o) > 0;
   // This function records completed trades, including limit-order fills.
   // Preserve the actual execution price instead of applying the quote-movement band.
   const executedPrice = Math.round(rawPrice * 100) / 100;
