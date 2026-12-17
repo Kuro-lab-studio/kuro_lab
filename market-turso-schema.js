@@ -36,6 +36,82 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
     ]
   },
   {
+    name: "market_exchange_orders",
+    createSql: `CREATE TABLE IF NOT EXISTS market_exchange_orders (
+      order_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      limit_price REAL NOT NULL CHECK (limit_price > 0),
+      created_at_ms INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    )`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_exchange_orders_symbol_side_price_time ON market_exchange_orders(symbol,side,limit_price,created_at_ms,order_id)",
+      "CREATE INDEX IF NOT EXISTS idx_market_exchange_orders_user_symbol ON market_exchange_orders(user_id,symbol)"
+    ],
+    triggers: [
+      `CREATE TRIGGER IF NOT EXISTS market_exchange_orders_account_insert
+       AFTER INSERT ON market_user_accounts
+       BEGIN
+         INSERT OR REPLACE INTO market_exchange_orders(
+           order_id,user_id,symbol,side,quantity,limit_price,created_at_ms,updated_at
+         )
+         SELECT
+           CAST(json_extract(item.value,'$.id') AS TEXT),
+           NEW.user_id,
+           UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT))),
+           LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT))),
+           CAST(json_extract(item.value,'$.q') AS INTEGER),
+           CAST(json_extract(item.value,'$.lp') AS REAL),
+           CAST(COALESCE(json_extract(item.value,'$.createdAtMs'),0) AS INTEGER),
+           NEW.updated_at
+         FROM json_each(CASE WHEN json_valid(NEW.orders_json)=1 THEN NEW.orders_json ELSE '[]' END) AS item
+         WHERE COALESCE(CAST(json_extract(item.value,'$.id') AS TEXT),'')<>''
+           AND UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT)))<>''
+           AND LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT))) IN ('buy','sell')
+           AND CAST(COALESCE(json_extract(item.value,'$.q'),0) AS INTEGER)>0
+           AND CAST(COALESCE(json_extract(item.value,'$.lp'),0) AS REAL)>0;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS market_exchange_orders_account_update
+       AFTER UPDATE OF orders_json ON market_user_accounts
+       BEGIN
+         DELETE FROM market_exchange_orders WHERE user_id=NEW.user_id;
+         INSERT OR REPLACE INTO market_exchange_orders(
+           order_id,user_id,symbol,side,quantity,limit_price,created_at_ms,updated_at
+         )
+         SELECT
+           CAST(json_extract(item.value,'$.id') AS TEXT),
+           NEW.user_id,
+           UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT))),
+           LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT))),
+           CAST(json_extract(item.value,'$.q') AS INTEGER),
+           CAST(json_extract(item.value,'$.lp') AS REAL),
+           CAST(COALESCE(json_extract(item.value,'$.createdAtMs'),0) AS INTEGER),
+           NEW.updated_at
+         FROM json_each(CASE WHEN json_valid(NEW.orders_json)=1 THEN NEW.orders_json ELSE '[]' END) AS item
+         WHERE COALESCE(CAST(json_extract(item.value,'$.id') AS TEXT),'')<>''
+           AND UPPER(TRIM(CAST(json_extract(item.value,'$.sym') AS TEXT)))<>''
+           AND LOWER(TRIM(CAST(json_extract(item.value,'$.side') AS TEXT))) IN ('buy','sell')
+           AND CAST(COALESCE(json_extract(item.value,'$.q'),0) AS INTEGER)>0
+           AND CAST(COALESCE(json_extract(item.value,'$.lp'),0) AS REAL)>0;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS market_exchange_orders_account_delete
+       AFTER DELETE ON market_user_accounts
+       BEGIN
+         DELETE FROM market_exchange_orders WHERE user_id=OLD.user_id;
+       END`
+    ]
+  },
+  {
+    name: "market_exchange_orders_migrations",
+    createSql: `CREATE TABLE IF NOT EXISTS market_exchange_orders_migrations (
+      version TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    )`
+  },
+  {
     name: "market_exchange_trades",
     createSql: `CREATE TABLE IF NOT EXISTS market_exchange_trades (
       trade_id TEXT PRIMARY KEY,
