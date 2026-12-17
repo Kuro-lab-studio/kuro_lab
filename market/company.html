@@ -174,11 +174,11 @@ function rd(){return S?JSON.parse(JSON.stringify(S)):null}
 /* 企業ごとの経営データ。未登録の数値は推測で補わない。 */
 function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.corp[sym];
  if(!k)k=s.corp[sym]={info:{legal:c.n+' 株式会社',ceo:'',founded:'',hq:'',biz:'',emp:0,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:0,fin:[],ir:[],log:[]};
- k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
+ k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.published=k.site.published===true;k.site.title=String(k.site.title||c.n||'').slice(0,80);k.site.tagline=String(k.site.tagline||'').slice(0,160);k.site.sections=Object.assign({company:true,policy:true,business:true,ir:true,market:true,performance:false},k.site.sections&&typeof k.site.sections==='object'?k.site.sections:{});k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
 let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1;
 const authed=()=>window.companyAdminVerified===true&&window.companySessionVerified===true&&window.companySessionSymbol===SYM&&sessionStorage.getItem(SKO)==='1'&&!!S&&S.cos.some(c=>c.s===SYM);
 const cur=()=>S.cos.find(c=>c.s===SYM),K=()=>ens(S,SYM);
-const TABS=[['dash','概要'],['business','事業経営'],['info','会社情報'],['policy','経営方針'],['shares','株式管理'],['buyback','自社株買い'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
+const TABS=[['dash','概要'],['business','事業経営'],['info','会社情報'],['policy','経営方針'],['site','公式サイト'],['shares','株式管理'],['buyback','自社株買い'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
 function toast(m,err){const t=$('toast');t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
 /* ===== 経営操作モード・確認ダイアログ ===== */
 let edit=false,editEnd=0,editTimer=null;const EDIT_MS=10*60*1000;
@@ -431,6 +431,24 @@ business(){const k=K(),b=k.business||{offers:[]},offers=Array.isArray(b.offers)?
   '</div><p class="note">供給上限は1時間単位です。市場は15分ごとに処理するため、1サイクルでは4分の1相当を適用します。食品・製造品などは通常有限です。セキュリティソフトなどのデジタルライセンスはAI審査キューで登録順に審査します。審査中は通常の供給上限が適用されます。AI原価・品質、NPC解約率も自動判定です。</p><button class="btn mt" onclick="addBusinessOffer()">商品・サービスを登録</button></div></div>'+
   '<div class="card mt"><h2>事業一覧（'+offers.length+'件）</h2><div class="scroll"><table><thead><tr><th class="l">商品・サービス</th><th>価格</th><th>AI原価</th><th>AI品質</th><th>NPC解約率</th><th>固定費</th><th>供給上限 / 時間</th><th>無制限審査</th><th>前回販売 / 契約</th><th>前回売上 / 利益</th><th>状態</th><th>操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="12" class="empty">まだ事業がありません。最初の商品・サービスを登録してください。</td></tr>')+'</tbody></table></div><p class="note body">価格・固定費・1時間あたり供給上限・無制限申請は各行から変更できます。審査結果と市場結果（販売数・契約数・売上・利益）は市場エンジンが自動更新します。</p></div>';
 },
+site(){const c=cur(),site=K().site||{},sections=site.sections||{},toggle=(id,label,checked)=>'<label class="chk"><input type="checkbox" id="'+id+'"'+(checked?' checked':'')+'> '+label+'</label>';
+ const url='/market/company-site.html?symbol='+encodeURIComponent(c.s);
+ return '<div class="card"><h2>企業公式サイト <span class="hint">企業管理に保存した情報を公開ページへ反映します。</span></h2><div class="body">'+
+ '<p class="note" style="padding:0 0 12px">公開URL：<a href="'+url+'" target="_blank" rel="noopener noreferrer">KURO MARKET 企業公式サイトを開く ↗</a></p>'+
+ '<div class="frm"><div><label for="site_title">サイトに表示する企業名</label><input id="site_title" type="text" maxlength="80" value="'+esc(site.title||c.n)+'"></div>'+
+ '<div><label for="site_tagline">キャッチコピー・冒頭メッセージ</label><input id="site_tagline" type="text" maxlength="160" value="'+esc(site.tagline||'')+'"></div></div>'+
+ '<label class="chk" style="margin:18px 0"><input type="checkbox" id="site_published"'+(site.published?' checked':'')+'> 企業公式サイトを公開する</label>'+
+ '<h3 style="font-size:13px;margin:18px 0 8px">公開する情報</h3><div class="grid g2">'+
+ toggle('site_show_company','企業情報・会社概要',sections.company!==false)+
+ toggle('site_show_policy','経営理念・経営方針',sections.policy!==false)+
+ toggle('site_show_business','事業内容・商品一覧',sections.business!==false)+
+ toggle('site_show_ir','IR・企業のお知らせ',sections.ir!==false)+
+ toggle('site_show_market','株価・市場情報',sections.market!==false)+
+ toggle('site_show_performance','決算・業績情報（公開する場合のみ）',sections.performance===true)+
+ '</div><p class="note">決算・業績情報は初期設定で非公開です。社内向けの情報や操作ログは公式サイトに表示しません。</p>'+
+ '<button class="btn mt" onclick="saveCompanySiteSettings()">公式サイト設定を保存</button></div></div>'+
+ '<div class="card mt"><h2>公開内容について</h2><div class="body"><p class="note" style="padding:0">公開ページは会社情報・経営方針・登録済み商品・IR発表・市場データを読み取り表示します。企業管理で内容を変更すると、公開スナップショットの更新後にページへ反映されます。公開を停止すると公式サイトの内容は表示されません。</p></div></div>';
+},
 info(){const c=cur(),i=K().info,employeeCount=S.corp[SYM]?f(i.emp,0):'—';
  const infoField=(label,id,value,type='text',wide=false)=>`<div${wide?' class="full"':''}><label>${label}</label><div class="frm" style="grid-template-columns:minmax(0,1fr) auto;align-items:start"><div>${type==='textarea'?'<textarea id="'+id+'" maxlength="400">'+esc(value)+'</textarea>':type==='industry'?window.KuroMarketIndustryOptions.select(id,value):'<input id="'+id+'" type="'+type+'" maxlength="120" value="'+esc(value)+'">'}</div><button class="btn sm" onclick="saveInfoField('${id}')">この項目だけ保存</button></div></div>`;
  return`<div class="card"><h2>会社情報<span class="hint">各項目の横にあるボタンで、その項目だけを個別に保存できます。</span></h2><div class="body"><div class="grid g2">
@@ -502,6 +520,27 @@ async function changeCompanyPassword(event){if(event)event.preventDefault();if(!
  sessionStorage.setItem(COMPANY_SESSION_PREFIX+SYM,result.companySessionToken);$('cc_current').value='';$('cc_new').value='';$('cc_confirm').value='';addLog('会社ログインパスワードを変更');toast('会社ログインパスワードを変更しました。他の会社ログインは無効になりました。');}
  catch(error){toast(error.message||'会社パスワードを変更できませんでした',1)}
  finally{if(button){button.disabled=false;button.textContent='会社パスワードを変更';}}
+}
+/* ===== 操作：会社公式サイト ===== */
+function saveCompanySiteSettings(){
+ const current=K().site||{},title=txt('site_title')||cur().n,tagline=txt('site_tagline');
+ if(title.length>80)return toast('サイト名は80文字以内で入力してください',1);
+ if(tagline.length>160)return toast('キャッチコピーは160文字以内で入力してください',1);
+ const next={published:!!$('site_published').checked,title,tagline,sections:{
+  company:!!$('site_show_company').checked,policy:!!$('site_show_policy').checked,
+  business:!!$('site_show_business').checked,ir:!!$('site_show_ir').checked,
+  market:!!$('site_show_market').checked,performance:!!$('site_show_performance').checked
+ }};
+ if(JSON.stringify(current.published===true)===JSON.stringify(next.published)&&
+    String(current.title||'')===next.title&&String(current.tagline||'')===next.tagline&&
+    JSON.stringify(current.sections||{})===JSON.stringify(next.sections))return toast('変更がありません');
+ const labels=Object.entries(next.sections).filter(([,value])=>value).map(([key])=>({company:'企業情報',policy:'経営方針',business:'商品・事業',ir:'IR',market:'株価情報',performance:'業績情報'}[key]));
+ go({title:'企業公式サイトの設定を保存します',ok:'保存する',lines:[
+  '公開状態：'+(next.published?'公開':'非公開'),
+  'サイト名：'+next.title,
+  '表示する情報：'+(labels.join('・')||'なし'),
+  '公開URL：/market/company-site.html?symbol='+cur().s
+ ]},()=>mut((s,k)=>{k.site={...next,updatedAt:new Date().toISOString()};return{m:'企業公式サイトの設定を保存しました'}}));
 }
 /* ===== 操作：会社情報・方針 ===== */
 const INFO_FIELD_MAP={i_legal:['legal','正式名称'],i_ceo:['ceo','代表者'],i_found:['founded','設立日'],i_hq:['hq','本店所在地'],i_sec:['sec','業種'],i_biz:['biz','事業内容'],i_url:['url','公式サイト']};
