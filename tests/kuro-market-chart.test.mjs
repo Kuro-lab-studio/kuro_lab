@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import ChartCore from "../market/chart-core.js";
+
+test("long chart ranges build usable daily and weekly bars", () => {
+  assert.equal(ChartCore.getChartSpan("1日"), 24 * 60 * 60 * 1000);
+  assert.equal(ChartCore.getCandleInterval("1日"), 60 * 60 * 1000);
+  assert.equal(ChartCore.getCandleInterval("1週間"), 24 * 60 * 60 * 1000);
+  assert.equal(ChartCore.getCandleInterval("1か月"), 24 * 60 * 60 * 1000);
+  assert.equal(ChartCore.getCandleInterval("1年"), 7 * 24 * 60 * 60 * 1000);
+});
+
+test("OHLC aggregation preserves open, high, low, close and volume", () => {
+  const interval = 60 * 60 * 1000;
+  const rows = [
+    { t: interval + 1000, price: 100, volume: 2 },
+    { t: interval + 2000, price: 112, volume: 3 },
+    { t: interval + 3000, price: 96, volume: 4 },
+    { t: interval + 4000, price: 105, volume: 1 }
+  ];
+  assert.deepEqual(ChartCore.toOHLC(rows, "1時間"), [
+    { t: interval, o: 100, h: 112, l: 96, c: 105, v: 10 }
+  ]);
+});
+
+test("live one-second candles are aggregated into selected chart intervals", () => {
+  const rows = [
+    { t: 10_000, o: 100, h: 104, l: 99, c: 103, v: 5 },
+    { t: 11_000, o: 103, h: 109, l: 102, c: 108, v: 7 },
+    { t: 15_000, o: 108, h: 110, l: 105, c: 106, v: 2 }
+  ];
+  const bars = ChartCore.aggregateBars(rows, "1分");
+  assert.equal(bars.length, 1);
+  assert.deepEqual(bars[0], { t: 0, o: 100, h: 110, l: 99, c: 106, v: 14 });
+});
+
+test("history and realtime bars do not double-count an identical candle's volume", () => {
+  const historical = [{ t: 60_000, o: 100, h: 110, l: 95, c: 105, v: 12 }];
+  const live = [{ t: 60_000, o: 100, h: 112, l: 94, c: 108, v: 12 }];
+  assert.deepEqual(ChartCore.mergeLiveBars(historical, live), [
+    { t: 60_000, o: 100, h: 112, l: 94, c: 108, v: 12 }
+  ]);
+});
+
+test("short data sets use the actual available width and never create a negative start", () => {
+  assert.deepEqual(ChartCore.visibleWindow(4, 90, 0), {
+    start: 0, end: 4, visible: 4, offset: 0
+  });
+  assert.deepEqual(ChartCore.visibleWindow(100, 20, 500), {
+    start: 80, end: 100, visible: 20, offset: 0
+  });
+  assert.deepEqual(ChartCore.visibleWindow(0, 90, 10), {
+    start: 0, end: 0, visible: 0, offset: 0
+  });
+});
+
+test("index chart includes a period-start baseline before the first execution", () => {
+  const now = 10 * 24 * 60 * 60 * 1000;
+  const companies = [
+    { s: "AAA", o: 100, p: 110 },
+    { s: "BBB", o: 200, p: 220 }
+  ];
+  const history = {
+    AAA: [[now - 20 * 24 * 60 * 60 * 1000, 90, 1], [now - 2 * 60 * 60 * 1000, 110, 5]],
+    BBB: [[now - 20 * 24 * 60 * 60 * 1000, 180, 1], [now - 1 * 60 * 60 * 1000, 220, 3]]
+  };
+  const samples = ChartCore.buildIndexSamples(companies, history, "1日", now);
+  assert.equal(samples[0].t, now - 24 * 60 * 60 * 1000);
+  assert.equal(samples[0].price, 100);
+  assert.deepEqual(samples.slice(1).map(x => x.price), [105, 110]);
+});
+
+test("index chart starts a new listing from its opening quote when no earlier history exists", () => {
+  const now = 100 * 60 * 60 * 1000;
+  const samples = ChartCore.buildIndexSamples(
+    [{ s: "NEW", o: 50, p: 60 }],
+    { NEW: [[now - 30 * 60 * 1000, 60, 2]] },
+    "1時間",
+    now
+  );
+  assert.equal(samples[0].price, 50);
+  assert.equal(samples[1].price, 60);
+});
