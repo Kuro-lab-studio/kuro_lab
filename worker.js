@@ -5947,7 +5947,7 @@ export default {
           status: 200,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=5, s-maxage=10, stale-while-revalidate=30",
+            "Cache-Control": "public, max-age=1, s-maxage=2, stale-while-revalidate=0",
             "Vary": "Accept-Encoding"
           }
         });
