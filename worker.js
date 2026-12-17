@@ -5613,7 +5613,11 @@ async function handleKuroGamePublicRelay(request) {
       if (value) headers.set(name, value);
     }
     headers.set("X-Content-Type-Options", "nosniff");
-    if (!headers.has("Cache-Control")) headers.set("Cache-Control", "public, max-age=60");
+    if (url.pathname === "/api/kurogame-public/public-cosmetics") {
+      headers.set("Cache-Control", "no-store");
+    } else if (!headers.has("Cache-Control")) {
+      headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
+    }
     return new Response(upstream.body, { status: upstream.status, headers });
   } catch (error) {
     console.error("KURO Game public relay failed", upstreamPath, error?.message || error);
