@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueue } from "../kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueueMessage } from "../kuro-market-d1.js";
 import { handleKuroMarketBotsRequest } from "../market-bots-d1.js";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -1464,6 +1464,11 @@ test("market news image settings select a provider and queue existing articles",
       }]
     };
     const db = fakeDb({ state });
+    const queueMessages = [];
+    const env = {
+      KURO_BACKEND_DB: db, KURO_ADMIN_DB: db,
+      MARKET_NEWS_IMAGE_QUEUE: { async send(message) { queueMessages.push(message); } }
+    };
     const response = await handleKuroMarketRequest(
       request("/api/kuro-market/news", "POST", {
         action: "settings",
@@ -1474,10 +1479,12 @@ test("market news image settings select a provider and queue existing articles",
         eventCooldownMinutes: 2,
         dailyArticleLimit: 120
       }),
-      { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db }
+      env
     );
     const result = await response.json();
     assert.equal(response.status, 200);
+    assert.equal(queueMessages.length, 1, "enabling images should start the queue immediately");
+    assert.equal(queueMessages[0].type, "process_next");
     assert.equal(result.settings.imageEnabled, true);
     assert.equal(result.settings.imageProvider, "openai");
     assert.equal(result.articles[0].imageStatus, "pending");
@@ -1498,15 +1505,20 @@ test("market news image retry resets a failed article and requeues it", async ()
       }]
     };
     const db = fakeDb({ state });
+    const queueMessages = [];
     const response = await handleKuroMarketRequest(
       request("/api/kuro-market/news", "POST", { action: "retry_image", articleId: "image-retry-1" }),
-      { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db }
+      {
+        KURO_BACKEND_DB: db, KURO_ADMIN_DB: db,
+        MARKET_NEWS_IMAGE_QUEUE: { async send(message) { queueMessages.push(message); } }
+      }
     );
     const result = await response.json();
     assert.equal(response.status, 200);
     assert.equal(result.articles[0].imageStatus, "pending");
     assert.equal(result.articles[0].imageAttempts, 0);
     assert.equal(result.articles[0].imageError, "");
+    assert.equal(queueMessages.length, 1, "manual retry should enqueue processing immediately");
   });
 });
 
@@ -1519,6 +1531,11 @@ test("market news image queue generates one image and persists its Cloudinary UR
       title: "KURO TECHの値動き", summary: "市場データに基づく画像生成テスト",
       body: "このテスト記事に合わせた画像を生成します。",
       sourceFacts: [{ company: "KURO TECH", symbol: "KRTC", type: "市場価格データ" }],
+      imageStatus: "pending", imageAttempts: 0
+    }, {
+      id: "image-queue-2", status: "published", category: "市場速報",
+      title: "次の記事の画像", summary: "次の画像も順番に処理します",
+      body: "2件目の記事の画像生成キュー継続を確認します。",
       imageStatus: "pending", imageAttempts: 0
     }]
   };
@@ -1536,10 +1553,12 @@ test("market news image queue generates one image and persists its Cloudinary UR
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   try {
-    const result = await processMarketNewsImageQueue(db, {
+    const queueMessages = [];
+    const result = await processMarketNewsImageQueueMessage(db, {
       KURO_BACKEND_DB: db,
       CLOUDINARY_CLOUD_NAME: "test-cloud",
       CLOUDINARY_UPLOAD_PRESET: "test_unsigned",
+      MARKET_NEWS_IMAGE_QUEUE: { async send(message) { queueMessages.push(message); } },
       AI: {
         async run(model, input) {
           imageCalls++;
@@ -1553,10 +1572,13 @@ test("market news image queue generates one image and persists its Cloudinary UR
     assert.equal(uploadCalls, 1);
     assert.equal(result.status, "ready");
     assert.equal(result.provider, "cloudflare");
+    assert.equal(queueMessages.length, 1, "the next pending article should be chained as a queue message");
+    assert.equal(queueMessages[0].type, "process_next");
     const saved = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first();
     const savedState = JSON.parse(saved.state_json);
     assert.equal(savedState.newsArticles[0].imageStatus, "ready");
     assert.equal(savedState.newsArticles[0].imageUrl, "https://res.cloudinary.com/test-cloud/image/upload/v1/market-news-image-queue-1.jpg");
+    assert.equal(savedState.newsArticles[1].imageStatus, "pending");
   } finally {
     globalThis.fetch = previousFetch;
   }

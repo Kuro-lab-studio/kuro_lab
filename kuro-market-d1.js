@@ -2780,6 +2780,55 @@ export async function processMarketNewsImageQueue(db, env) {
   }
 }
 
+async function getMarketNewsImageQueueDelaySeconds(db) {
+  const row = await ensureSharedState(db);
+  const state = normalizeMarketState(parseJson(row?.state_json, {}));
+  if (!marketNewsSettings(state.newsSettings).imageEnabled) return null;
+  const now = Date.now();
+  const pending = state.newsArticles.filter(item =>
+    item.imageStatus === "pending" && Number(item.imageAttempts || 0) < 3
+  );
+  if (pending.length) {
+    const nextAt = Math.min(...pending.map(item => Number(item.imageNextAttemptAt || 0)));
+    return Math.max(0, Math.ceil((nextAt - now) / 1000));
+  }
+  const processing = state.newsArticles.filter(item => item.imageStatus === "processing");
+  if (processing.length) {
+    const recoveryAt = Math.min(...processing.map(item => {
+      const startedAt = Date.parse(item.imageUpdatedAt || "");
+      return Number.isFinite(startedAt) ? startedAt + 15 * 60 * 1000 : now;
+    }));
+    return Math.max(1, Math.ceil((recoveryAt - now) / 1000));
+  }
+  return null;
+}
+
+async function enqueueMarketNewsImageWork(env) {
+  const queue = env?.MARKET_NEWS_IMAGE_QUEUE;
+  if (!queue || typeof queue.send !== "function") {
+    console.error("[KURO MARKET NEWS] image queue binding is unavailable");
+    return false;
+  }
+  try {
+    await queue.send({ type: "process_next" });
+    return true;
+  } catch (error) {
+    console.error("[KURO MARKET NEWS] image queue enqueue failed", String(error?.message || error).slice(0, 180));
+    return false;
+  }
+}
+
+export async function processMarketNewsImageQueueMessage(db, env) {
+  const result = await processMarketNewsImageQueue(db, env);
+  const delaySeconds = await getMarketNewsImageQueueDelaySeconds(db);
+  const queue = env?.MARKET_NEWS_IMAGE_QUEUE;
+  if (delaySeconds !== null && queue && typeof queue.send === "function") {
+    const options = delaySeconds > 0 ? { delaySeconds } : undefined;
+    await queue.send({ type: "process_next" }, options);
+  }
+  return result;
+}
+
 async function generateKuroMarketNews(db, env, { force = false, scheduled = false, actorUserId = null, agentId = "editor", event = null } = {}) {
   const row = await ensureSharedState(db);
   const state = normalizeMarketState(parseJson(row?.state_json, {}));
@@ -2987,6 +3036,7 @@ async function generateKuroMarketNews(db, env, { force = false, scheduled = fals
     currentSettings.lastError = "";
     currentState.newsSettings = currentSettings;
     await persistMarketNewsState(db, currentState, currentRow, actorUserId);
+    if (article.imageStatus === "pending") await enqueueMarketNewsImageWork(env);
     if (actorUserId) {
       await adminAudit(db, actorUserId, "market_news_generated", null, {
         articleId: article.id, title: article.title, factIds: article.factIds, agentId: article.agentId,
@@ -3279,6 +3329,7 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
     target.imageProvider = marketNewsSettings(state.newsSettings).imageProvider;
     target.imageUpdatedAt = new Date().toISOString();
     await persistMarketNewsState(db, state, row, auth.user.id);
+    await enqueueMarketNewsImageWork(env);
     return json({
       ok: true, articles: state.newsArticles, settings: marketNewsSettings(state.newsSettings),
       imageProviders: marketNewsImageProviderStatus(env)
@@ -3333,6 +3384,9 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
       next.imageQueuedArticles = 0;
     }
     await persistMarketNewsState(db, state, row, auth.user.id);
+    if (next.imageEnabled && state.newsArticles.some(item => item.imageStatus === "pending")) {
+      await enqueueMarketNewsImageWork(env);
+    }
     await adminAudit(db, auth.user.id, "market_news_settings", null, next);
     return json({
       ok: true, articles: state.newsArticles, settings: next,
@@ -3382,6 +3436,7 @@ async function handleKuroMarketNewsRequest(request, env, db, origin) {
     throw Object.assign(new Error("未対応のニュース操作です。"), { status: 400 });
   }
   await persistMarketNewsState(db, state, row, auth.user.id);
+  if (article.imageStatus === "pending") await enqueueMarketNewsImageWork(env);
   await adminAudit(db, auth.user.id, "market_news_" + action, null, { articleId, title: article.title || "" });
   return json({ ok: true, articles: state.newsArticles, settings: marketNewsSettings(state.newsSettings) }, 200, origin);
 }
@@ -3614,20 +3669,12 @@ export async function handleKuroMarketScheduledNews(env, { periodic = false } = 
         periodicResult = { skipped: true, reason: "auto_generation_disabled" };
       }
     }
-    let imageQueue = { skipped: true, reason: "image_generation_disabled", processed: 0 };
-    try {
-      imageQueue = await processMarketNewsImageQueue(db, env);
-    } catch (imageError) {
-      imageQueue = { skipped: false, processed: 0, error: String(imageError?.message || imageError).slice(0, 180) };
-      console.error("[KURO MARKET NEWS] image queue failed", imageQueue.error);
-    }
     const snsPublish = await publishMarketNewsToSns(db, env);
     return {
-      skipped: Boolean(eventResult.skipped && periodicResult.skipped && snsPublish.skipped && imageQueue.skipped),
+      skipped: Boolean(eventResult.skipped && periodicResult.skipped && snsPublish.skipped),
       monitor: { checkedAt: runtime.lastCheckedAt, detected: monitor.detected, queued: runtime.events.filter(item => item.status === "queued").length },
       event: eventResult,
       periodic: periodicResult,
-      imageQueue,
       snsPublish
     };
   } catch (error) {
