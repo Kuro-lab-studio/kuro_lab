@@ -133,8 +133,10 @@ test("continuous-session orders keep time priority inside the closing auction", 
 
 test("daily price limits and special quote update widths follow price bands", () => {
   assert.equal(dailyPriceLimitWidth(99), 30);
-  assert.equal(dailyPriceLimitWidth(100), 50);
+  assert.equal(dailyPriceLimitWidth(100), 30);
+  assert.equal(dailyPriceLimitWidth(100.1), 50);
   assert.deepEqual(dailyPriceLimitBand(99), { lower: 69, upper: 129, width: 30 });
   assert.equal(specialQuoteUpdateWidth(199), 5);
-  assert.equal(specialQuoteUpdateWidth(200), 8);
+  assert.equal(specialQuoteUpdateWidth(200), 5);
+  assert.equal(specialQuoteUpdateWidth(200.1), 8);
 });
