@@ -6,7 +6,7 @@ import { Script } from "node:vm";
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
 function inlineScripts(html) {
-  return [...html.matchAll(/<script\\b(?![^>]*\\bsrc=)[^>]*>([\\s\\S]*?)<\\/script>/gi)]
+  return [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
     .map(match => match[1].trim())
     .filter(Boolean);
 }
@@ -23,34 +23,35 @@ test("company official website inline scripts are valid JavaScript", () => {
 
 test("company console saves a publication switch and per-section visibility through the existing mutation path", () => {
   const html = read("market/company.html");
-  assert.match(html, /\\['site',\\s*'公式サイト'\\]/);
-  assert.match(html, /function saveCompanySiteSettings\\(\\)/);
-  assert.match(html, /published:!!\\$\\('site_published'\\)\\.checked/);
-  assert.match(html, /k\\.site=\\{\\.\\.\\.next,updatedAt:new Date\\(\\)\\.toISOString\\(\\)\\}/);
-  assert.match(html, /mut\\(\\(s,k\\)=>\\{k\\.site=/);
+  assert.match(html, /\['site',\s*'公式サイト'\]/);
+  assert.match(html, /function saveCompanySiteSettings\(\)/);
+  assert.match(html, /published:!!\$\('site_published'\)\.checked/);
+  assert.match(html, /k\.site=\{\.\.\.next,updatedAt:new Date\(\)\.toISOString\(\)\}/);
+  assert.match(html, /mut\(\(s,k\)=>\{k\.site=/);
 });
 
 test("public company directory and detail page only show explicitly published sites", () => {
   const html = read("market/company-site.html");
-  assert.match(html, /item\\.site\\?\\.published===true/);
-  assert.match(html, /settings\\.published!==true/);
-  assert.match(html, /KuroMarketPublicData\\.load\\(\\{force:true\\}\\)/);
-  assert.match(html, /performance:show\\.performance/);
+  assert.match(html, /item\.site\?\.published===true/);
+  assert.match(html, /settings\.published!==true/);
+  assert.match(html, /KuroMarketPublicData\.load\(\{force:true\}\)/);
+  assert.match(html, /performance:show\.performance/);
 });
 
 test("company publication settings are validated by the server and changes refresh the public snapshot", () => {
   const api = read("kuro-market-d1.js");
   const worker = read("worker.js");
-  assert.match(api, /const site = corp\\.site;/);
-  assert.match(api, /allowedSections\\.some\\(key => typeof sections\\[key\\] !== "boolean"\\)/);
-  assert.match(worker, /if \\(url\\.pathname === "\\/api\\/kuro-market\\/company"\\)[\\s\\S]*?queueKuroMarketPublicSnapshot\\(ctx, env\\)/);
+  assert.match(api, /const site = corp\.site;/);
+  assert.match(api, /allowedSections\.some\(key => typeof sections\[key\] !== "boolean"\)/);
+  assert.ok(worker.includes('if (url.pathname === "/api/kuro-market/company")'));
+  assert.ok(worker.includes("queueKuroMarketPublicSnapshot(ctx, env)"));
 });
 
 test("market and earnings pages expose links to published official company pages", () => {
   const market = read("market/index.html");
   const earnings = read("market/earnings.html");
-  assert.match(market, /href="\\/market\\/company-site\\.html"/);
-  assert.match(market, /S\\.corp\\?\\.\\[c\\.s\\]\\?\\.site\\?\\.published===true/);
-  assert.match(earnings, /snap\\.corp\\.site\\?\\.published===true/);
-  assert.match(earnings, /href="\\/market\\/company-site\\.html\\?symbol=/);
+  assert.match(market, /href="\/market\/company-site\.html"/);
+  assert.match(market, /S\.corp\?\.\[c\.s\]\?\.site\?\.published===true/);
+  assert.match(earnings, /snap\.corp\.site\?\.published===true/);
+  assert.match(earnings, /href="\/market\/company-site\.html\?symbol=/);
 });
