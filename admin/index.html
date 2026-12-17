@@ -1545,8 +1545,8 @@ function showLogin(message){
 }
 function showApp(user){$("#loginView").hidden=true;$("#appView").hidden=false;$("#account").textContent=user.email||"管理者";$("#loginError").textContent="";}
 async function checkAdmin(user){
- // 管理者の許可リストはCloudflare D1の admin_users のみを正とする。
- // ブラウザー側のロール値やSupabase関数の応答だけでは絶対に入室させない。
+ // Supabase public.admin_users を管理権限の正本とし、D1は非同期ミラーとしてのみ扱う。
+ // 入室判定はKuroGame API経由でSupabaseの現在の階級を検証する。
  const {data:sessionData,error:sessionError}=await db.auth.getSession();
  if(sessionError)throw sessionError;
  const accessToken=sessionData.session?.access_token;
