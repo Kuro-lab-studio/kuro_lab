@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews } from "../kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot } from "../kuro-market-d1.js";
 import { handleKuroMarketBotsRequest } from "../market-bots-d1.js";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -214,7 +214,15 @@ test("company buyback API executes real seller orders, caps fills by company cas
   const accounts = [
     sellerAccount(USER_ID, { cash: 0, shares: 100, orderQuantity: 100, price: 50, orderId: "owner-sell" }),
     sellerAccount("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", { cash: 100, shares: 2, orderQuantity: 7, price: 100, orderId: "seller-a" }),
-    sellerAccount("cccccccc-cccc-4ccc-8ccc-cccccccccccc", { cash: 100, shares: 10, orderQuantity: 4, price: 105, orderId: "seller-b" })
+    {
+      ...sellerAccount("cccccccc-cccc-4ccc-8ccc-cccccccccccc", {
+        cash: 100, shares: 10, orderQuantity: 7, price: 105, orderId: "seller-b"
+      }),
+      orders_json: JSON.stringify([
+        { id: "seller-b", side: "sell", sym: "KRTC", q: 7, lp: 105, createdAtMs: 105000 },
+        { id: "seller-b-duplicate", side: "sell", sym: "KRTC", q: 7, lp: 110, createdAtMs: 110000 }
+      ])
+    }
   ];
   const state = structuredClone(STATE);
   state.corp = { KRTC: { cash: 350, treasury: 2, auth: 1000000, log: [] } };
@@ -246,7 +254,17 @@ test("company buyback API executes real seller orders, caps fills by company cas
   const sellerB = accounts.find(row => row.user_id.startsWith("cccc"));
   assert.ok(Math.abs(sellerB.cash - 204.895) < 1e-9);
   assert.equal(JSON.parse(sellerB.holdings_json).KRTC.q, 9);
-  assert.equal(JSON.parse(sellerB.orders_json)[0].q, 3);
+  assert.equal(JSON.parse(sellerB.orders_json)[0].q, 6);
+  assert.equal(JSON.parse(sellerB.orders_json)[1].q, 3,
+    "duplicate sell orders are trimmed to the seller's remaining holdings");
+  const publicSnapshot = await buildKuroMarketPublicSnapshot(db);
+  const sellerBook = publicSnapshot.orderBook.KRTC;
+  assert.deepEqual(sellerBook.asks, [
+    { price: 105, quantity: 6, orderCount: 1 },
+    { price: 110, quantity: 3, orderCount: 1 }
+  ]);
+  assert.equal(sellerBook.askTotal, 9,
+    "the public book must not expose more shares than the seller still owns");
   assert.equal(JSON.parse(sellerB.history_json)[0].tradeType, "buyback");
   assert.ok(db.calls.some(call => call.method === "batch"), "shared state and seller accounts commit in one batch");
 });
@@ -1092,11 +1110,11 @@ test("public market state reports current share inventory including human and BO
 
 test("public market state aggregates pending limit orders into price-level buy and sell boards", async () => {
   const accounts = [
-    { user_id: "user-a", holdings_json: "{}", orders_json: JSON.stringify([
+    { user_id: "user-a", holdings_json: JSON.stringify({ KRTC: { q: 100, a: 100 } }), orders_json: JSON.stringify([
       { id: "ask-1", side: "sell", sym: "KRTC", q: 100, lp: 125 },
       { id: "bid-1", side: "buy", sym: "KRTC", q: 200, lp: 119 }
     ]) },
-    { user_id: "user-b", holdings_json: "{}", orders_json: JSON.stringify([
+    { user_id: "user-b", holdings_json: JSON.stringify({ KRTC: { q: 130, a: 100 } }), orders_json: JSON.stringify([
       { id: "ask-2", side: "sell", sym: "KRTC", q: 50, lp: 125 },
       { id: "ask-3", side: "sell", sym: "KRTC", q: 80, lp: 128 },
       { id: "bid-2", side: "buy", sym: "KRTC", q: 100, lp: 119 },
@@ -1123,7 +1141,34 @@ test("public market state aggregates pending limit orders into price-level buy a
   assert.equal(book.bidTotal, 340);
   assert.equal(book.askOrderCount, 3);
   assert.equal(book.bidOrderCount, 3);
-  assert.ok(db.calls.some(call => call.method === "all" && /json_valid\(account\.orders_json\)/.test(call.sql)));
+  assert.ok(db.calls.some(call => call.method === "all" && /FROM market_user_accounts/.test(call.sql)));
+});
+
+test("public market order book caps legacy duplicate sell orders to each seller's real holdings", async () => {
+  const accounts = [{
+    user_id: "seller-limited",
+    cash: 0,
+    holdings_json: JSON.stringify({ KRTC: { q: 20, a: 100 } }),
+    wallets_json: "{}",
+    orders_json: JSON.stringify([
+      { id: "old-best-ask", side: "sell", sym: "KRTC", q: 14, lp: 125, createdAtMs: 10 },
+      { id: "excess-ask", side: "sell", sym: "KRTC", q: 10, lp: 126, createdAtMs: 20 }
+    ]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  }];
+  const db = fakeDb({ accounts });
+  const response = await handleKuroMarketRequest(
+    request("/api/kuro-market/state", "GET", null, false),
+    { KURO_BACKEND_DB: db }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(result.orderBook.KRTC.asks, [
+    { price: 125, quantity: 14, orderCount: 1 },
+    { price: 126, quantity: 6, orderCount: 1 }
+  ]);
+  assert.equal(result.orderBook.KRTC.askTotal, 20);
 });
 
 test("legacy duplicate market orders are removed and sell quantity is capped to actual holdings", async () => {
