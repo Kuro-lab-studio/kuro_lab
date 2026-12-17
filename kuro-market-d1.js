@@ -3295,6 +3295,24 @@ export async function handleKuroMarketRequest(request, env) {
   const db = await getKuroMarketDb(env);
   if (!db) return json({ error: "市場データベースに接続できません。" }, 503, origin);
   try {
+    await ensureMarketExchangeSchema(db);
+    if (url.pathname === "/api/kuro-market/trades" && request.method === "GET") {
+      const symbol = String(url.searchParams.get("symbol") || "").trim().toUpperCase();
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(url.searchParams.get("limit")) || 50)));
+      if (symbol && !/^[A-Z0-9]{2,6}$/.test(symbol)) {
+        throw Object.assign(new Error("銘柄コードが正しくありません。"), { status: 400 });
+      }
+      const rows = symbol
+        ? await getAll(db.prepare(
+            "SELECT trade_id,symbol,quantity,price,notional,mechanism,executed_at " +
+            "FROM market_exchange_trades WHERE symbol=? ORDER BY executed_at DESC,trade_id DESC LIMIT ?"
+          ).bind(symbol, limit))
+        : await getAll(db.prepare(
+            "SELECT trade_id,symbol,quantity,price,notional,mechanism,executed_at " +
+            "FROM market_exchange_trades ORDER BY executed_at DESC,trade_id DESC LIMIT ?"
+          ).bind(limit));
+      return json({ ok: true, trades: rows }, 200, origin);
+    }
     if (url.pathname === "/api/kuro-market/exchange") {
       return await handleMarketExchangeRequest(request, env, db, origin);
     }
