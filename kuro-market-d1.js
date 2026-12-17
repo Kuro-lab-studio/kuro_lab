@@ -3790,6 +3790,7 @@ export async function handleKuroMarketRequest(request, env) {
       if (hasState) {
         const currentState = normalizeMarketState(parseJson(sharedRow.state_json, {}));
         const nextState = normalizeMarketState(body.state);
+        nextState.orderPolicyVersion = currentState.orderPolicyVersion;
         nextState.priceHistory = currentState.priceHistory;
         const requestedPriceChanges = new Map((Array.isArray(body.priceChanges) ? body.priceChanges : [])
           .filter(item => item && typeof item.symbol === "string")
