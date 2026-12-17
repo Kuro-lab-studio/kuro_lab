@@ -1578,7 +1578,7 @@ test("public market snapshot runs the matcher before returning the order book", 
     history_json: "[]", fx_history_json: "[]", version: 1,
     created_at: new Date().toISOString(), updated_at: new Date().toISOString()
   };
-  const db = fakeDb({ accounts: [buyer, seller] });
+  const db = fakeDb({ account: buyer, accounts: [seller] });
   const snapshot = await buildKuroMarketPublicSnapshot(db);
   assert.equal(snapshot.state.cos[0].p, 130);
   assert.equal(snapshot.state.cos[0].vol, STATE.cos[0].vol + 2);
