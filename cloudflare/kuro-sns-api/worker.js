@@ -2644,13 +2644,18 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
    const form=new FormData();
    form.append("file",new Blob([fileBytes],{type:contentType}));
    form.append("upload_preset",env.CLOUDINARY_UPLOAD_PRESET);
+    form.append("folder","kurosns/user-media-30d");
+    form.append("tags","kurosns_retention_30d");
+    form.append("context","app=kurosns|retention=30_days");
    const r=await fetch("https://api.cloudinary.com/v1_1/"+env.CLOUDINARY_CLOUD_NAME+"/auto/upload",{method:"POST",body:form});
    const data=await parse(r);
    if(!r.ok)return bad("Cloudinaryへのアップロードに失敗しました",502);
    if(!data.secure_url)return bad("CloudinaryからメディアURLが返されませんでした",502);
    const resourceType=String(data.resource_type||(isVideo?"video":""));
    if(isVideo&&resourceType!=="video")return bad("Cloudinaryで動画として保存できませんでした",502);
-   return json({url:data.secure_url,resourceType,format:String(data.format||""),bytes:Number(data.bytes||fileBytes.byteLength)});
+   const uploadedAt=Date.parse(String(data.created_at||""))||now();
+    if(data.public_id&&data.resource_type)await enqueueCloudinaryUpload(env,data,uploadedAt);
+    return json({url:data.secure_url,resourceType,format:String(data.format||""),bytes:Number(data.bytes||fileBytes.byteLength),publicId:String(data.public_id||""),assetId:String(data.asset_id||""),createdAt:uploadedAt});
   }
  return bad("未対応のAPIルートです: "+m+" "+p,404);
 }
