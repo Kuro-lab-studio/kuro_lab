@@ -3427,11 +3427,31 @@ export async function handleKuroMarketRequest(request, env) {
           sharedMarketChanged = true;
         } else if (action === "place_limit_order") {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため注文できません。"), { status: 423 });
+          if (price > 1e12 || !isValidTickPrice(price)) {
+            throw Object.assign(new Error("指値価格がKURO MARKETの呼値に合っていません。価格帯に応じた最小刻みで指定してください。"), { status: 400 });
+          }
           if (Number(company.p) > 0 && Number(company.o) > 0) {
             const permitted = clampPrice(company, price);
             if (Math.abs(permitted - price) > 0.0100001) {
               throw Object.assign(new Error("指値価格が本日の値幅制限を超えています。"), { status: 400 });
             }
+          }
+          const reservations = getOrderReservations(account);
+          if (side === "buy") {
+            const requiredCash = q * price * (1 + MARKET_FEE);
+            const freeCash = Math.max(0, Number(account.cash) - reservations.cash);
+            if (requiredCash > freeCash + 1e-8) {
+              throw Object.assign(new Error("他の買い注文で確保している資金を除くと、注文に必要なKCOが不足しています。"), { status: 400 });
+            }
+          } else {
+            const holding = account.hold?.[symbol];
+            const freeShares = Math.max(0, Math.floor(Number(holding?.q || 0) - reservations.reservedShares));
+            if (q > freeShares) {
+              throw Object.assign(new Error("他の売り注文で確保している株数を除くと、売却可能な保有株が不足しています。"), { status: 400 });
+            }
+          }
+          if (account.ord.length >= 100) {
+            throw Object.assign(new Error("未約定注文は1口座につき100件までです。先に注文を約定または取消してください。"), { status: 400 });
           }
           const opposite = account.ord.find(order => order?.sym === symbol && order?.side !== side &&
             ((side === "buy" && price >= Number(order.lp)) || (side === "sell" && price <= Number(order.lp))));
@@ -3440,7 +3460,6 @@ export async function handleKuroMarketRequest(request, env) {
             id: crypto.randomUUID(), side, sym: symbol, q, lp: price,
             createdAtMs: Date.now()
           });
-          account.ord = account.ord.slice(-100);
           orderBookNeedsMatching = true;
         } else {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため取引できません。"), { status: 423 });
