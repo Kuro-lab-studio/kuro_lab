@@ -340,8 +340,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     const id = String(row.user_id || "");
     if (!id || id === String(userId)) continue;
     const account = accountFromRow(row);
-    const participant = { row, account };
-    participants.set(id, participant);
+    const participant = { row, account, modified: false };
     for (let index = 0; index < account.ord.length; index++) {
       const order = account.ord[index];
       if (order?.sym !== symbol || order?.side !== (side === "buy" ? "sell" : "buy") ||
@@ -404,6 +403,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
       throw Object.assign(new Error("買い注文の残高確認に失敗しました。"), { status: 409 });
     }
     entry.order.q = Math.max(0, Math.floor(Number(entry.order.q)) - fillQuantity);
+    entry.participant.modified = true;
     remaining -= fillQuantity;
     filledQuantity += fillQuantity;
     totalValue += price * fillQuantity;
@@ -416,10 +416,8 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
   const now = new Date().toISOString();
   const counterpartyUpdates = [];
   for (const participant of participants.values()) {
+    if (!participant.modified) continue;
     participant.account.ord = participant.account.ord.filter(order => Math.floor(Number(order?.q)) > 0);
-    const rowChanged = rows.some(row => String(row.user_id) === String(participant.row.user_id) &&
-      JSON.stringify(parseJson(row.orders_json, [])) !== JSON.stringify(participant.account.ord));
-    if (!rowChanged) continue;
     const nextRow = marketAccountRowFromModel(
       participant.row, participant.row.user_id, participant.account, now
     );
