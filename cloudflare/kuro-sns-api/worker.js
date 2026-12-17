@@ -284,21 +284,26 @@ function cloudinaryMediaFromUrl(value,cloudName){
  if(!parsed.pathname.startsWith(prefix))return null;
  const match=parsed.pathname.slice(prefix.length).match(/^(image|video|raw)\/upload\/(.+)$/);
  if(!match)return null;
+ const resourceType=match[1];
  let path=match[2];
  const versionMatch=path.match(/(?:^|\/)v[0-9]+\/(.+)$/);
  if(versionMatch)path=versionMatch[1];
- path=path.replace(/^\/+/,"");
- if(!path||path.includes("/../")||path.includes("\\\\"))return null;
+ else if(path.split("/").some((segment,index,segments)=>index<segments.length-1&&/^(?:a|ar|b|bo|c|co|dpr|e|fl|f|g|h|ki|l|o|q|r|so|sp|t|u|w|x|y|z)_[A-Za-z0-9]/.test(segment)))return null;
+ path=path.replace(/^\/+/, "");
+ if(!path||path.includes("/../")||path.includes("\\"))return null;
  let publicId;
  try{publicId=decodeURIComponent(path)}catch{return null}
- const slash=publicId.lastIndexOf("/");
- const dot=publicId.lastIndexOf(".");
- if(dot>slash)publicId=publicId.slice(0,dot);
+ if(resourceType!=="raw"){
+  const slash=publicId.lastIndexOf("/");
+  const dot=publicId.lastIndexOf(".");
+  if(dot>slash)publicId=publicId.slice(0,dot);
+ }
  if(!publicId||publicId.length>1000)return null;
  // Sticker packs are shared catalogue assets, not user-uploaded message media.
  if(publicId.startsWith("kurosns/stickers/"))return null;
- return{publicId,resourceType:match[1]};
+ return{publicId,resourceType};
 }
+
 async function enqueueCloudinaryMediaAsset(env,asset,dueAt,source="content"){
  if(!env.DB_SOCIAL||!asset?.publicId||!CLOUDINARY_MEDIA_RESOURCE_TYPES.has(asset.resourceType))return false;
  const publicId=String(asset.publicId).slice(0,1000);
