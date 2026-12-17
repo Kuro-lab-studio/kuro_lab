@@ -919,6 +919,72 @@ test("market trading rejects unauthenticated callers", async () => {
   assert.equal(response.status, 401);
 });
 
+test("market admin can suspend one company without halting the entire market", async () => {
+  await withAuthFetch(async () => {
+    const db = fakeDb();
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "halt_company", symbol: "KRTC", reason: "価格形成の確認"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.tradingHalt, true);
+    assert.equal(result.state.halt, false);
+    assert.equal(result.state.cos[0].tradingHalt, true);
+    assert.equal(result.state.cos[0].haltReason, "価格形成の確認");
+    assert.ok(db.calls.some(call => /halt_market_company/.test(call.sql) || /market_admin_audit/.test(call.sql)));
+  });
+});
+
+test("market admin cannot reopen a halted company until reopening auction trades", async () => {
+  await withAuthFetch(async () => {
+    const haltedState = {
+      ...STATE,
+      cos: [{ ...STATE.cos[0], tradingHalt: true, haltReason: "管理者による停止", haltedAt: Date.now() }]
+    };
+    const db = fakeDb({ state: haltedState });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "resume_company", symbol: "KRTC"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 409);
+    assert.match(result.error, /約定が成立しませんでした/);
+    assert.equal(JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json)
+      .cos[0].tradingHalt, true);
+  });
+});
+
+test("halted stock reopens only after a single-price reopening auction completes", async () => {
+  await withAuthFetch(async () => {
+    const haltedState = {
+      ...STATE,
+      cos: [{ ...STATE.cos[0], tradingHalt: true, haltReason: "再開テスト", haltedAt: Date.now() }]
+    };
+    const buyer = {
+      user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "resume-bid", side: "buy", sym: "KRTC", q: 1, lp: 120.5, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 2,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z"
+    };
+    const seller = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 10000,
+      holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "resume-ask", side: "sell", sym: "KRTC", q: 1, lp: 120.5, createdAtMs: 20 }]),
+      history_json: "[]", fx_history_json: "[]", version: 2,
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z"
+    };
+    const db = fakeDb({ accounts: [buyer, seller], state: haltedState });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "resume_company", symbol: "KRTC"
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.tradingHalt, false);
+    assert.equal(result.state.cos[0].tradingHalt, false);
+    assert.equal(result.auctions[0].price, 120.5);
+    assert.equal(result.executions.reduce((sum, fill) => sum + fill.quantity, 0), 1);
+  });
+});
+
 test("market admin can publish the first quote for an unpriced company", async () => {
   await withAuthFetch(async () => {
     const unpricedState = {
