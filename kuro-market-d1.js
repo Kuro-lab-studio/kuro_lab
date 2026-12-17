@@ -2624,7 +2624,7 @@ async function uploadMarketNewsImageToCloudinary(env, imageResult, articleId) {
     throw new Error(String(result?.error?.message || "Cloudinaryへの画像保存に失敗しました（HTTP " + response.status + "）。").slice(0, 180));
   }
   const url = String(result?.secure_url || "");
-  if (!/^https:\\/\\/res\\.cloudinary\\.com\\/[a-zA-Z0-9_-]+\\/image\\/upload\\//.test(url)) {
+  if (!/^https:\/\/res\.cloudinary\.com\/[a-zA-Z0-9_-]+\/image\/upload\//.test(url)) {
     throw new Error("Cloudinaryから安全な画像URLを取得できませんでした。");
   }
   return url;
