@@ -31,7 +31,7 @@ function parseJson(value, fallback) {
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
 import { calculateCallAuction, isValidTickPrice } from "./market-exchange-engine.js";
-import { MARKET_EXCHANGE_ORDER_TRIGGERS } from "./market-turso-schema.js";
+import { MARKET_TURSO_SYSTEM_SCHEMA } from "./market-turso-schema.js";
 
 async function marketAccountGet(db, userId) {
   if (db?.marketAccounts?.get) return db.marketAccounts.get(userId);
@@ -241,7 +241,7 @@ async function ensureMarketTradeLedgerSchema(db) {
     "CREATE TABLE IF NOT EXISTS market_exchange_orders_migrations (" +
     "version TEXT PRIMARY KEY,applied_at TEXT NOT NULL)"
   ).run();
-  for (const triggerSql of MARKET_EXCHANGE_ORDER_TRIGGERS) {
+  for (const triggerSql of MARKET_TURSO_SYSTEM_SCHEMA.find(table => table.name === "market_exchange_orders")?.triggers || []) {
     await db.prepare(triggerSql).run();
   }
 
