@@ -601,6 +601,176 @@ async function executePendingOrders(db, sharedRow) {
   }
   return executed ? await getSharedRow(db) : sharedRow;
 }
+async function executeCallAuction(db, sharedRow, requestedSymbol = "") {
+  if (!sharedRow) throw Object.assign(new Error("市場データがありません。"), { status: 503 });
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+  if (state.halt) throw Object.assign(new Error("市場停止中は板寄せを実行できません。"), { status: 423 });
+  const rows = await marketAccountAll(db);
+  const participants = new Map();
+  for (const row of rows) {
+    const userId = String(row.user_id || "");
+    if (!userId) continue;
+    participants.set(userId, {
+      row,
+      account: accountFromRow(row),
+      changed: false
+    });
+  }
+
+  const onlySymbol = String(requestedSymbol || "").trim().toUpperCase();
+  if (onlySymbol && !/^[A-Z0-9]{2,6}$/.test(onlySymbol)) {
+    throw Object.assign(new Error("銘柄コードが正しくありません。"), { status: 400 });
+  }
+  const symbols = onlySymbol
+    ? [onlySymbol]
+    : state.cos.map(company => String(company.s || "").toUpperCase()).filter(Boolean);
+  const auctions = [];
+  const executions = [];
+  let hasChanges = false;
+
+  for (const symbol of symbols) {
+    const company = state.cos.find(item => String(item.s || "").toUpperCase() === symbol);
+    if (!company || !(Number(company.sh) > 0)) continue;
+    const allSymbolOrders = [];
+    const orderOwners = new Map();
+    for (const [userId, participant] of participants) {
+      const orders = Array.isArray(participant.account.ord) ? participant.account.ord : [];
+      orders.forEach((order, index) => {
+        if (String(order?.sym || "").toUpperCase() !== symbol ||
+            !["buy", "sell"].includes(String(order?.side || "").toLowerCase()) ||
+            !(Number(order?.q) > 0) || !(Number(order?.lp) > 0)) return;
+        const id = String(order.id || "");
+        if (!id) return;
+        const price = Number(order.lp);
+        const hasQuote = Number(company.p) > 0 && Number(company.o) > 0;
+        if (!isValidTickPrice(price)) return;
+        if (hasQuote && Math.abs(clampPrice(company, price) - price) > 0.0100001) return;
+        allSymbolOrders.push({
+          id,
+          userId,
+          side: String(order.side).toLowerCase(),
+          price,
+          quantity: Math.floor(Number(order.q)),
+          createdAtMs: Math.max(0, Number(order.createdAtMs) || Date.parse(participant.row.updated_at || "") || index)
+        });
+        orderOwners.set(id, { participant, order });
+      });
+    }
+    if (!allSymbolOrders.length) continue;
+
+    const includedOrderIds = new Set(allSymbolOrders.map(order => order.id));
+    const accountLimits = {};
+    for (const [userId, participant] of participants) {
+      const account = participant.account;
+      const holding = account.hold?.[symbol];
+      const reservedOtherCash = (Array.isArray(account.ord) ? account.ord : []).reduce((sum, order) => {
+        const isExcludedBuy = String(order?.side || "").toLowerCase() === "buy" &&
+          !(includedOrderIds.has(String(order?.id || "")));
+        const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+        const price = Number(order?.lp);
+        return isExcludedBuy && price > 0 ? sum + quantity * price * (1 + MARKET_FEE) : sum;
+      }, 0);
+      const excludedSellShares = (Array.isArray(account.ord) ? account.ord : []).reduce((sum, order) => {
+        const isExcludedSell = String(order?.side || "").toLowerCase() === "sell" &&
+          String(order?.sym || "").toUpperCase() === symbol &&
+          !(includedOrderIds.has(String(order?.id || "")));
+        return isExcludedSell ? sum + Math.max(0, Math.floor(Number(order?.q) || 0)) : sum;
+      }, 0);
+      accountLimits[userId] = {
+        cash: Math.max(0, Number(account.cash || 0) - reservedOtherCash),
+        shares: Math.max(0, Math.floor(Number(holding?.q || 0)) - excludedSellShares)
+      };
+    }
+
+    const corp = state.corp?.[symbol] && typeof state.corp[symbol] === "object" ? state.corp[symbol] : {};
+    const referencePrice = Number(company.o) > 0
+      ? Number(company.o)
+      : Number(corp.primaryIssuePrice) > 0 ? Number(corp.primaryIssuePrice)
+      : Number(company.p) > 0 ? Number(company.p) : 0;
+    const auction = calculateCallAuction(allSymbolOrders, {
+      referencePrice,
+      feeRate: MARKET_FEE,
+      accountLimits
+    });
+    if (!(auction.quantity > 0) || !(auction.price > 0)) continue;
+
+    let actualQuantity = 0;
+    for (const fill of auction.fills) {
+      const buyerOwner = orderOwners.get(fill.buyOrderId);
+      const sellerOwner = orderOwners.get(fill.sellOrderId);
+      if (!buyerOwner || !sellerOwner || fill.buyerId === fill.sellerId) {
+        throw Object.assign(new Error("板寄せの注文対応関係を確認できません。"), { status: 409 });
+      }
+      const buyer = buyerOwner.participant.account;
+      const seller = sellerOwner.participant.account;
+      if (Math.floor(Number(buyerOwner.order.q)) < fill.quantity ||
+          Math.floor(Number(sellerOwner.order.q)) < fill.quantity) {
+        throw Object.assign(new Error("板寄せ中に注文数量が変更されました。再読み込みしてください。"), { status: 409 });
+      }
+      const sellerResult = applyStockTrade(seller, state, "sell", symbol, fill.quantity, auction.price, Infinity, "matched");
+      if (sellerResult.error) throw Object.assign(new Error(sellerResult.error), { status: 409 });
+      const buyerResult = applyStockTrade(buyer, state, "buy", symbol, fill.quantity, auction.price, Infinity, "matched");
+      if (buyerResult.error) throw Object.assign(new Error(buyerResult.error), { status: 409 });
+
+      buyerOwner.order.q = Math.max(0, Math.floor(Number(buyerOwner.order.q)) - fill.quantity);
+      sellerOwner.order.q = Math.max(0, Math.floor(Number(sellerOwner.order.q)) - fill.quantity);
+      buyerOwner.participant.changed = true;
+      sellerOwner.participant.changed = true;
+      recordStockExecution(state, symbol, fill.quantity, auction.price);
+      actualQuantity += fill.quantity;
+      executions.push({
+        symbol,
+        price: auction.price,
+        quantity: fill.quantity,
+        buyerId: fill.buyerId,
+        sellerId: fill.sellerId,
+        buyOrderId: fill.buyOrderId,
+        sellOrderId: fill.sellOrderId
+      });
+      hasChanges = true;
+    }
+    if (actualQuantity !== auction.quantity) {
+      throw Object.assign(new Error("板寄せの約定数量に不整合があります。安全のため保存を中止しました。"), { status: 409 });
+    }
+    auctions.push({
+      symbol,
+      price: auction.price,
+      quantity: actualQuantity,
+      imbalance: auction.imbalance,
+      demand: auction.demand,
+      supply: auction.supply,
+      executionCount: auction.fills.length
+    });
+  }
+
+  if (!hasChanges) {
+    return { sharedRow, auctions, executions: [], changed: false };
+  }
+  const now = new Date().toISOString();
+  const accountUpdates = [];
+  for (const participant of participants.values()) {
+    if (!participant.changed) continue;
+    participant.account.ord = (Array.isArray(participant.account.ord) ? participant.account.ord : [])
+      .filter(order => Math.floor(Number(order?.q)) > 0);
+    const nextRow = marketAccountRowFromModel(
+      participant.row, participant.row.user_id, participant.account, now
+    );
+    accountUpdates.push(await marketAccountPrepareUpdate(
+      db, nextRow, Number(participant.row.version)
+    ));
+  }
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
+  ).bind(JSON.stringify(state), Date.now(), now, Number(sharedRow.version));
+  await guardedBatch(db, [sharedUpdate, ...accountUpdates]);
+  return {
+    sharedRow: await getSharedRow(db),
+    auctions,
+    executions,
+    changed: true
+  };
+}
+
 async function getHeldStockShares(db, symbol) {
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   const row = await db.prepare(
