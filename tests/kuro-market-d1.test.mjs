@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot } from "../kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueue } from "../kuro-market-d1.js";
 import { handleKuroMarketBotsRequest } from "../market-bots-d1.js";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -1436,3 +1436,113 @@ test("market limit orders accept prices outside the daily band and above the for
     assert.equal(editedResult.account.ord[0].lp, 1e13);
   });
 });
+
+test("market news image settings select a provider and queue existing articles", async () => {
+  await withAuthFetch(async () => {
+    const state = {
+      ...STATE,
+      newsArticles: [{
+        id: "image-settings-1", status: "published", category: "市場速報",
+        title: "画像生成設定のテスト", summary: "設定テストの要約",
+        body: "この記事は画像生成設定のテストです。", imageStatus: "disabled"
+      }]
+    };
+    const db = fakeDb({ state });
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/news", "POST", {
+        action: "settings",
+        imageEnabled: true,
+        imageProvider: "openai",
+        autoGenerate: true,
+        intervalHours: 2,
+        eventCooldownMinutes: 2,
+        dailyArticleLimit: 120
+      }),
+      { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.settings.imageEnabled, true);
+    assert.equal(result.settings.imageProvider, "openai");
+    assert.equal(result.articles[0].imageStatus, "pending");
+    assert.equal(result.articles[0].imageProvider, "openai");
+    assert.equal(result.imageProviders.openai, false, "provider readiness must not be reported until its secret is configured");
+  });
+});
+
+test("market news image retry resets a failed article and requeues it", async () => {
+  await withAuthFetch(async () => {
+    const state = {
+      ...STATE,
+      newsSettings: { imageEnabled: true, imageProvider: "cloudflare" },
+      newsArticles: [{
+        id: "image-retry-1", status: "published", title: "再試行テスト",
+        summary: "再試行の要約", body: "再試行する本文です。",
+        imageStatus: "failed", imageAttempts: 3, imageError: "一時的な保存エラー"
+      }]
+    };
+    const db = fakeDb({ state });
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/news", "POST", { action: "retry_image", articleId: "image-retry-1" }),
+      { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.articles[0].imageStatus, "pending");
+    assert.equal(result.articles[0].imageAttempts, 0);
+    assert.equal(result.articles[0].imageError, "");
+  });
+});
+
+test("market news image queue generates one image and persists its Cloudinary URL", async () => {
+  const state = {
+    ...STATE,
+    newsSettings: { imageEnabled: true, imageProvider: "cloudflare" },
+    newsArticles: [{
+      id: "image-queue-1", status: "published", category: "価格分析",
+      title: "KURO TECHの値動き", summary: "市場データに基づく画像生成テスト",
+      body: "このテスト記事に合わせた画像を生成します。",
+      sourceFacts: [{ company: "KURO TECH", symbol: "KRTC", type: "市場価格データ" }],
+      imageStatus: "pending", imageAttempts: 0
+    }]
+  };
+  const db = fakeDb({ state });
+  const previousFetch = globalThis.fetch;
+  let imageCalls = 0;
+  let uploadCalls = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    assert.match(String(input), /^https:\/\/api\.cloudinary\.com\/v1_1\/test-cloud\/image\/upload$/);
+    uploadCalls++;
+    assert.equal(init.body?.get("upload_preset"), "test_unsigned");
+    assert.ok(init.body?.get("file"));
+    return new Response(JSON.stringify({
+      secure_url: "https://res.cloudinary.com/test-cloud/image/upload/v1/market-news-image-queue-1.jpg"
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const result = await processMarketNewsImageQueue(db, {
+      KURO_BACKEND_DB: db,
+      CLOUDINARY_CLOUD_NAME: "test-cloud",
+      CLOUDINARY_UPLOAD_PRESET: "test_unsigned",
+      AI: {
+        async run(model, input) {
+          imageCalls++;
+          assert.equal(model, "@cf/black-forest-labs/flux-1-schnell");
+          assert.match(input.prompt, /KURO TECHの値動き/);
+          return { image: btoa("fake-generated-image") };
+        }
+      }
+    });
+    assert.equal(imageCalls, 1);
+    assert.equal(uploadCalls, 1);
+    assert.equal(result.status, "ready");
+    assert.equal(result.provider, "cloudflare");
+    const saved = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first();
+    const savedState = JSON.parse(saved.state_json);
+    assert.equal(savedState.newsArticles[0].imageStatus, "ready");
+    assert.equal(savedState.newsArticles[0].imageUrl, "https://res.cloudinary.com/test-cloud/image/upload/v1/market-news-image-queue-1.jpg");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
