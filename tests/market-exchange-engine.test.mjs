@@ -88,3 +88,16 @@ test("order book aggregation groups levels and sorts best quotes first", () => {
   assert.equal(book.bidTotal, 8);
   assert.equal(book.askTotal, 6);
 });
+
+test("call auction does not reuse cash reserved by another active limit order", () => {
+  const result = calculateCallAuction([
+    { id: "b1", userId: "buyer", side: "buy", price: 100, quantity: 2, createdAtMs: 1 },
+    { id: "b2", userId: "buyer", side: "buy", price: 90, quantity: 2, createdAtMs: 2 },
+    { id: "s1", userId: "seller", side: "sell", price: 90, quantity: 10, createdAtMs: 1 }
+  ], {
+    feeRate: 0.001,
+    accountLimits: { buyer: { cash: 300 }, seller: { shares: 10 } }
+  });
+  assert.equal(result.price, 90);
+  assert.equal(result.quantity, 2);
+});
