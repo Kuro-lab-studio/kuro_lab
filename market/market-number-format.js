@@ -15,6 +15,59 @@
   style.textContent = ".market-decimal{font-size:80%;font-weight:inherit;letter-spacing:inherit;line-height:inherit;vertical-align:baseline;font-variant-numeric:tabular-nums;}";
   (document.head || document.documentElement).appendChild(style);
 
+  const canvasPrototype = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
+  if (canvasPrototype && !canvasPrototype.__marketDecimalFillText) {
+    const originalFillText = canvasPrototype.fillText;
+    Object.defineProperty(canvasPrototype, "__marketDecimalFillText", { value: true });
+
+    canvasPrototype.fillText = function (text, x, y, maxWidth) {
+      const value = String(text);
+      if (arguments.length > 3 || !value.includes(".")) return originalFillText.apply(this, arguments);
+
+      const matches = Array.from(value.matchAll(decimalPattern));
+      if (!matches.length) return originalFillText.apply(this, arguments);
+
+      const baseFont = this.font;
+      const fontSizePattern = /(\d+(?:\.\d+)?)px/;
+      if (!fontSizePattern.test(baseFont)) return originalFillText.apply(this, arguments);
+      const smallFont = baseFont.replace(fontSizePattern, (_, size) => (Number(size) * 0.8) + "px");
+
+      const runs = [];
+      let cursor = 0;
+      for (const match of matches) {
+        const integerEnd = match.index + match[1].length;
+        if (integerEnd > cursor) runs.push({ text: value.slice(cursor, integerEnd), small: false });
+        runs.push({ text: match[2], small: true });
+        cursor = match.index + match[0].length;
+      }
+      if (cursor < value.length) runs.push({ text: value.slice(cursor), small: false });
+
+      let totalWidth = 0;
+      for (const run of runs) {
+        this.font = run.small ? smallFont : baseFont;
+        run.width = this.measureText(run.text).width;
+        totalWidth += run.width;
+      }
+
+      const previousAlign = this.textAlign;
+      let drawX = x;
+      if (previousAlign === "center") drawX -= totalWidth / 2;
+      else if (previousAlign === "right" || previousAlign === "end") drawX -= totalWidth;
+      this.textAlign = "left";
+
+      try {
+        for (const run of runs) {
+          this.font = run.small ? smallFont : baseFont;
+          originalFillText.call(this, run.text, drawX, y);
+          drawX += run.width;
+        }
+      } finally {
+        this.font = baseFont;
+        this.textAlign = previousAlign;
+      }
+    };
+  }
+
   function formatTextNode(node) {
     const parent = node.parentElement;
     if (!parent || parent.closest(excludedSelector) || !parent.closest(numberSelector)) return;
