@@ -89,12 +89,14 @@ function nationalHolidaysForYear(year) {
   // Special one-off Olympic holiday moves in 2020 and 2021.
   if (year === 2020) {
     base.delete(dateKey(year, 7, 20));
+    base.delete(dateKey(year, 10, 12));
     base.add(dateKey(year, 7, 23));
     base.add(dateKey(year, 7, 24));
     base.add(dateKey(year, 8, 10));
     base.delete(dateKey(year, 8, 11));
   } else if (year === 2021) {
     base.delete(dateKey(year, 7, 19));
+    base.delete(dateKey(year, 10, 11));
     base.add(dateKey(year, 7, 22));
     base.add(dateKey(year, 7, 23));
     base.delete(dateKey(year, 8, 11));
