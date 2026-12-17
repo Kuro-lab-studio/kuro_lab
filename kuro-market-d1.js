@@ -29,6 +29,7 @@ function parseJson(value, fallback) {
 }
 
 import { getKuroMarketDb, getKuroMarketAuthDb } from "./kuro-market-turso-db.js";
+import { calculateCallAuction, isValidTickPrice } from "./market-exchange-engine.js";
 
 async function marketAccountGet(db, userId) {
   if (db?.marketAccounts?.get) return db.marketAccounts.get(userId);
@@ -77,6 +78,10 @@ function initCompany(company) {
   c.l = positive(c.l) || positive(c.p);
   c.sh = positive(c.sh) || 0;
   c.vol = Number.isFinite(Number(c.vol)) && Number(c.vol) >= 0 ? Number(c.vol) : 0;
+  c.turnover = Number.isFinite(Number(c.turnover)) && Number(c.turnover) >= 0 ? Number(c.turnover) : 0;
+  c.vwap = Number.isFinite(Number(c.vwap)) && Number(c.vwap) > 0 ? Number(c.vwap) : (c.vol > 0 && c.turnover > 0 ? c.turnover / c.vol : null);
+  c.prevClose = positive(c.prevClose);
+  c.lastTradeAt = typeof c.lastTradeAt === "string" ? c.lastTradeAt.slice(0, 40) : null;
   return c;
 }
 function defaultMarketState() {
@@ -178,6 +183,22 @@ function accountColumns(account) {
     Number(account.cash), JSON.stringify(account.hold || {}), JSON.stringify(account.wal || {}),
     JSON.stringify(account.ord || []), JSON.stringify(account.hist || []), JSON.stringify(account.fxh || [])
   ];
+}
+function getOrderReservations(account, symbol = null) {
+  let cash = 0;
+  const shares = {};
+  for (const order of Array.isArray(account?.ord) ? account.ord : []) {
+    const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+    const price = Number(order?.lp);
+    const side = String(order?.side || "").toLowerCase();
+    const orderSymbol = String(order?.sym || "").toUpperCase();
+    if (!quantity || !Number.isFinite(price) || price <= 0) continue;
+    if (side === "buy") cash += quantity * price * (1 + MARKET_FEE);
+    else if (side === "sell" && orderSymbol) {
+      shares[orderSymbol] = (shares[orderSymbol] || 0) + quantity;
+    }
+  }
+  return { cash, shares, reservedShares: symbol ? Number(shares[String(symbol).toUpperCase()] || 0) : 0 };
 }
 async function getAll(statement) {
   const result = await statement.all();
@@ -441,8 +462,7 @@ async function executePendingOrders(db, sharedRow) {
   // Read the single shared pool of user orders. Matching is price-time priority:
   // best bid/highest first, best ask/lowest first, then oldest order.
   const rows = (await marketAccountAll(db))
-    .filter(row => Array.isArray(parseJson(row.orders_json, [])) && parseJson(row.orders_json, []).length)
-    .slice(0, 200);
+    .filter(row => Array.isArray(parseJson(row.orders_json, [])) && parseJson(row.orders_json, []).length);
   if (!rows.length) return sharedRow;
 
   const participants = rows.map(row => ({
@@ -805,6 +825,9 @@ function recordStockExecution(state, symbol, quantity, price, timestamp = Date.n
     company.l = Math.min(Number(company.l) || executedPrice, executedPrice);
   }
   company.vol = Math.max(0, Number(company.vol) || 0) + q;
+  company.turnover = Math.max(0, Number(company.turnover) || 0) + executedPrice * q;
+  company.vwap = company.vol > 0 ? company.turnover / company.vol : null;
+  company.lastTradeAt = new Date(Number(timestamp) || Date.now()).toISOString();
   state.priceHistory = state.priceHistory && typeof state.priceHistory === "object" ? state.priceHistory : {};
   const points = Array.isArray(state.priceHistory[symbol]) ? state.priceHistory[symbol] : [];
   points.push([Number(timestamp) || Date.now(), executedPrice, q]);
