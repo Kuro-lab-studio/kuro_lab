@@ -226,13 +226,18 @@ export function normalizeBusinessOffer(value, index = 0, companyInfo = {}) {
   const id = cleanText(value.id, 80, "offer-" + index);
   const name = cleanText(value.name, 48, "新しい商品・サービス");
   const reviewInput = { ...value, name, model, segment, price, capacityPerHour };
-  const reviewKey = getSupplyReviewKey(reviewInput, companyInfo);
+  const reviewDetails = getSupplyReviewInput(reviewInput, companyInfo);
+  const reviewKey = JSON.stringify(reviewDetails);
+  const costProfile = reviewDetails.costProfile;
   const savedMetrics = value.aiMetricsReview;
+  const savedUnitCost = Number(savedMetrics?.unitCost);
   const metricsReady = savedMetrics?.source === "workers_ai" &&
     savedMetrics?.reviewKey === reviewKey &&
-    Number.isFinite(Number(savedMetrics.unitCost)) &&
+    Number.isFinite(savedUnitCost) &&
+    savedUnitCost >= Number(costProfile.minUnitCost) - 0.01 &&
+    savedUnitCost <= Number(costProfile.maxUnitCost) + 0.01 &&
     Number.isFinite(Number(savedMetrics.quality));
-  const fallbackMetrics = calculateAiBusinessMetrics({ model, segment, price });
+  const fallbackMetrics = calculateAiBusinessMetrics({ model, segment: costProfile.segment, price });
   const unitCost = metricsReady
     ? money(clamp(savedMetrics.unitCost, 0, price))
     : fallbackMetrics.unitCost;
