@@ -619,8 +619,8 @@ news(){const s=S,n=s.notice||{},settings=s.newsSettings||{},articles=Array.isArr
  ${field('イベント記事の間隔','<select id="marketNewsCooldown">'+[1,2,3,5,10,15,30,60].map(minutes=>'<option value="'+minutes+'" '+(Number(settings.eventCooldownMinutes||2)===minutes?'selected':'')+'>'+minutes+'分以上あける</option>').join('')+'</select>')}
  ${field('24時間の記事上限（最大300件）','<select id="marketNewsDailyLimit">'+[3,6,12,20,30,50,75,100,120,150,200,300].map(limit=>'<option value="'+limit+'" '+(Number(settings.dailyArticleLimit||120)===limit?'selected':'')+'>'+limit+'件</option>').join('')+'</select>')}
  ${field('記事画像の自動生成','<label class="chk"><input type="checkbox" id="marketNewsImageEnabled" '+(settings.imageEnabled===true?'checked':'')+'> 記事ごとに専用画像を生成</label>')}
- ${field('画像生成AI','<select id="marketNewsImageProvider"><option value="cloudflare" '+(settings.imageProvider!=='openai'?'selected':'')+'>Cloudflare FLUX（標準）</option><option value="openai" '+(settings.imageProvider==='openai'?'selected':'')+'>OpenAI GPT Image 2.5 Flare</option></select>')}
- <p class="note full">画像生成：Cloudflare AI '+(imageProviders.cloudflare?'利用可能':'未接続')+' ／ OpenAI '+(imageProviders.openai?'APIキー設定済み':'APIキー未設定')+'。画像保存：Cloudinary '+(imageProviders.cloudinary?'設定済み':'設定未完了（CLOUDINARY_CLOUD_NAME・CLOUDINARY_UPLOAD_PRESETが必要）')+'。Cloudinary側ではUnsigned Upload Presetを用意してください。設定を有効にすると、既存記事は最大50件まで順番に処理します。</p>
+ ${field('画像生成AI','<select id="marketNewsImageProvider"><option value="openai" selected>OpenAI GPT Image 2.6 Flare（標準）</option></select>')}
+ <p class="note full">画像生成：OpenAI GPT Image 2.6 Flare（標準）・'+(imageProviders.openai?'APIキー設定済み':'APIキー未設定のため待機中')+'。画像保存：Cloudinary '+(imageProviders.cloudinary?'設定済み':'設定未完了（CLOUDINARY_CLOUD_NAME・CLOUDINARY_UPLOAD_PRESETが必要）')+'。APIキー設定後、設定を保存すると未生成記事を最大50件まで順番に処理します。</p>
  <div style="align-self:end;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="saveKuroMarketNewsSettings()">設定を保存</button><button class="btn g" onclick="generateKuroMarketNewsNow()">AI記事を生成</button></div>
  </div>
  <p class="note mt">生成状態：'+esc(settings.lastStatus||'未生成')+' ／ 最終生成：'+(settings.lastGeneratedAt?esc(new Date(settings.lastGeneratedAt).toLocaleString('ja-JP')):'なし')+(settings.lastError?'<br>エラー：'+esc(settings.lastError):'')+'</p>
@@ -905,7 +905,7 @@ async function saveKuroMarketNewsSettings(){
    eventCooldownMinutes:Number($('marketNewsCooldown')?.value||5),
    dailyArticleLimit:Number($('marketNewsDailyLimit')?.value||12),
    imageEnabled:$('marketNewsImageEnabled')?.checked===true,
-   imageProvider:$('marketNewsImageProvider')?.value==='openai'?'openai':'cloudflare'
+   imageProvider:'openai'
   },null,'/api/kuro-market/news');
   S.newsArticles=result.articles||S.newsArticles;
   S.newsSettings=result.settings||S.newsSettings;
