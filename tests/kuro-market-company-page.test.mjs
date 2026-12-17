@@ -7,6 +7,7 @@ import ChartCore from "../market/chart-core.js";
 const html = readFileSync(new URL("../market/company.html", import.meta.url), "utf8");
 const marketHtml = readFileSync(new URL("../market/index.html", import.meta.url), "utf8");
 const marketAdminHtml = readFileSync(new URL("../market/admin.html", import.meta.url), "utf8");
+const publicStoreSource = readFileSync(new URL("../kuro-store-public.js", import.meta.url), "utf8");
 const industryOptionsSource = readFileSync(new URL("../market/industry-options.js", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../kuro-market-d1.js", import.meta.url), "utf8");
 
@@ -423,4 +424,16 @@ test("stock order book is placed immediately below the selected stock chart", ()
   const orderForm = marketHtml.indexOf('class="card order"');
   assert.ok(chart >= 0 && book > chart && orderForm > book);
   assert.equal((marketHtml.match(/id="bd"/g) || []).length, 1);
+});
+
+
+test("market public cosmetics use the same-origin Worker route instead of the cross-origin game API", () => {
+  assert.match(publicStoreSource, /fetch\("\/api\/kuro-economy\/public-cosmetics\?userId="/);
+  assert.doesNotMatch(publicStoreSource, /https:\/\/api\.kurogame\.cc\.cd\/api\/kuro-economy\/public-cosmetics/);
+});
+
+test("market normalizes legacy KURO SNS avatar proxy URLs through the public Storage Relay", () => {
+  assert.match(marketHtml, /legacyStoragePrefix="\/kurosns-api\/api\/supabase-proxy\/storage\/v1\/object\/public\//);
+  assert.match(marketHtml, /storagePath="\/storage\/v1\/object\/public\/"+url\.pathname\.slice\(legacyStoragePrefix\.length\)/);
+  assert.match(marketHtml, /\/api\/kuro-storage-relay\?resource=/);
 });
