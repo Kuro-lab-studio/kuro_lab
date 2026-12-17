@@ -1552,7 +1552,7 @@ async function saveAccount(db, userId, account, expectedVersion) {
     [sharedUpdate, accountUpdate],
     marketAccountOrderOperations(db, userId, account.ord, now)
   );
-  return Number(result?.[1]?.meta?.changes || 0) > 0;
+  return Number(result?.[4]?.meta?.changes || 0) > 0;
 }
 async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
   const root = "$.\"" + String(symbol).replace(/\"/g, "") + "\"";
