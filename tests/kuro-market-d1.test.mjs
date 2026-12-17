@@ -1041,3 +1041,37 @@ test("market sell orders can be edited but cannot be increased above unreserved 
     assert.equal(result.account.ord[0].lp, 126);
   });
 });
+
+
+test("market limit orders accept prices outside the daily band and above the former edit ceiling", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 10000,
+      holdings_json: "{}", wallets_json: "{}", orders_json: "[]",
+      history_json: "[]", fx_history_json: "[]", version: 8,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account, accounts: [account] });
+    const placed = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "buy", symbol: "KRTC",
+        quantity: 1, limitPrice: 150
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const placedResult = await placed.json();
+    assert.equal(placed.status, 200);
+    assert.equal(placedResult.account.ord[0].lp, 150);
+
+    const edited = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "edit_order", orderId: placedResult.account.ord[0].id,
+        quantity: 1, limitPrice: 1e13
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const editedResult = await edited.json();
+    assert.equal(edited.status, 200);
+    assert.equal(editedResult.account.ord[0].lp, 1e13);
+  });
+});
