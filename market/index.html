@@ -669,8 +669,26 @@ function srch(){const v=$('sq').value.trim().toLowerCase(),box=$('sr');if(!v){bo
   box.innerHTML=m.length?m.map(x=>{const d=(x.v/x.o-1)*100;return`<button onclick="pickFx('${x.k}')"><span><b>${x.k}</b><small>${CN[ccy(x.k)]||''}</small></span><span class="num ${cls(d)}">${f(x.v,fd(x))}<small class="${cls(d)}">${sg(d)}%</small></span></button>`}).join(''):'<div class="e">該当する通貨ペアがありません</div>';box.hidden=false;return}
  const m=S.cos.filter(c=>(c.n+c.s+c.sec).toLowerCase().includes(v)).slice(0,6);
  box.innerHTML=m.length?m.map(c=>{const change=pct(c);return`<button onclick="pick('${c.s}')"><span><b>${c.n}</b><small>${c.s} ・ ${c.sec}</small></span><span class="num ${cls(change)}">${f(c.p)}<small class="${cls(change)}">${change===null?'—':sg(change)+'%'}</small></span></button>`}).join(''):'<div class="e">該当する銘柄がありません</div>';box.hidden=false}
+let marketOrderBookRefreshBusy=false;
+async function refreshMarketOrderBook(){
+ if(marketOrderBookRefreshBusy||tab!=='market'||marketScreen!=='detail')return;
+ const symbol=String(sel||'').trim().toUpperCase();if(!symbol)return;
+ marketOrderBookRefreshBusy=true;
+ try{
+  const snapshot=await window.KuroMarketPublicData?.load({force:true});
+  if(!snapshot||!snapshot.orderBook||tab!=='market'||marketScreen!=='detail'||symbol!==String(sel||'').trim().toUpperCase())return;
+  const previous= S.orderBook&&typeof S.orderBook==='object'?S.orderBook[symbol]||null:null;
+  const next= snapshot.orderBook[symbol]||null;
+  S.orderBook=snapshot.orderBook;
+  if(JSON.stringify(previous)!==JSON.stringify(next)){
+   const company=S.cos.find(item=>String(item.s).toUpperCase()===symbol),target=$('bd');
+   if(company&&target)target.innerHTML=mBoard(company);
+  }
+ }catch(error){console.warn('KURO MARKET live order book refresh failed:',error)}
+ finally{marketOrderBookRefreshBusy=false}
+}
 function pickFirst(){const b=$('sr').querySelector('button');if(b)b.click()}
-function pick(s){sel=s;marketScreen='detail';tab='market';delete CS.ch;$('sq').value='';$('sr').hidden=true;render();scrollTo(0,0)}
+function pick(s){sel=s;marketScreen='detail';tab='market';delete CS.ch;$('sq').value='';$('sr').hidden=true;render();void refreshMarketOrderBook();scrollTo(0,0)}
 addEventListener('click',e=>{if(!e.target.closest('.search'))$('sr').hidden=true});
 /* ===== 画面 ===== */
 const TABS=[['home','ホーム'],['market','市場'],['hold','保有資産'],['rank','ランキング'],['hist','履歴'],['exchange','ポイント交換']];
@@ -1293,7 +1311,7 @@ function onMarketRealtime(payload){
 function connectMarketRealtime(){if(realtime.socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(realtime.socket.readyState))return;const scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/kuro-market/realtime');realtime.socket=socket;socket.addEventListener('open',()=>{realtime.connected=true;realtime.retry=1000;updateMarketClocks();if($('hc'))$('hc').textContent='LIVE・1秒更新';syncServerMarketState(false)});socket.addEventListener('message',event=>{try{onMarketRealtime(JSON.parse(event.data))}catch(error){console.warn('KURO MARKET realtime message invalid',error)}});socket.addEventListener('close',()=>{realtime.connected=false;realtime.socket=null;updateMarketClocks();if($('hc'))$('hc').textContent='再接続中';if(!realtime.retryTimer){realtime.retryTimer=setTimeout(()=>{realtime.retryTimer=null;connectMarketRealtime()},realtime.retry);realtime.retry=Math.min(15000,realtime.retry*1.8)}});socket.addEventListener('error',()=>{try{socket.close()}catch(_){}})}
 
 addEventListener('storage',e=>{if(e.key===KEY)syncServerMarketState(true)});
-buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(loadMarketNews,60000);
+buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(refreshMarketOrderBook,5000);setInterval(loadMarketNews,60000);
 </script>
 <script src="/market/market-number-format.js?v=20261217-decimals-1" defer></script>
 </body>
