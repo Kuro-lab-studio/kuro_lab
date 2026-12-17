@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import ChartCore from "../market/chart-core.js";
 
 const html = readFileSync(new URL("../market/company.html", import.meta.url), "utf8");
 const marketHtml = readFileSync(new URL("../market/index.html", import.meta.url), "utf8");
@@ -280,10 +281,7 @@ test("legacy listings recover missing opening quote from their existing market q
 });
 
 test("market OHLC aggregation preserves executed share volume", () => {
-  const source = functionSource(marketHtml, "toOHLC", "candles");
-  const sandbox = { candleInterval: () => 1000 };
-  vm.runInNewContext(`${source}; this.toOHLC = toOHLC;`, sandbox);
-  const bars = JSON.parse(JSON.stringify(sandbox.toOHLC([
+  const bars = JSON.parse(JSON.stringify(ChartCore.toOHLC([
     { t: 1001, price: 10, volume: 3 },
     { t: 1500, price: 12, volume: 4 },
     { t: 2200, price: 11, volume: 2 }
@@ -300,23 +298,30 @@ test("market index averages retain unchanged companies and group simultaneous tr
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const source = marketHtml.slice(start, end);
+  const now = 200000000;
   const sandbox = {
     S: { cos: [
       { s: "AB" }, { s: "CD" }, { s: "EF" }
     ], priceHistory: {
-      AB: [[800000, 10], [950000, 12, 2]],
-      CD: [[850000, 20], [950000, 22, 3]],
-      EF: [[850000, 40]]
+      AB: [[100000000, 10, 0], [199950000, 12, 2]],
+      CD: [[100000000, 20, 0], [199950000, 22, 3]],
+      EF: [[100000000, 40, 0]]
     } },
-    chartSpan: () => 100000,
-    Date: { now: () => 1000000 },
-    toOHLC: points => points
+    ChartCore: {
+      ...ChartCore,
+      buildIndexSamples: (companies, history, range) =>
+        ChartCore.buildIndexSamples(companies, history, range, now)
+    },
+    realtime: { average: {} },
+    toOHLC: points => points,
+    mergeLiveBars: history => history
   };
   vm.runInNewContext(`${source}; this.idxData = idxData;`, sandbox);
   const points = JSON.parse(JSON.stringify(sandbox.idxData("1日")));
-  assert.equal(points.length, 1);
-  assert.equal(points[0].price, (12 + 22 + 40) / 3);
-  assert.equal(points[0].volume, 5);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].price, (10 + 20 + 40) / 3, "unchanged companies remain in the index baseline");
+  assert.equal(points[1].price, (12 + 22 + 40) / 3);
+  assert.equal(points[1].volume, 5, "simultaneous executions are grouped into one index point");
 });
 
 test("chart pointer handlers always target the latest chart state after a range reset", () => {
