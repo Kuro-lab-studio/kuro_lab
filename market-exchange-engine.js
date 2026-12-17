@@ -231,7 +231,7 @@ export function calculateCallAuction(inputOrders, options = {}) {
   const accountLimits = options.accountLimits && typeof options.accountLimits === "object"
     ? options.accountLimits : {};
   const simultaneousGroups = new Set((Array.isArray(options.simultaneousGroups)
-    ? options.simultaneousGroups : []).map(value => Math.max(0, Math.floor(Number(value) || 0)));
+    ? options.simultaneousGroups : []).map(value => Math.max(0, Math.floor(Number(value) || 0))));
   const orders = (Array.isArray(inputOrders) ? inputOrders : []).map((order, index) => ({
     id: String(order?.id || "order-" + index),
     userId: String(order?.userId || ""),
