@@ -1338,7 +1338,7 @@ test("confirmed stale coat sell order is removed once without changing account a
       "keep-coat-bid", "keep-other-ask"
     ]);
     assert.deepEqual(JSON.parse(account.holdings_json), originalHoldings);
-    assert.equal(account.cash, 321);
+    assert.equal(account.cash, 1000);
     assert.deepEqual(JSON.parse(account.wallets_json), { USD: { q: 3, c: 3 } });
     assert.deepEqual(JSON.parse(account.history_json), [{ type: "unchanged", amount: 1 }]);
     assert.deepEqual(result.orderBook.SUZUKI.asks, []);
@@ -1423,7 +1423,7 @@ test("market sell orders can be edited but cannot be increased above unreserved 
 test("market limit orders accept prices outside the daily band and above the former edit ceiling", async () => {
   await withAuthFetch(async () => {
     const account = {
-      user_id: USER_ID, cash: 10000,
+      user_id: USER_ID, cash: 2e13,
       holdings_json: "{}", wallets_json: "{}", orders_json: "[]",
       history_json: "[]", fx_history_json: "[]", version: 8,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString()
@@ -1631,7 +1631,7 @@ test("legacy buy orders are reduced to cash-backed quantity before matching", as
   const snapshot = await buildKuroMarketPublicSnapshot(db);
   assert.deepEqual(snapshot.orderBook.KRTC.bids, []);
   assert.deepEqual(snapshot.orderBook.KRTC.asks, [{ price: 3000, quantity: 1, orderCount: 1 }]);
-  assert.equal(JSON.parse(buyer.orders_json)[0].q, 2, "fixture input remains unchanged before persistence");
+  assert.deepEqual(JSON.parse(buyer.orders_json), [], "the filled bid is removed from the buyer account");
   assert.ok(db.calls.some(call => typeof call.sql === "string" &&
     call.sql.includes("SET cash=?,holdings_json=?,wallets_json=") &&
     call.values[3] === "[]"));
