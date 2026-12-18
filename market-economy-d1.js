@@ -477,6 +477,30 @@ function safePriceMove(company, profit, revenue, expenses) {
   return { before: current, after: next, percent: current > 0 ? (next / current - 1) * 100 : 0 };
 }
 
+export function removeAutomatedFinancialRecords(state) {
+  const corpMap = state?.corp && typeof state.corp === "object" && !Array.isArray(state.corp)
+    ? state.corp : {};
+  const removed = { npcMarket: 0, aiManagement: 0, total: 0 };
+  for (const [symbol, corp] of Object.entries(corpMap)) {
+    if (symbol === ECONOMY_META_KEY || !corp || typeof corp !== "object" || Array.isArray(corp)) continue;
+    if (!Array.isArray(corp.fin) || corp.fin.length === 0) continue;
+    const kept = [];
+    for (const record of corp.fin) {
+      if (record?.source === "npc-market") {
+        removed.npcMarket += 1;
+        removed.total += 1;
+      } else if (record?.source === "ai-management") {
+        removed.aiManagement += 1;
+        removed.total += 1;
+      } else {
+        kept.push(record);
+      }
+    }
+    if (kept.length !== corp.fin.length) corp.fin = kept;
+  }
+  return removed;
+}
+
 export async function handleKuroMarketScheduledEconomy(env, options = {}) {
   const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
@@ -487,11 +511,48 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
     if (!shared) return { skipped: true, reason: "market_state_unavailable" };
     const state = marketNormalizeState(marketParseJson(shared.state_json, {}));
     state.corp = state.corp && typeof state.corp === "object" && !Array.isArray(state.corp) ? state.corp : {};
-    const metadata = state.corp[ECONOMY_META_KEY] && typeof state.corp[ECONOMY_META_KEY] === "object"
+    let sharedVersion = Number(shared.version || 1);
+    let sharedConfigVersion = Number(shared.config_version || 1);
+    let metadata = state.corp[ECONOMY_META_KEY] && typeof state.corp[ECONOMY_META_KEY] === "object"
       ? state.corp[ECONOMY_META_KEY] : {};
+
+    // One-time production cleanup: remove only records known to have been generated
+    // automatically. Manually entered/legacy untagged financial statements are preserved.
+    let financialCleanup = { npcMarket: 0, aiManagement: 0, total: 0, alreadyDone: true };
+    if (!metadata.automatedFinancialCleanupAt) {
+      financialCleanup = removeAutomatedFinancialRecords(state);
+      financialCleanup.alreadyDone = false;
+      metadata = {
+        ...metadata,
+        automatedFinancialCleanupAt: now,
+        automatedFinancialCleanupRemoved: { ...financialCleanup }
+      };
+      state.corp[ECONOMY_META_KEY] = metadata;
+      const cleanupSaved = await db.prepare(
+        "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=? AND config_version=?"
+      ).bind(JSON.stringify(state), now, sharedVersion, sharedConfigVersion).run();
+      if (Number(cleanupSaved?.meta?.changes || 0) === 0) {
+        return { skipped: true, reason: "automated_financial_cleanup_conflict" };
+      }
+      sharedVersion += 1;
+      sharedConfigVersion += 1;
+    } else {
+      const previous = metadata.automatedFinancialCleanupRemoved || {};
+      financialCleanup = {
+        npcMarket: num(previous.npcMarket),
+        aiManagement: num(previous.aiManagement),
+        total: num(previous.total),
+        alreadyDone: true
+      };
+    }
+
     const lastProcessedAt = num(metadata.lastProcessedAt);
     if (!options.force && lastProcessedAt > 0 && nowMs - lastProcessedAt < ECONOMY_INTERVAL_MS) {
-      return { skipped: true, reason: "economy_cycle_not_due", nextAt: new Date(lastProcessedAt + ECONOMY_INTERVAL_MS).toISOString() };
+      return {
+        skipped: true, reason: "economy_cycle_not_due",
+        nextAt: new Date(lastProcessedAt + ECONOMY_INTERVAL_MS).toISOString(),
+        financialCleanup
+      };
     }
     const input = [];
     for (const company of state.cos) {
@@ -509,7 +570,7 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
         reputation: num(corp.aiManagement?.reputation, num(business.reputation, 50))
       });
     }
-    if (!input.length) return { skipped: true, reason: "no_active_business_offers" };
+    if (!input.length) return { skipped: true, reason: "no_active_business_offers", financialCleanup };
 
     const cycle = calculateNpcMarketCycle(input, now);
     const updatedCompanies = [];
@@ -575,21 +636,22 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
         activeCustomers: result.activeCustomers, cash: corp.cash, debt: business.debt
       });
     }
-    if (!updatedCompanies.length) return { skipped: true, reason: "no_company_results" };
+    if (!updatedCompanies.length) return { skipped: true, reason: "no_company_results", financialCleanup };
 
     state.corp[ECONOMY_META_KEY] = {
+      ...metadata,
       lastProcessedAt: nowMs, intervalMinutes: 15, population: NPC_MARKET_POPULATION,
       cycleCount: Math.max(0, Math.floor(num(metadata.cycleCount))) + 1
     };
     const saved = await db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=? AND config_version=?"
-    ).bind(JSON.stringify(state), now, Number(shared.version || 1), Number(shared.config_version || 1)).run();
+    ).bind(JSON.stringify(state), now, sharedVersion, sharedConfigVersion).run();
     if (Number(saved?.meta?.changes || 0) === 0) {
       return { skipped: true, reason: "market_state_changed_during_economy_cycle" };
     }
     return {
       ok: true, population: NPC_MARKET_POPULATION, intervalMinutes: 15,
-      cycleAt: now, companiesProcessed: updatedCompanies.length, companies: updatedCompanies
+      cycleAt: now, companiesProcessed: updatedCompanies.length, companies: updatedCompanies, financialCleanup
     };
   } catch (error) {
     console.error("[KURO MARKET NPC ECONOMY]", String(error?.message || error).slice(0, 200));
