@@ -478,6 +478,14 @@ function safePriceMove(company, profit, revenue, expenses) {
   return { before: current, after: next, percent: current > 0 ? (next / current - 1) * 100 : 0 };
 }
 
+function automatedFinancialRecordType(record) {
+  const source = String(record?.source || "");
+  const label = String(record?.q ?? record?.title ?? "").trim();
+  if (source === "npc-market" || label.startsWith("NPC市場決算")) return "npcMarket";
+  if (source === "ai-management" || label.startsWith("AI経営シミュレーション")) return "aiManagement";
+  return null;
+}
+
 export function removeAutomatedFinancialRecords(state) {
   const corpMap = state?.corp && typeof state.corp === "object" && !Array.isArray(state.corp)
     ? state.corp : {};
@@ -487,10 +495,11 @@ export function removeAutomatedFinancialRecords(state) {
     if (!Array.isArray(corp.fin) || corp.fin.length === 0) continue;
     const kept = [];
     for (const record of corp.fin) {
-      if (record?.source === "npc-market") {
+      const type = automatedFinancialRecordType(record);
+      if (type === "npcMarket") {
         removed.npcMarket += 1;
         removed.total += 1;
-      } else if (record?.source === "ai-management") {
+      } else if (type === "aiManagement") {
         removed.aiManagement += 1;
         removed.total += 1;
       } else {
@@ -517,16 +526,16 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
     let metadata = state.corp[ECONOMY_META_KEY] && typeof state.corp[ECONOMY_META_KEY] === "object"
       ? state.corp[ECONOMY_META_KEY] : {};
 
-    // One-time production cleanup: remove only records known to have been generated
-    // automatically. Manually entered/legacy untagged financial statements are preserved.
+    // One-time follow-up cleanup: remove source-tagged and pre-source automated
+    // NPC/AI entries. Manually entered and other unmarked statements are preserved.
     let financialCleanup = { npcMarket: 0, aiManagement: 0, total: 0, alreadyDone: true };
-    if (!metadata.automatedFinancialCleanupAt) {
+    if (!metadata.automatedFinancialCleanupV2At) {
       financialCleanup = removeAutomatedFinancialRecords(state);
       financialCleanup.alreadyDone = false;
       metadata = {
         ...metadata,
-        automatedFinancialCleanupAt: now,
-        automatedFinancialCleanupRemoved: { ...financialCleanup }
+        automatedFinancialCleanupV2At: now,
+        automatedFinancialCleanupV2Removed: { ...financialCleanup }
       };
       state.corp[ECONOMY_META_KEY] = metadata;
       const cleanupSaved = await db.prepare(
@@ -538,7 +547,7 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
       sharedVersion += 1;
       sharedConfigVersion += 1;
     } else {
-      const previous = metadata.automatedFinancialCleanupRemoved || {};
+      const previous = metadata.automatedFinancialCleanupV2Removed || {};
       financialCleanup = {
         npcMarket: num(previous.npcMarket),
         aiManagement: num(previous.aiManagement),
