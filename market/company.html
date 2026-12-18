@@ -376,10 +376,15 @@ const field=(l,h,c)=>`<div${c?` class="${c}"`:''}><label>${l}</label>${h}</div>`
 const trow=(rows,span,msg)=>rows||`<tr><td colspan="${span}" class="empty">${msg}</td></tr>`;
 const kv=rows=>`<table class="kv"><tbody>${rows.map(([a,b])=>`<tr><td>${a}</td><td class="num">${b}</td></tr>`).join('')}</tbody></table>`;
 const DIVP={none:'無配（内部留保を優先）',stable:'安定配当（毎期安定した配当を維持）',perf:'業績連動（配当性向を目安に配分）'};
+function isAutomatedFinancialRecord(record){
+ const source=String(record?.source||'');
+ const label=String(record?.q??record?.title??'').trim();
+ return source==='npc-market'||source==='ai-management'||
+  label.startsWith('NPC市場決算')||label.startsWith('AI経営シミュレーション');
+}
 function officialFinancialStatements(k){
  const rows=Array.isArray(k?.fin)?k.fin:[];
- // Hide legacy automated entries while preserving stored history.
- return rows.filter(x=>!['npc-market','ai-management'].includes(String(x?.source||'')));
+ return rows.filter(x=>!isAutomatedFinancialRecord(x));
 }
 function stats(c,k){const free=Number(c.sh)>0?Math.max(0,Number(c.sh)-Number(k.treasury||0)):null,all=officialFinancialStatements(k),f4=all.slice(0,4),ttm=f4.length?f4.reduce((t,x)=>t+(Number(x.net)||0),0):null,eps=ttm!=null&&free>0?ttm/free:null;
  return{free,f4,all,ttm,eps,per:eps>0&&Number(c.p)>0?Number(c.p)/eps:null,bps:null}}
