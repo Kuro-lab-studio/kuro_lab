@@ -1631,26 +1631,26 @@ function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new 
   };
 }
 async function ensureCompanyEarningsLedgerSchema(db) {
-  await db.prepare(\`CREATE TABLE IF NOT EXISTS market_company_operating_ledger (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS market_company_operating_ledger (
     id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, source TEXT NOT NULL,
     revenue REAL NOT NULL DEFAULT 0, expenses REAL NOT NULL DEFAULT 0,
     profit REAL NOT NULL DEFAULT 0, sales REAL NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, UNIQUE(company_symbol, source, created_at)
-  )\`).run();
+  )`).run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_company_operating_ledger_period ON market_company_operating_ledger(company_symbol,source,created_at)").run();
-  await db.prepare(\`CREATE TABLE IF NOT EXISTS market_company_operating_ledger_meta (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS market_company_operating_ledger_meta (
     company_symbol TEXT PRIMARY KEY, started_at TEXT NOT NULL,
     initial_cycle_count INTEGER NOT NULL DEFAULT 0,
     initial_revenue REAL NOT NULL DEFAULT 0,
     initial_expenses REAL NOT NULL DEFAULT 0,
     initial_profit REAL NOT NULL DEFAULT 0
-  )\`).run();
-  await db.prepare(\`CREATE TABLE IF NOT EXISTS market_shop_company_sales (
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS market_shop_company_sales (
     id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL,
     product_id TEXT NOT NULL, product_name TEXT NOT NULL, buyer_user_id TEXT NOT NULL,
     quantity INTEGER NOT NULL CHECK(quantity > 0), unit_price REAL NOT NULL,
     total REAL NOT NULL, created_at TEXT NOT NULL
-  )\`).run();
+  )`).run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_shop_company_sales_period ON market_shop_company_sales(company_symbol,created_at)").run();
 }
 function companyEarningsDate(value) {
