@@ -415,7 +415,7 @@ business(){const k=K(),b=k.business||{offers:[]},offers=Array.isArray(b.offers)?
   '<td class="num">'+f(o.lastSales||0,0)+(o.model==='subscription'||o.model==='advertising'?'<small class="note">契約者 '+f(o.customers||0,0)+'</small>':'')+'</td>'+
   '<td class="num">'+f(o.lastRevenue||0,0)+'<small class="note '+cls(o.lastProfit||0)+'">利益 '+sg(o.lastProfit||0)+'</small></td>'+
   '<td><span class="pill '+(o.aiMetricsReview?.status==='pending'?'':o.active?'on':'off')+'">'+(o.aiMetricsReview?.status==='pending'?'AI審査中':o.active?'販売中':'停止')+'</span></td>'+
-  '<td style="white-space:nowrap"><button class="btn sm" <button class="btn sm o" onclick="beginEditBusinessOffer(\''+esc(o.id)+'\')">編集</button> onclick="saveBusinessOffer(\''+esc(o.id)+'\')">条件保存</button> <button class="btn sm o" onclick="toggleBusinessOffer(\''+esc(o.id)+'\')">'+(o.active?'停止':'再開')+'</button> <button class="btn sm r" onclick="deleteBusinessOffer(\''+esc(o.id)+'\')">削除</button></td></tr>').join('');
+  '<td style="white-space:nowrap"><button class="btn sm o" onclick="beginEditBusinessOffer(\''+esc(o.id)+'\')">編集</button> onclick="saveBusinessOffer(\''+esc(o.id)+'\')">条件保存</button> <button class="btn sm o" onclick="toggleBusinessOffer(\''+esc(o.id)+'\')">'+(o.active?'停止':'再開')+'</button> <button class="btn sm r" onclick="deleteBusinessOffer(\''+esc(o.id)+'\')">削除</button></td></tr>').join('');
  const kp=(label,value,unit,sub)=>'<div class="card kpi body"><small>'+label+'</small><div class="big num">'+value+'<span class="unit">'+unit+'</span></div><small>'+sub+'</small></div>';
  return'<div class="grid g4">'+kp('仮想NPC市場','100,000','人','個別顧客データなし')+
   kp('商品・サービス',f(offers.length,0),'件','登録上限250件')+
