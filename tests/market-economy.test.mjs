@@ -30,12 +30,14 @@ function offer(overrides = {}) {
   };
 }
 
-test("one-time financial cleanup removes automated NPC and AI records but preserves manual and untagged statements", () => {
+test("one-time financial cleanup removes tagged and legacy NPC/AI records but preserves manual statements", () => {
   const state = {
     corp: {
       KFA: { fin: [
         { q: "NPC record", source: "npc-market" },
         { q: "AI record", source: "ai-management" },
+        { q: "NPC市場決算 2026-01-01" },
+        { q: "AI経営シミュレーション 第3期" },
         { q: "Manual record", source: "manual" },
         { q: "Legacy manual record" }
       ] },
@@ -44,7 +46,7 @@ test("one-time financial cleanup removes automated NPC and AI records but preser
     }
   };
   const removed = removeAutomatedFinancialRecords(state);
-  assert.deepEqual(removed, { npcMarket: 2, aiManagement: 1, total: 3 });
+  assert.deepEqual(removed, { npcMarket: 3, aiManagement: 2, total: 5 });
   assert.deepEqual(state.corp.KFA.fin.map(row => row.q), ["Manual record", "Legacy manual record"]);
   assert.deepEqual(state.corp.KFB.fin, []);
   assert.equal(state.corp.__MARKET_ECONOMY__.lastProcessedAt, 123);
