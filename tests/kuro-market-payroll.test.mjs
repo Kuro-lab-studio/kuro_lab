@@ -39,6 +39,8 @@ test("payroll posts company cash, employee KCO and an immutable ledger entry in 
   assert.match(source, /market_company_payroll_ledger/);
   assert.match(source, /guardedBatch\(db, \[sharedOperation, nextEmployeeOperation, accountOperation, ledgerOperation\]\)/);
   assert.match(source, /already_paid/);
+  assert.match(source, /"manual:" \+ String\(nowMs\)/);
+  assert.match(source, /already_paid_this_cycle/);
   assert.match(worker, /payrollExpenses/);
   assert.match(worker, /operating\.profit\+shopRevenue-payrollExpenses/);
 });
@@ -60,6 +62,21 @@ test("company hiring actions require company authentication and limit employee s
   assert.match(workSource, /WHERE user_id=\? AND status='pending'/);
   assert.match(workSource, /WHERE id=\? AND user_id=\? AND status='pending'/);
   assert.match(workSource, /WHERE id=\? AND user_id=\? AND status='active'/);
+});
+
+test("new companies create the founder employee privately in the same guarded transaction", () => {
+  const start = worker.indexOf('if (request.method === "POST" && body.action === "found")');
+  const end = worker.indexOf('if (!/^[A-Z0-9]{2,6}$/.test(symbol))', start + 1);
+  assert.ok(start >= 0 && end > start);
+  const source = worker.slice(start, end);
+  assert.doesNotMatch(source, /workOwnerUserId/);
+  assert.match(source, /ensureCompanyWorkSchema\(db\)/);
+  assert.match(source, /role='代表取締役'/);
+  assert.match(source, /guardedBatch\(db, \[sharedUpdate, accountUpdate, founderEmployee\]\)/);
+  const listStart = worker.indexOf('if (body.action === "employees_list")');
+  const listEnd = worker.indexOf('if (body.action === "employee_self_register")', listStart);
+  assert.ok(listStart >= 0 && listEnd > listStart);
+  assert.doesNotMatch(worker.slice(listStart, listEnd), /workOwnerUserId/);
 });
 
 test("Worker exposes the employee API and runs automatic salary payments", () => {
