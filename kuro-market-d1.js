@@ -1644,7 +1644,10 @@ function mergeCompanyScopedState(submitted, current, symbol) {
   }
   const submittedCorp = { ...submitted.corp[symbol] };
   const currentCorp = current.corp?.[symbol] || {};
-  for (const key of ["primaryAvailableShares", "secondaryAvailableShares", "primaryIssueLots", "primaryIssuePrice"]) {
+  // Cash and treasury shares are ledger-controlled. Never accept balances supplied
+  // by the company console; only verified trade, shop, dividend and buyback APIs
+  // may change them.
+  for (const key of ["cash", "treasury", "primaryAvailableShares", "secondaryAvailableShares", "primaryIssueLots", "primaryIssuePrice"]) {
     if (Object.prototype.hasOwnProperty.call(currentCorp, key)) submittedCorp[key] = currentCorp[key];
     else delete submittedCorp[key];
   }
@@ -1723,6 +1726,12 @@ function validateCompanyState(next, current, symbol) {
         !Number.isFinite(Number(lot.price))) ||
       (corp.primaryIssuePrice !== undefined && (!(Number(corp.primaryIssuePrice) > 0) || !Number.isFinite(Number(corp.primaryIssuePrice))))) {
     throw Object.assign(new Error("新株の発行価格または募集数量が正しくありません。"), { status: 400 });
+  }
+  const previousCorp = current.corp?.[symbol] || {};
+  for (const key of ["cash", "treasury"]) {
+    if (!equalValue(previousCorp[key] ?? null, corp[key] ?? null)) {
+      throw Object.assign(new Error("会社資金・自己株式は取引処理でのみ変更できます。"), { status: 403 });
+    }
   }
   const cash = Number(corp.cash), treasury = Number(corp.treasury), authorized = Number(corp.auth);
   if (!Number.isFinite(cash) || cash < 0 || cash > 1e15 ||
