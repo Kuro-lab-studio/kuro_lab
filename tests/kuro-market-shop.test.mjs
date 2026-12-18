@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Script } from "node:vm";
 import { applyCompanyShopSale } from "../kuro-market-shop.js";
+import { normalizeBusinessOffer } from "../market-economy-d1.js";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
@@ -125,4 +126,32 @@ test("company purchases reserve supply and atomically update buyer and company s
   assert.ok(api.includes("accountUpdate(db,buyerNext"));
   assert.ok(api.includes("INSERT INTO market_shop_company_sales"));
   assert.ok(api.includes("market_shop_tx_guard"));
+});
+
+
+test("company product descriptions and galleries survive NPC economy normalization", () => {
+  const normalized = normalizeBusinessOffer({
+    id: "offer-media",
+    name: "Gallery Product",
+    model: "goods",
+    segment: "other",
+    price: 25,
+    description: "A product summary",
+    details: "Line one\\nLine two",
+    imageUrl: "https://res.cloudinary.com/demo/image/upload/main.jpg",
+    images: [
+      "https://res.cloudinary.com/demo/image/upload/main.jpg",
+      "https://res.cloudinary.com/demo/image/upload/second.jpg",
+      "https://example.com/not-allowed.jpg"
+    ],
+    capacityPerHour: 400,
+    aiMetricsReview: { status: "completed", source: "legacy" }
+  });
+  assert.equal(normalized.description, "A product summary");
+  assert.equal(normalized.details, "Line one\\nLine two");
+  assert.equal(normalized.imageUrl, "https://res.cloudinary.com/demo/image/upload/main.jpg");
+  assert.deepEqual(normalized.images, [
+    "https://res.cloudinary.com/demo/image/upload/main.jpg",
+    "https://res.cloudinary.com/demo/image/upload/second.jpg"
+  ]);
 });
