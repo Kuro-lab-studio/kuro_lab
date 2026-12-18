@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="KURO MARKETの株式取引、板情報、チャート、企業管理、決算、ショップなどの使い方をまとめた公式ヘルプセンター。">
+<title>ヘルプセンター | KURO MARKET</title>
+<link rel="icon" type="image/png" href="/assets/brand/logo/kurolab_icon_maru_48.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--ink:#182333;--sub:#687586;--line:#e5e9ef;--paper:#fff;--wash:#f6f8fa;--navy:#142e49;--accent:#a27a37;--blue:#315f8b;--green:#19764b;--red:#b8444d;--shadow:0 10px 30px rgba(20,40,65,.045)}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:88px}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.85 "IBM Plex Sans JP",system-ui,sans-serif}
+a{color:inherit}
+button,input{font:inherit}
+.site-header{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid var(--line)}
+.header-inner{max-width:1240px;min-height:64px;margin:auto;padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:20px}
+.brand{font-size:13px;font-weight:800;letter-spacing:.14em;color:var(--navy);text-decoration:none;white-space:nowrap}
+.brand span{color:var(--accent)}
+.header-nav{display:flex;align-items:center;gap:18px}
+.header-nav a{color:#536174;text-decoration:none;font-size:12px}
+.header-nav a:hover{color:var(--accent)}
+.header-nav .back{padding:8px 13px;border:1px solid var(--line);color:var(--navy);font-weight:600}
+.hero{background:#f7f9fb;border-bottom:1px solid var(--line)}
+.hero-inner{max-width:1240px;margin:auto;padding:46px 24px 38px}
+.kicker{margin:0 0 10px;color:var(--accent);font:600 10px/1.4 "IBM Plex Mono",monospace;letter-spacing:.18em}
+.hero h1{margin:0;font-size:clamp(28px,4vw,42px);line-height:1.3;font-weight:600;letter-spacing:-.035em}
+.hero-lead{max-width:760px;margin:12px 0 0;color:#5d6b7c;font-size:13px;line-height:2}
+.search-wrap{position:relative;max-width:720px;margin-top:23px}
+.search-wrap input{width:100%;height:48px;padding:0 16px 0 46px;border:1px solid #d7dfe8;border-radius:4px;background:#fff;color:var(--ink);font-size:13px;box-shadow:0 3px 12px #233c5908}
+.search-wrap input:focus{outline:2px solid #8ba9c9;outline-offset:2px}
+.search-icon{position:absolute;left:16px;top:12px;color:#6b7c90;font-size:20px;line-height:1}
+.search-meta{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;color:var(--sub);font-size:10px}
+.search-meta strong{color:var(--navy);font-weight:700}
+.layout{max-width:1240px;margin:0 auto;padding:30px 24px 72px;display:grid;grid-template-columns:235px minmax(0,1fr);gap:34px;align-items:start}
+.sidebar{position:sticky;top:88px;max-height:calc(100vh - 110px);overflow:auto;padding:8px 0}
+.sidebar-title{padding:0 13px 10px;color:#8b96a4;font:600 9px "IBM Plex Mono",monospace;letter-spacing:.16em}
+.sidebar a{display:flex;align-items:center;gap:10px;padding:9px 12px;border-left:2px solid transparent;color:#536174;text-decoration:none;font-size:12px;border-radius:0 3px 3px 0}
+.sidebar a:hover,.sidebar a.active{background:#f4f7fa;color:var(--navy);border-left-color:var(--accent);font-weight:700}
+.sidebar .number{width:22px;color:#9aa5b2;font:11px "IBM Plex Mono",monospace}
+.mobile-toc{display:none}
+.content{min-width:0}
+.welcome{padding:22px 24px;margin:0 0 27px;border:1px solid var(--line);background:#fff;box-shadow:var(--shadow)}
+.welcome h2{margin:0 0 7px;font-size:16px;font-weight:700}
+.welcome p{margin:0;color:var(--sub);font-size:12px}
+.quick-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:17px}
+.quick-links a{padding:10px 12px;border:1px solid var(--line);color:var(--navy);text-decoration:none;font-size:11px;font-weight:700}
+.quick-links a:hover{border-color:#b5c4d4;background:var(--wash)}
+.help-section{margin:0 0 42px;scroll-margin-top:88px}
+.section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:0 0 13px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.section-head .eyebrow{color:var(--accent);font:600 9px "IBM Plex Mono",monospace;letter-spacing:.15em}
+.section-head h2{margin:4px 0 0;font-size:22px;line-height:1.4;font-weight:600;letter-spacing:-.025em}
+.section-head p{margin:0;color:var(--sub);font-size:10px}
+.help-entry{padding:18px 0;border-bottom:1px solid #edf0f3;scroll-margin-top:90px}
+.help-entry h3{margin:0 0 8px;font-size:15px;font-weight:700;line-height:1.5}
+.help-entry p{margin:7px 0;color:#536174;font-size:12px;line-height:1.95}
+.help-entry ul,.help-entry ol{margin:8px 0;padding-left:1.5em;color:#536174;font-size:12px;line-height:2}
+.help-entry li{padding-left:2px}
+.help-entry a.inline-link{color:var(--blue);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.note{margin:12px 0;padding:11px 14px;border-left:3px solid #b9c6d3;background:#f6f8fa;color:#566578;font-size:11px;line-height:1.9}
+.note.warning{border-left-color:#c69d54;background:#fbf8f1}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:13px 0}
+.step{padding:12px 11px;border:1px solid var(--line);background:#fff;min-width:0}
+.step b{display:block;color:var(--accent);font:600 10px "IBM Plex Mono",monospace}
+.step strong{display:block;margin-top:4px;font-size:11px}
+.step span{display:block;margin-top:4px;color:var(--sub);font-size:10px;line-height:1.7}
+.definition-list{margin:10px 0;border-top:1px solid var(--line)}
+.definition{display:grid;grid-template-columns:145px minmax(0,1fr);gap:15px;padding:10px 0;border-bottom:1px solid var(--line);font-size:11px}
+.definition strong{color:var(--navy)}
+.definition span{color:#5b6878}
+.link-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.link-row a{padding:8px 11px;border:1px solid var(--line);text-decoration:none;color:var(--navy);font-size:11px;font-weight:700}
+.link-row a:hover{background:var(--wash);border-color:#b5c4d4}
+.no-results{display:none;padding:36px 18px;border:1px solid var(--line);text-align:center;color:var(--sub);font-size:12px}
+.no-results strong{display:block;margin-bottom:6px;color:var(--ink);font-size:14px}
+.footer{border-top:1px solid var(--line);background:#fafbfc}
+.footer-inner{max-width:1240px;margin:auto;padding:22px 24px;display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap;color:var(--sub);font-size:10px}
+.footer-inner strong{color:var(--navy);letter-spacing:.12em}
+@media(max-width:850px){
+ .layout{grid-template-columns:1fr;gap:18px;padding-top:18px}
+ .sidebar{display:none}
+ .mobile-toc{display:block;margin-bottom:15px;border:1px solid var(--line);background:#fff}
+ .mobile-toc summary{padding:12px 14px;color:var(--navy);font-size:12px;font-weight:700;cursor:pointer}
+ .mobile-toc nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px;padding:0 10px 10px}
+ .mobile-toc a{padding:7px 5px;color:#536174;text-decoration:none;font-size:11px}
+}
+@media(max-width:620px){
+ .header-inner{min-height:56px;padding:0 15px}
+ .header-nav{gap:10px}.header-nav a{font-size:10px}.header-nav .back{padding:7px 9px}
+ .hero-inner{padding:34px 16px 27px}.hero h1{font-size:30px}.hero-lead{font-size:12px}
+ .layout{padding:16px 14px 50px}
+ .welcome{padding:18px 16px}.quick-links{grid-template-columns:1fr}
+ .section-head{align-items:flex-start;flex-direction:column;gap:4px}.section-head h2{font-size:20px}
+ .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .definition{grid-template-columns:105px minmax(0,1fr);gap:9px}
+ .footer-inner{padding:18px 15px}
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+ <div class="header-inner">
+  <a class="brand" href="/market/">KURO <span>MARKET</span> / HELP</a>
+  <nav class="header-nav" aria-label="ヘルプナビゲーション"><a href="/market/news.html">ニュース</a><a href="/market/company/">企業</a><a class="back" href="/market/">← 市場トップへ戻る</a></nav>
+ </div>
+</header>
+<section class="hero">
+ <div class="hero-inner">
+  <p class="kicker">KURO MARKET / SUPPORT</p>
+  <h1>ヘルプセンター</h1>
+  <p class="hero-lead">株式・FXの取引方法、チャートや板情報の読み方、企業管理、決算、ショップ、資産の仕組みまで。KURO MARKETの使い方をまとめて解説します。</p>
+  <div class="search-wrap"><span class="search-icon" aria-hidden="true">⌕</span><input id="helpSearch" type="search" placeholder="調べたい言葉を入力（例：成行、決算、板情報）" autocomplete="off" aria-label="ヘルプ内を検索"></div>
+  <div class="search-meta"><span>検索対象：すべての解説</span><span id="helpResultCount" aria-live="polite"><strong>全項目</strong>を表示中</span></div>
+ </div>
+</section>
+<div class="layout">
+ <aside class="sidebar" aria-label="ヘルプ目次">
+  <div class="sidebar-title">CONTENTS / 目次</div>
+  <a href="#start"><span class="number">01</span>はじめての方へ</a>
+  <a href="#market"><span class="number">02</span>市場の基本</a>
+  <a href="#trading"><span class="number">03</span>株式の売買</a>
+  <a href="#chart"><span class="number">04</span>チャート・板情報</a>
+  <a href="#company"><span class="number">05</span>企業情報・業績</a>
+  <a href="#management"><span class="number">06</span>企業管理</a>
+  <a href="#shop"><span class="number">07</span>ショップ</a>
+  <a href="#news"><span class="number">08</span>ニュース・レポート</a>
+  <a href="#assets"><span class="number">09</span>資産・用語集</a>
+  <a href="#trouble"><span class="number">10</span>困ったとき</a>
+ </aside>
+ <div class="content">
+  <details class="mobile-toc"><summary>ヘルプの目次を開く</summary><nav aria-label="スマホ用ヘルプ目次">
+   <a href="#start">01 はじめての方へ</a><a href="#market">02 市場の基本</a><a href="#trading">03 株式の売買</a><a href="#chart">04 チャート・板情報</a><a href="#company">05 企業情報・業績</a><a href="#management">06 企業管理</a><a href="#shop">07 ショップ</a><a href="#news">08 ニュース・レポート</a><a href="#assets">09 資産・用語集</a><a href="#trouble">10 困ったとき</a>
+  </nav></details>
+  <div class="welcome">
+   <h2>まずはここから</h2>
+   <p>初めて利用する場合は「市場の基本」から読み進めてください。株式を売買したい場合は「株式の売買」、企業を運営する場合は「企業管理」を確認できます。</p>
+   <div class="quick-links"><a href="#trading">株式を買う・売る</a><a href="#chart">板・チャートの見方</a><a href="#management">企業管理・決算</a></div>
+  </div>
+  <div class="no-results" id="noResults"><strong>該当する説明が見つかりません</strong>別の言葉で検索するか、目次からカテゴリを選んでください。</div>
+
+  <section class="help-section" id="start">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 01</span><h2>はじめての方へ</h2></div><p>利用開始から画面の見方まで</p></div>
+   <article class="help-entry"><h3>KURO MARKETとは</h3><p>KURO MARKETは、企業情報・株式市場・FX画面・経済ニュース・企業業績・ショップをまとめたKURO Lab内のマーケットサービスです。企業は情報や商品を登録し、一般ユーザーは企業を調べたり、画面上で株式を売買したり、商品を購入したりできます。</p><p>ここで表示されるKCOや株式の取引はKURO MARKET内の仮想的な仕組みです。現実の証券取引所、銀行口座、現金決済、実物商品の配送を提供するものではありません。</p></article>
+   <article class="help-entry"><h3>最初に確認する画面</h3><ol><li>市場トップで市場全体と銘柄一覧を確認します。</li><li>検索欄で企業名・銘柄コード・業種を検索します。</li><li>企業を選択すると、株価・チャート・板情報・企業情報などを確認できます。</li><li>取引や購入を行う場合はKUROLAB共通アカウントでログインします。</li></ol><div class="link-row"><a href="/market/">市場トップを開く ↗</a><a href="/market/company-site.html">企業サイト一覧 ↗</a></div></article>
+   <article class="help-entry"><h3>一般ユーザーと企業管理者の違い</h3><p>一般ユーザーは市場情報の閲覧、株式取引、資産確認、ショップでの購入などを利用します。企業管理者は権限が認められた企業の管理画面から、企業情報・経営方針・事業・商品・決算などを管理します。企業管理の操作には通常の共通アカウント認証に加え、対象企業の管理権限が必要です。</p></article>
+  </section>
+
+  <section class="help-section" id="market">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 02</span><h2>市場の基本</h2></div><p>市場・通貨・銘柄の基礎知識</p></div>
+   <article class="help-entry"><h3>株式市場とFXの切り替え</h3><p>市場トップの上部にある「株式」「FX」を切り替えると、表示する市場が変わります。株式では企業ごとの株価・株式注文・保有株式などを扱います。FXでは通貨ペアや為替関連の情報を扱います。FXの注文条件・数量・損益などは、FX画面に表示される項目と確認画面を基準にしてください。</p></article>
+   <article class="help-entry"><h3>銘柄名・銘柄コード</h3><p>銘柄は市場で取引対象となる企業の株式です。企業名または銘柄コードを検索して選択できます。銘柄コードは企業を識別するための短い英数字です。同じ企業名に似た名前がある場合は、コードと企業情報を合わせて確認してください。</p></article>
+   <article class="help-entry"><h3>KCOとは</h3><p>KCOはKURO MARKET内で株式取引やショップ購入に使用する仮想通貨です。市場トップのKCO残高で、現在利用できる残高を確認できます。株式や商品の購入では、注文・決済の確認画面に表示される金額と手数料を確認してから確定してください。</p><div class="note warning">KCOは現実の法定通貨や銀行預金ではありません。現金への換金、外部への送金、現実の金融商品購入を意味するものではありません。</div></article>
+   <article class="help-entry"><h3>市場データの更新</h3><p>株価・板・約定履歴・企業情報は、それぞれのデータ更新に応じて表示されます。板情報は未約定の注文、約定履歴は成立した取引を示すため、両者は同じ数値にはなりません。画面の更新ボタンがあるページでは、必要に応じて最新データを再取得してください。</p></article>
+  </section>
+
+  <section class="help-section" id="trading">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 03</span><h2>株式の売買</h2></div><p>購入・売却・注文の種類</p></div>
+   <article class="help-entry"><h3>株式を購入する基本手順</h3><div class="steps"><div class="step"><b>STEP 01</b><strong>銘柄を選択</strong><span>市場トップで企業・銘柄を検索します。</span></div><div class="step"><b>STEP 02</b><strong>注文内容を入力</strong><span>注文種別・価格・数量を指定します。</span></div><div class="step"><b>STEP 03</b><strong>概算を確認</strong><span>必要金額と手数料を確認します。</span></div><div class="step"><b>STEP 04</b><strong>購入を確定</strong><span>注文結果と保有株数を確認します。</span></div></div><p>取引画面を開き、購入数量を入力します。市場で流通している株式を買う場合は「市場で購入」を選びます。企業が新しく発行した株式を買う場合は「新規発行株を購入」を選びます。購入先と価格の決まり方が異なるため、選択を確認してください。</p></article>
+   <article class="help-entry"><h3>成行注文とは</h3><p>成行注文は、価格を指定せず、その時点で市場にある反対側の注文と成立できる条件で売買する注文です。価格を細かく指定しない代わりに、板の状況によって成立価格が変わることがあります。反対注文の数量が足りない場合など、入力数量すべてが成立するとは限りません。</p></article>
+   <article class="help-entry"><h3>指値注文とは</h3><p>指値注文は、売買したい価格を指定する注文です。買いの場合は指定価格以下、売りの場合は指定価格以上で成立できる注文として板に並びます。希望価格に相手の注文が現れるまで未約定で残る場合があります。板に表示されていることは、取引が成立したことを意味しません。</p></article>
+   <article class="help-entry"><h3>株式を売却する</h3><p>保有している銘柄の取引画面で数量と注文種別を選択し、「売る」を実行します。成行・指値の性質は購入時と同じです。売却可能数量は保有株数や未約定の売り注文などの状態によって制限される場合があります。注文前に保有数量と注文内容を確認してください。</p></article>
+   <article class="help-entry"><h3>市場で流通する株式と新規発行株式</h3><p>市場で購入する株式は、既存の保有者が売りに出した株式との取引です。一方、新規発行株式は企業が新たに発行して募集している株式で、企業が設定した発行価格・募集数量に従って購入します。新株の購入代金は市場での既存株式売買とは異なり、手数料を除いた金額が発行企業の資金に入る仕組みです。</p></article>
+   <article class="help-entry"><h3>手数料と概算金額</h3><p>株式の取引画面には概算金額と手数料が表示されます。現行の株式注文画面では手数料率0.1%を使って購入概算を表示します。数量や指値を変更した場合は概算も変わるため、最終確認画面に表示される内容を確認してください。</p><div class="note">例：株価100 KCOの株を10株購入する場合、株式代金は1,000 KCOです。手数料0.1%の概算は1 KCOとなります。これは計算例であり、実際の注文成立価格を保証するものではありません。</div></article>
+   <article class="help-entry"><h3>注文状況・未約定注文・約定履歴</h3><p>未約定注文は、まだ売買が成立していない注文です。板情報には未約定の指値注文が価格帯ごとに集計されます。約定履歴は、実際に成立した取引の価格・数量・時刻を示します。注文一覧や取引履歴を確認するときは、「注文中」と「成立済み」を区別してください。取消操作が表示されている注文は、対象の注文を選んでから取り消します。</p></article>
+  </section>
+
+  <section class="help-section" id="chart">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 04</span><h2>チャート・板情報</h2></div><p>価格の動きと注文状況を読む</p></div>
+   <article class="help-entry"><h3>株価チャートの見方</h3><p>チャートは選択した銘柄の価格推移を確認するための画面です。期間や表示単位を切り替えると、短い時間の変化から長い期間の動きまで確認できます。画面に表示される時間範囲・足の単位を確認してから、異なる期間のチャートを比較してください。</p></article>
+   <article class="help-entry"><h3>ローソク足</h3><p>ローソク足は、一定期間の始値・高値・安値・終値を一つにまとめた表示です。始値より終値が高いか低いかで色が変わり、上下の線はその期間中の高値と安値を示します。一本のローソク足だけで将来の価格を判断することはできません。</p></article>
+   <article class="help-entry"><h3>出来高・現在値・前日比</h3><div class="definition-list"><div class="definition"><strong>現在値</strong><span>直近に成立した取引などをもとに表示される現在の価格です。</span></div><div class="definition"><strong>出来高</strong><span>対象期間に成立した売買数量です。未約定注文の数量とは異なります。</span></div><div class="definition"><strong>前日比</strong><span>比較基準となる前日価格から、現在値がどれだけ変化したかを示します。</span></div><div class="definition"><strong>騰落率</strong><span>基準価格に対する変化の割合です。プラス・マイナスの符号を確認します。</span></div></div></article>
+   <article class="help-entry"><h3>板情報（注文板）の見方</h3><p>板は、まだ成立していない指値注文を価格ごとに集計したものです。売り側には売りたい価格と数量、買い側には買いたい価格と数量が表示されます。各価格の注文数量・件数、累計数量、買い数量比率・売り数量比率などを確認できます。</p><p>板の累計は表示中の上位10価格帯を対象とし、板合計は全価格帯を対象とする表示があります。画面上の対象範囲を確認してください。売買が成立すると注文板から数量が減る一方、約定履歴に取引が追加されます。</p><div class="note warning">買い板と売り板の数量が同じでも、取引が成立したとは限りません。板は注文希望、約定履歴は成立結果です。</div></article>
+   <article class="help-entry"><h3>取引履歴の読み方</h3><p>取引履歴には成立時刻・成立価格・数量・取引金額などが表示されます。例えば価格100 KCOで5株成立した場合、取引金額は500 KCOです。取引履歴が空の場合は、その銘柄で表示対象となる期間の約定がない可能性があります。</p></article>
+  </section>
+
+  <section class="help-section" id="company">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 05</span><h2>企業情報・業績</h2></div><p>企業の情報を調べる</p></div>
+   <article class="help-entry"><h3>企業情報で確認できること</h3><p>企業ページでは、企業名・銘柄コード・業種・事業内容・株式情報・株価・業績など、登録されている企業情報を確認できます。企業が管理画面に入力した経営方針や事業内容は、企業公式サイトに反映されます。</p><p>企業情報が未登録の項目は、空欄または未設定として表示される場合があります。表示内容は企業が登録・更新したデータに基づきます。</p></article>
+   <article class="help-entry"><h3>企業公式サイト</h3><p>企業公式サイトは、企業管理画面に登録された会社情報・方針・事業・商品・株式情報・業績・IRなどを公開ページに反映する仕組みです。企業サイトを表示するために、別途サイト本文を一から作成する必要はありません。企業が設定できるトップ画像などの項目は、管理画面の案内に従ってください。</p><div class="link-row"><a href="/market/company-site.html">企業公式サイト一覧を見る ↗</a></div></article>
+   <article class="help-entry"><h3>企業業績レポート</h3><p>企業業績ページでは、上場企業の売上・販売や契約の実績・費用・利益・商品別の営業実績などを確認できます。検索欄で企業名・銘柄コード・業種を指定し、並び順を切り替えて企業を探せます。企業を選択すると、保存されている業績の詳細を確認できます。</p><p>業績ページの集計やランキングには、検証済み決算またはシステム記録を使う項目があります。企業が手入力した決算は「企業申告・未検証」として区別され、検証済みの集計・EPS・PERに含まれない場合があります。</p><div class="link-row"><a href="/market/earnings.html">企業業績を見る ↗</a></div></article>
+   <article class="help-entry"><h3>EPS・PERなどの指標</h3><p>EPSは1株あたり利益、PERは株価が1株あたり利益の何倍に相当するかを見るための指標です。決算が未検証の場合や計算に必要なデータがない場合、指標に反映されない・表示されないことがあります。指標だけで企業の価値や将来の株価が決まるわけではありません。</p></article>
+  </section>
+
+  <section class="help-section" id="management">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 06</span><h2>企業管理</h2></div><p>企業管理者向けの操作ガイド</p></div>
+   <article class="help-entry"><h3>企業管理にログインする</h3><p>企業管理画面は、権限を持つユーザー向けの管理コンソールです。KUROLAB共通アカウントで認証し、対象企業の管理権限を確認します。企業専用の追加認証が表示される場合は、その案内に従ってください。アクセス権がない場合は、一般ユーザーとして企業管理を操作することはできません。</p><div class="link-row"><a href="/market/company/">企業管理を開く ↗</a></div></article>
+   <article class="help-entry"><h3>「経営操作」と編集権限</h3><p>企業管理画面では、表示内容の確認と、編集・経営操作を開始した後の変更操作が区別されています。編集ボタンや保存ボタンが利用できない場合は、ログイン状態・対象企業・経営操作の状態を確認してください。画面上で保存完了の表示が出るまでは、変更が保存されたと判断しないでください。</p></article>
+   <article class="help-entry"><h3>企業情報・経営方針・事業内容の編集</h3><p>会社概要、事業内容、経営方針、事業・商品などの登録欄を編集すると、対応する企業公式サイトや企業情報の表示に反映されます。入力内容を保存したあと、公開側の企業ページを開いて表示を確認してください。画像のアップロード欄がある場合は、画面に指定された形式・サイズ・保存先の制限を守ってください。</p></article>
+   <article class="help-entry"><h3>商品の登録・編集</h3><p>企業管理の商品関連メニューでは、商品名・説明・価格・画像・動画など、画面で用意された商品情報を登録・編集します。販売中の商品を変更する場合も、対象商品を選択して編集し、保存結果を確認してください。商品一覧やショップへの反映は、公開側のショップページを再読み込みして確認できます。</p></article>
+   <article class="help-entry"><h3>決算登録の流れ</h3><div class="steps"><div class="step"><b>STEP 01</b><strong>期間を選択</strong><span>開始日と終了日をカレンダーで指定。</span></div><div class="step"><b>STEP 02</b><strong>自動集計を確認</strong><span>対象期間の営業記録から集計。</span></div><div class="step"><b>STEP 03</b><strong>区分を選択</strong><span>通常決算か訂正報告かを指定。</span></div><div class="step"><b>STEP 04</b><strong>内容を確認して登録</strong><span>集計額と注意事項を確認して確定。</span></div></div><p>決算登録では、開始日と終了日を選択し、指定期間の営業記録を自動集計してプレビューします。決算期間は最大1年間です。対象期間の集計が完了し、選択した開始日・終了日とプレビューが一致していることを確認してから登録してください。</p><p>同一期間の決算がすでに登録されている場合は、通常の決算として重複登録できません。内容を訂正する場合は「訂正報告」を選び、同じ期間の訂正対象を指定します。既存の決算期間と重複する場合は警告が表示されるため、期間を確認してください。</p><div class="note warning">登録後の決算記録は編集・削除できません。訂正が必要な場合は元の申告を残したまま、訂正報告を追加します。登録前に期間・金額・集計元を必ず確認してください。</div></article>
+   <article class="help-entry"><h3>決算数値の扱い</h3><p>自動集計された決算は、企業申告・未検証の記録として保存されます。現行仕様では、企業申告・未検証の決算は検証済みの売上集計やEPS・PERに反映されません。企業が登録した申告値と、検証済み・システム記録の数値を混同しないようにしてください。</p></article>
+   <article class="help-entry"><h3>自己株式の取得（自社株買い）</h3><p>自己株式の取得は、企業が自社の株式を市場から買い戻すための機能です。企業管理画面に専用のメニューが表示される場合、設定内容・取得数量・価格条件・継続条件を確認してから開始してください。継続的な買付設定と一回限りの注文は同じではありません。実際の動作条件は設定画面の説明と確認内容を優先してください。</p></article>
+   <article class="help-entry"><h3>新株発行・資本政策</h3><p>新株発行は企業が新しい株式を募集する操作です。発行価格・募集数量・募集状況を確認して登録します。市場で既存株式を売買する操作とは別の仕組みで、新株の購入代金は発行企業に入る設計です。発行済株式数や株式の構成に影響するため、登録前に内容をよく確認してください。</p></article>
+  </section>
+
+  <section class="help-section" id="shop">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 07</span><h2>ショップ</h2></div><p>商品を探す・購入する・販売する</p></div>
+   <article class="help-entry"><h3>ショップの仕組み</h3><p>ショップには、ユーザー出品の商品と企業が登録した商品が表示されます。商品名・販売者で検索し、カテゴリや価格順などで絞り込めます。商品カードから詳細を開き、説明・画像・動画・価格・販売状況を確認してください。</p><div class="link-row"><a href="/market/shop.html">ショップを開く ↗</a></div></article>
+   <article class="help-entry"><h3>商品を購入する</h3><p>購入したい商品を選び、商品詳細・価格・在庫や供給状況を確認して「購入する」を選択します。ログインが必要な商品や、在庫・供給数・販売条件によって購入できない商品があります。注文確定前に購入金額とアカウント残高を確認してください。購入・販売履歴はログイン後に確認できます。</p></article>
+   <article class="help-entry"><h3>決済と企業への売上</h3><p>ショップの決済通貨はKCOです。企業商品を購入した場合は、購入処理と企業側の販売記録が連動します。購入結果や履歴を確認し、表示される販売者・商品名・数量・合計金額を確認してください。</p></article>
+   <article class="help-entry"><h3>現実の商品配送について</h3><div class="note warning">ショップはKURO MARKET内の仮想取引です。現実の商品配送、住所登録、返品処理には対応していません。実際の商品の購入契約や配送手配が行われるものではありません。</div></article>
+  </section>
+
+  <section class="help-section" id="news">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 08</span><h2>ニュース・レポート</h2></div><p>市場ニュースと企業情報の確認</p></div>
+   <article class="help-entry"><h3>マーケットニュース</h3><p>ニュースページでは、KURO MARKETに掲載される市場・経済・企業関連の記事を確認できます。記事の公開日と記事本文を読み、現在の株価や企業データと照らし合わせてください。ニュースは情報を理解するためのものであり、特定の株式の値上がり・値下がりを保証するものではありません。</p><div class="link-row"><a href="/market/news.html">マーケットニュースを開く ↗</a></div></article>
+   <article class="help-entry"><h3>企業ニュース・IR情報</h3><p>企業が公開するお知らせやIR情報は、企業ページや公式サイトの対応セクションに表示されます。ニュースの発表時点、対象期間、企業が公表した情報かどうかを確認し、業績レポートの数値と区別して読みましょう。</p></article>
+   <article class="help-entry"><h3>グラフと数値の注意点</h3><p>グラフは対象期間内に記録されたデータをもとに表示されます。対象期間にデータがない場合、空欄や少ない本数で表示されることがあります。表示期間・集計対象・単位を確認し、別期間のグラフや異なる指標をそのまま比較しないでください。</p></article>
+  </section>
+
+  <section class="help-section" id="assets">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 09</span><h2>資産・用語集</h2></div><p>残高や市場用語を理解する</p></div>
+   <article class="help-entry"><h3>残高・保有株式・取引履歴</h3><p>市場トップやアカウント関連の画面で、KCO残高、保有株式、注文や約定の履歴などを確認します。KCO残高は購入に使用できる通貨残高、保有株式は保有している銘柄と数量を示します。未約定注文がある場合は、保有可能数量や利用可能残高が注文中の数量・金額によって変わることがあります。</p></article>
+   <article class="help-entry"><h3>ポイントとKCOの違い</h3><p>KUROLAB共通アカウントのポイントと、KURO MARKETで使うKCOは別の残高として扱われます。交換機能が利用できる場合は、交換画面に表示された交換方向・レート・手数料・受取額を確認してください。レートや利用条件は変更される可能性があるため、ヘルプ内の固定数値ではなく交換画面の最新表示を優先します。</p></article>
+   <article class="help-entry"><h3>よく使う用語</h3><div class="definition-list"><div class="definition"><strong>銘柄</strong><span>市場で取引する企業の株式。</span></div><div class="definition"><strong>株価</strong><span>株式1株あたりの価格。</span></div><div class="definition"><strong>成行</strong><span>価格を指定せず、成立可能な相手注文と売買する注文。</span></div><div class="definition"><strong>指値</strong><span>売買したい価格を指定する注文。</span></div><div class="definition"><strong>板</strong><span>未約定の買い注文・売り注文を価格ごとに集計した情報。</span></div><div class="definition"><strong>約定</strong><span>売り手と買い手の注文が成立すること。</span></div><div class="definition"><strong>出来高</strong><span>一定期間に成立した売買数量。</span></div><div class="definition"><strong>IPO・新規発行</strong><span>企業が新たに株式を発行し、購入者を募集すること。</span></div><div class="definition"><strong>自己株式の取得</strong><span>企業が自社の株式を取得すること。一般に自社株買いとも呼ばれます。</span></div><div class="definition"><strong>決算</strong><span>一定期間の売上・費用・利益などを集計して報告すること。</span></div><div class="definition"><strong>EPS</strong><span>1株あたり利益。</span></div><div class="definition"><strong>PER</strong><span>株価と1株あたり利益の関係を見る指標。</span></div></div></article>
+  </section>
+
+  <section class="help-section" id="trouble">
+   <div class="section-head"><div><span class="eyebrow">CHAPTER 10</span><h2>困ったとき</h2></div><p>よくある問題と確認すること</p></div>
+   <article class="help-entry"><h3>注文できない・購入ボタンを押せない</h3><ul><li>KUROLAB共通アカウントでログインしているか確認します。</li><li>対象銘柄・商品が現在も購入可能か確認します。</li><li>KCO残高、数量、価格、入力欄の必須項目を確認します。</li><li>企業管理の場合は対象企業への管理権限と「経営操作」の状態を確認します。</li><li>エラーが表示された場合は、画面を閉じる前にエラー文を控えてください。</li></ul></article>
+   <article class="help-entry"><h3>注文が成立しない</h3><p>指値注文は指定価格に相手の注文が現れるまで成立しない場合があります。板に注文が表示されていても約定済みではありません。数量不足や価格条件によって一部だけ成立する場合もあるため、未約定注文と約定履歴を別々に確認してください。</p></article>
+   <article class="help-entry"><h3>株価・チャート・板情報が更新されない</h3><p>対象銘柄が正しいか、表示期間が適切か、対象期間に約定や注文があるかを確認します。板は未約定注文、約定履歴は成立済み取引です。データがない期間はチャートが空欄または少ない本数になることがあります。画面に更新操作がある場合は再取得して確認してください。</p></article>
+   <article class="help-entry"><h3>決算が登録できない</h3><ul><li>開始日と終了日が入力され、開始日が終了日より前または同日であることを確認します。</li><li>終了日が今日より未来になっていないか確認します。</li><li>期間が最大1年間を超えていないか確認します。</li><li>自動集計プレビューが完了し、選択期間と一致しているか確認します。</li><li>同一期間の決算がある場合は、通常登録ではなく訂正報告を選択して対象を指定します。</li><li>経営操作が有効で、企業管理にログインしているか確認します。</li></ul></article>
+   <article class="help-entry"><h3>ショップで購入できない</h3><p>ログイン状態、販売状況、在庫・供給可能数量、残高、購入者制限を確認してください。商品が表示されていても、販売終了や数量制限によって購入できない場合があります。</p></article>
+   <article class="help-entry"><h3>残高や履歴が想定と違う</h3><p>KCOとKUROLABポイントを取り違えていないか確認します。注文中の金額・数量、成立済みの取引、購入履歴、手数料を分けて確認してください。ページを再読み込みしても解決しない場合は、対象ページ・操作・発生時刻・エラー表示を記録してお問い合わせください。</p></article>
+   <article class="help-entry"><h3>問い合わせ時に伝える情報</h3><p>問題を調査しやすくするため、ページ名、対象銘柄コードまたは商品名、操作した手順、発生した日時、画面に表示されたエラー文を伝えてください。パスワードや認証コードなどの秘密情報は送らないでください。</p><div class="link-row"><a href="/contact/">KURO Labへお問い合わせ ↗</a><a href="/market/">市場トップへ戻る ↗</a></div></article>
+  </section>
+  <p style="margin:0;color:#8792a0;font-size:10px">このヘルプは現行画面の操作案内です。画面表示・利用条件・取引条件はアップデートにより変更される場合があるため、実際の注文確認画面と各機能の最新表示を優先してください。</p>
+ </div>
+</div>
+<footer class="footer"><div class="footer-inner"><strong>KURO MARKET / HELP CENTER</strong><span>KURO Lab · 操作ガイド</span><a href="/market/" style="color:var(--navy);text-decoration:none">市場トップへ戻る ↑</a></div></footer>
+<script>
+(function(){
+ "use strict";
+ const input=document.getElementById("helpSearch");
+ const entries=[...document.querySelectorAll(".help-entry")];
+ const sections=[...document.querySelectorAll(".help-section")];
+ const navLinks=[...document.querySelectorAll(".sidebar a")];
+ const noResults=document.getElementById("noResults");
+ const resultCount=document.getElementById("helpResultCount");
+ const mobileToc=document.querySelector(".mobile-toc");
+ function filter(){
+  const q=String(input.value||"").trim().toLocaleLowerCase("ja");
+  let total=0,visible=0;
+  sections.forEach(section=>{
+   const sectionEntries=[...section.querySelectorAll(".help-entry")];
+   let sectionVisible=0;
+   sectionEntries.forEach(entry=>{
+    const match=!q||entry.textContent.toLocaleLowerCase("ja").includes(q);
+    entry.hidden=!match;
+    if(match){visible++;sectionVisible++}
+   });
+   section.hidden=sectionVisible===0;
+   total+=sectionEntries.length;
+   const link=navLinks.find(item=>item.getAttribute("href")==="#"+section.id);
+   if(link)link.hidden=sectionVisible===0;
+   const mobileLink=mobileToc?.querySelector('a[href="#'+section.id+'"]');
+   if(mobileLink)mobileLink.hidden=sectionVisible===0;
+  });
+  noResults.style.display=visible?"none":"block";
+  resultCount.innerHTML=q?'<strong>'+visible+'件</strong> / '+total+'項目':'<strong>全項目</strong>を表示中';
+ }
+ input.addEventListener("input",filter);
+ document.querySelectorAll('.sidebar a,.mobile-toc a').forEach(link=>{
+  link.addEventListener("click",()=>{if(mobileToc)mobileToc.open=false});
+ });
+ filter();
+})();
+</script>
+</body>
+</html>
