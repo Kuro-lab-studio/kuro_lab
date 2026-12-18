@@ -20,6 +20,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
 .detail{min-width:0}.detail-head{padding:15px 17px;border-bottom:1px solid var(--line)}.detail-title{display:flex;justify-content:space-between;gap:10px;align-items:start}.detail-title h2{font-size:19px;line-height:1.4;margin:0}.detail-title p{font-size:11px;color:var(--sub);margin:3px 0 0}.detail-actions{display:flex;gap:7px;flex-wrap:wrap}.detail-actions a{font-size:10px;color:var(--blue);text-decoration:none;border:1px solid var(--line);border-radius:4px;padding:5px 8px}
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:13px 15px}.kpi{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}.kpi small{display:block;color:var(--sub);font-size:9px}.kpi strong{display:block;font:600 16px/1.4 "IBM Plex Mono",monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}.kpi em{display:block;font-style:normal;color:var(--sub);font-size:9px;margin-top:2px}
 .section{padding:14px 16px;border-top:1px solid var(--line)}.section h3{font-size:12px;margin:0 0 10px}.section-note{font-size:10px;color:var(--sub);margin:0 0 9px;line-height:1.75}.chart-wrap{width:100%;overflow:hidden}.chart{width:100%;height:auto;display:block;min-height:150px}.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--sub);font-size:10px;margin-top:5px}.legend span:before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--blue);margin-right:5px}.legend .profit:before{background:var(--green)}
+.trend-source{margin:0 0 16px}.trend-source:last-child{margin-bottom:0}.trend-source-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px;font-size:11px}.trend-source-head span{font-size:9px;color:var(--sub);font-weight:400}.trend-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metric-chart{min-width:0;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:9px}.metric-chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}.metric-chart-head strong{font-size:11px}.metric-chart-head span{font-size:9px;color:var(--sub)}.metric-chart .chart{width:100%;height:auto;min-height:0;display:block}.trend-empty{padding:14px;border:1px dashed var(--line);border-radius:5px;color:var(--sub);font-size:10px}@media(max-width:620px){.trend-grid{grid-template-columns:1fr}}
 .table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:560px;font-size:11px}th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th{font-size:9px;color:var(--sub);font-weight:600;background:var(--bg)}th:first-child,td:first-child{text-align:left}tbody tr:last-child td{border-bottom:0}.empty{padding:28px 16px;text-align:center;color:var(--sub);font-size:11px}.empty strong{display:block;color:var(--ink);font-size:13px;margin-bottom:5px}.positive{color:var(--green)}.negative{color:var(--red)}.tag{display:inline-flex;align-items:center;padding:2px 6px;border-radius:3px;background:var(--muted);color:var(--sub);font-size:9px}.tag.live{background:var(--green-bg);color:var(--green)}.tag.warn{background:var(--red-bg);color:var(--red)}
 .offer-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.offer{border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}.offer h4{margin:0;font-size:11px}.offer small{font-size:9px;color:var(--sub)}.offer-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}.offer-stats span{font-size:9px;color:var(--sub)}.offer-stats b{display:block;color:var(--ink);font:600 11px "IBM Plex Mono",monospace;margin-top:2px}
 .note{padding:12px 14px;background:var(--panel);border:1px solid var(--line);color:var(--sub);font-size:10px;line-height:1.8;border-radius:6px;margin-top:14px}.note strong{color:var(--ink)}footer{max-width:1180px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-size:10px}
@@ -97,6 +98,10 @@ function getSnapshot(company){
  const last=records[0]||null,offers=Array.isArray(business.offers)?business.offers:[];
  const hasBusinessCycle=Number(business.cycleCount)>0||!!business.lastCycleAt;
  const hasAi=ai.initialized===true;
+ const operatingHistory=Array.isArray(business.performanceHistory)&&business.performanceHistory.length
+  ?business.performanceHistory:business.lastCycleAt?[{at:business.lastCycleAt,revenue:business.lastRevenue,expenses:business.lastExpenses,profit:business.lastProfit,sales:business.lastSales,newCustomers:business.lastNewCustomers,activeCustomers:business.activeCustomers}]:[];
+ const aiHistory=Array.isArray(ai.performanceHistory)&&ai.performanceHistory.length
+  ?ai.performanceHistory:ai.lastDecisionAt?[{at:ai.lastDecisionAt,revenue:ai.lastRevenue,expenses:ai.lastExpenses,profit:ai.lastProfit}]:[];
  let source="決算記録",revenue=last?num(last.rev):null,expenses=last?num(last.expenses):null,profit=last?num(last.net??last.op):null,sales=last?num(last.sales):null,customers=last?num(last.customers):null,updatedAt=last?.createdAt||null;
  if(hasBusinessCycle){
   source="NPC市場の営業実績";
@@ -108,7 +113,7 @@ function getSnapshot(company){
  if(!updatedAt&&last?.q)updatedAt=last.q;
  const savedRevenue=records.reduce((sum,row)=>sum+(num(row?.rev)||0),0);
  const hasRecord=records.length>0||hasBusinessCycle||hasAi||offers.some(item=>!!item?.lastProcessedAt||Number(item?.lifetimeSales||0)>0||Number(item?.customers||0)>0);
- return {corp,business,ai,records,last,offers,source,revenue,expenses,profit,sales,customers,updatedAt,savedRevenue,hasRecord};
+ return {corp,business,ai,records,last,offers,source,revenue,expenses,profit,sales,customers,updatedAt,savedRevenue,hasRecord,operatingHistory,aiHistory};
 }
 function companyStatus(snapshot){
  if(snapshot.ai.initialized===true)return '<span class="tag '+(snapshot.ai.status==="営業中"?"live":"warn")+'">'+esc(snapshot.ai.status||"AI経営")+'</span>';
@@ -141,18 +146,71 @@ function renderCompanyList(){
    '<div class="company-values"><div><small>直近売上</small><strong>'+money(snapshot.revenue)+'</strong></div><div><small>直近利益</small><strong class="'+tone(snapshot.profit)+'">'+money(snapshot.profit)+'</strong></div></div></a>';
  }).join("");
 }
+function chartRows(records,newestFirst){
+ const rows=(Array.isArray(records)?records:[]).map((row,index)=>({
+  row,index,time:Date.parse(row?.at||row?.createdAt||"")
+ }));
+ const allTimed=rows.length>0&&rows.every(item=>Number.isFinite(item.time));
+ if(allTimed)rows.sort((a,b)=>a.time-b.time||a.index-b.index);
+ else if(newestFirst)rows.reverse();
+ return rows.slice(-12).map(item=>item.row);
+}
+function chartPeriod(row){
+ if(row?.q)return String(row.q).slice(0,16);
+ const raw=row?.at||row?.createdAt;
+ const date=new Date(raw||"");
+ return Number.isNaN(date.getTime())?"—":date.toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"});
+}
+function metricChart(rows,selector,label,unit,color){
+ const values=rows.map(row=>num(selector(row)));
+ const valid=values.filter(value=>value!==null);
+ if(!valid.length)return '<div class="trend-empty">'+esc(label)+'の数値はまだありません。</div>';
+ const lowValue=Math.min(...valid),highValue=Math.max(...valid);
+ const range=highValue-lowValue;
+ const padding=range>0?range*.12:Math.max(Math.abs(highValue)*.08,1);
+ const min=lowValue-padding,max=highValue+padding;
+ const left=54,right=700,top=19,bottom=128;
+ const x=index=>rows.length===1?(left+right)/2:left+(index/(rows.length-1))*(right-left);
+ const y=value=>bottom-((value-min)/(max-min))*(bottom-top);
+ let path="",drawing=false;
+ values.forEach((value,index)=>{
+  if(value===null){drawing=false;return;}
+  path+=(drawing?" L":" M")+x(index).toFixed(1)+" "+y(value).toFixed(1);
+  drawing=true;
+ });
+ const points=values.map((value,index)=>{
+  if(value===null)return "";
+  const period=chartPeriod(rows[index]);
+  const stamp=rows[index]?.at||rows[index]?.createdAt||rows[index]?.q||"";
+  return '<circle cx="'+x(index).toFixed(1)+'" cy="'+y(value).toFixed(1)+'" r="3.8" fill="'+color+'" stroke="var(--panel)" stroke-width="1.5"><title>'+esc(period)+' / '+esc(label)+'：'+esc(fmt(value))+' '+esc(unit)+'（'+esc(stamp)+'）</title></circle>';
+ }).join("");
+ const ticks=[max,(max+min)/2,min];
+ const grid=ticks.map((value,index)=>{
+  const yy=top+index*((bottom-top)/2);
+  return '<line x1="'+left+'" y1="'+yy.toFixed(1)+'" x2="'+right+'" y2="'+yy.toFixed(1)+'" stroke="currentColor" opacity=".13"/><text x="'+(left-7)+'" y="'+(yy+3).toFixed(1)+'" text-anchor="end" fill="currentColor" opacity=".62" font-size="9">'+esc(fmt(value))+'</text>';
+ }).join("");
+ const labelIndexes=[...new Set([0,Math.floor((rows.length-1)/2),rows.length-1])];
+ const labels=labelIndexes.map(index=>'<text x="'+x(index).toFixed(1)+'" y="151" text-anchor="middle" fill="currentColor" opacity=".68" font-size="9">'+esc(chartPeriod(rows[index]))+'</text>').join("");
+ return '<div class="metric-chart"><div class="metric-chart-head"><strong>'+esc(label)+'</strong><span>'+esc(unit)+' · '+valid.length+'件</span></div>'+
+  '<svg class="chart" viewBox="0 0 720 160" role="img" aria-label="'+esc(label)+'の推移">'+grid+
+  '<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'+points+labels+'</svg></div>';
+}
 function historyChart(records){
- const rows=records.slice(0,12).reverse();
- if(rows.length<2)return '<div class="empty">推移を表示できる決算履歴がまだありません。業績記録が2件以上保存されるとグラフを表示します。</div>';
- const values=rows.flatMap(row=>[num(row.rev),num(row.net??row.op)]).filter(value=>value!==null);
- if(!values.length)return '<div class="empty">グラフに使える数値がありません。</div>';
- let min=Math.min(0,...values),max=Math.max(1,...values);
- if(max===min)max=min+1;
- const x=index=>28+(index/(rows.length-1))*644;
- const y=value=>116-((value-min)/(max-min))*92;
- const line=key=>rows.map((row,index)=>{const v=num(key==="rev"?row.rev:(row.net??row.op));return v===null?null:x(index).toFixed(1)+","+y(v).toFixed(1);}).filter(Boolean).join(" ");
- const labels=rows.map((row,index)=>index===0||index===rows.length-1||index===Math.floor((rows.length-1)/2)?'<text x="'+x(index).toFixed(1)+'" y="145" fill="currentColor" opacity=".65" font-size="9" text-anchor="middle">'+esc(row.q||("第"+(index+1)+"期"))+'</text>':"").join("");
- return '<div class="chart-wrap"><svg class="chart" viewBox="0 0 680 152" role="img" aria-label="保存済み決算の売上と利益の推移"><line x1="28" y1="116" x2="672" y2="116" stroke="currentColor" opacity=".2"/><line x1="28" y1="24" x2="672" y2="24" stroke="currentColor" opacity=".1" stroke-dasharray="3 4"/><polyline points="'+line("rev")+'" fill="none" stroke="var(--blue)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><polyline points="'+line("profit")+'" fill="none" stroke="var(--green)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'+labels+'</svg><div class="legend"><span>売上高</span><span class="profit">利益</span></div></div>';
+ const rows=chartRows(records,true);
+ if(!rows.length)return '<div class="trend-empty">決算履歴が2件以上保存されると、売上高と利益の推移を表示します。</div>';
+ return '<div class="trend-grid">'+
+  metricChart(rows,row=>row.rev,"決算売上高","KCO","var(--blue)")+
+  metricChart(rows,row=>row.net??row.op,"決算利益","KCO","var(--green)")+
+  '</div>';
+}
+function operatingHistoryChart(records,includeSales){
+ const rows=chartRows(records,false);
+ if(!rows.length)return '<div class="trend-empty">営業実績の記録はまだありません。次回の営業サイクル以降に保存されます。</div>';
+ return '<div class="trend-grid">'+
+  metricChart(rows,row=>row.revenue,"営業売上高","KCO","var(--blue)")+
+  metricChart(rows,row=>row.profit,"営業利益","KCO","var(--green)")+
+  (includeSales?metricChart(rows,row=>row.sales,"販売・新規契約数","件","var(--gold)"):"")+
+  '</div>';
 }
 function renderOffers(offers){
  if(!offers.length)return '<div class="empty">商品・サービスの営業データはまだ登録されていません。</div>';
@@ -192,7 +250,12 @@ function renderDetail(){
    '<div class="kpi"><small>負債</small><strong>'+money(debt)+'</strong><em>企業会計データ</em></div>'+
    '<div class="kpi"><small>保存済み決算数</small><strong>'+fmt(recordCount)+'</strong><em>最大40件の保存枠</em></div>'+
   '</div>'+
-  '<section class="section"><h3>売上・利益の推移</h3><p class="section-note">企業の決算履歴に保存された値を表示します。費用が記録されていない過去データは、推測せず「—」にしています。</p>'+historyChart(history)+'</section>'+
+  '<section class="section"><h3>業績グラフ</h3><p class="section-note">決算・NPC営業・AI経営を別々の時系列として表示します。売上高と利益はそれぞれ独立した縦軸で描画し、異なる記録元の数値は混ぜません。</p>'+
+   (history.length?'<div class="trend-source"><div class="trend-source-head"><strong>企業決算</strong><span>登録済み決算履歴</span></div>'+historyChart(history)+'</div>':'')+
+   (snap.operatingHistory.length?'<div class="trend-source"><div class="trend-source-head"><strong>NPC市場の営業実績</strong><span>15分ごとの営業サイクル · 最大40件</span></div>'+operatingHistoryChart(snap.operatingHistory,true)+'</div>':'')+
+   (snap.aiHistory.length?'<div class="trend-source"><div class="trend-source-head"><strong>AI経営の実績</strong><span>経営判断ごとの記録 · 最大40件</span></div>'+operatingHistoryChart(snap.aiHistory,false)+'</div>':'')+
+   (!history.length&&!snap.operatingHistory.length&&!snap.aiHistory.length?'<div class="trend-empty">グラフに表示できる業績記録はまだありません。決算登録または営業サイクルの記録後に表示されます。</div>':'')+
+  '</section>'+
   '<section class="section"><h3>商品・サービス別の営業状況</h3><p class="section-note">商品やサービスごとの直近販売数、売上、累計販売数、顧客数です。</p>'+renderOffers(snap.offers)+'</section>'+
   '<section class="section"><h3>決算・業績履歴</h3><p class="section-note">保存されている最新20件を表示します。記録元を区別しています。</p>'+renderHistory(history)+'</section>';
 }
