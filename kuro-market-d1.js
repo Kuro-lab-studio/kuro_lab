@@ -2873,6 +2873,7 @@ async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date
     return { paid: false, reason: "insufficient_company_funds" };
   }
 
+  await ensureUserAccount(db, employee.user_id);
   const accountRow = await marketAccountGet(db, employee.user_id);
   const timestamp = new Date(nowMs).toISOString();
   let accountOperation;
