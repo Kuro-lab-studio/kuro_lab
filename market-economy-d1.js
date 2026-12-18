@@ -535,6 +535,40 @@ export function removeAutomatedFinancialRecords(state) {
   return removed;
 }
 
+async function ensureMarketCompanyOperatingLedger(db, state, now) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS market_company_operating_ledger (
+    id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, source TEXT NOT NULL,
+    revenue REAL NOT NULL DEFAULT 0, expenses REAL NOT NULL DEFAULT 0,
+    profit REAL NOT NULL DEFAULT 0, sales REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, UNIQUE(company_symbol, source, created_at)
+  )`).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_company_operating_ledger_period ON market_company_operating_ledger(company_symbol,source,created_at)").run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS market_company_operating_ledger_meta (
+    company_symbol TEXT PRIMARY KEY, started_at TEXT NOT NULL,
+    initial_cycle_count INTEGER NOT NULL DEFAULT 0,
+    initial_revenue REAL NOT NULL DEFAULT 0,
+    initial_expenses REAL NOT NULL DEFAULT 0,
+    initial_profit REAL NOT NULL DEFAULT 0
+  )`).run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS market_company_operating_tx_guard (ok INTEGER NOT NULL CHECK(ok=1))").run();
+  const companies = (Array.isArray(state?.cos) ? state.cos : []).filter(company => company?.s);
+  if (!companies.length) return;
+  await db.batch(companies.map(company => {
+    const business = state?.corp?.[company.s]?.business && typeof state.corp[company.s].business === "object"
+      ? state.corp[company.s].business : {};
+    const shopRevenue = Math.max(0, Number(business.shopRevenue) || 0);
+    return db.prepare(
+      "INSERT OR IGNORE INTO market_company_operating_ledger_meta(company_symbol,started_at,initial_cycle_count,initial_revenue,initial_expenses,initial_profit) VALUES(?,?,?,?,?,?)"
+    ).bind(
+      String(company.s), now,
+      Math.max(0, Math.floor(Number(business.cycleCount) || 0)),
+      (Number(business.totalRevenue) || 0) - shopRevenue,
+      Number(business.totalExpenses) || 0,
+      Number(business.totalProfit) || 0
+    );
+  }));
+}
+
 export async function handleKuroMarketScheduledEconomy(env, options = {}) {
   const db = await getKuroMarketDb(env);
   if (!db) return { skipped: true, reason: "market_database_unavailable" };
@@ -587,6 +621,8 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
       };
     }
 
+    await ensureMarketCompanyOperatingLedger(db, state, now);
+
     const lastProcessedAt = num(metadata.lastProcessedAt);
     if (!options.force && lastProcessedAt > 0 && nowMs - lastProcessedAt < ECONOMY_INTERVAL_MS) {
       return {
@@ -615,6 +651,7 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
 
     const cycle = calculateNpcMarketCycle(input, now);
     const updatedCompanies = [];
+    const operatingLedgerEntries = [];
     for (const result of cycle.companies) {
       const company = state.cos.find(item => item.s === result.symbol);
       const corp = state.corp[result.symbol];
@@ -683,6 +720,10 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
         state.priceHistory[result.symbol] = history.slice(-500);
         business.lastStockChangePct = Math.round(priceMove.percent * 100) / 100;
       }
+      operatingLedgerEntries.push({
+        symbol: result.symbol, revenue: result.revenue, expenses: result.expenses,
+        profit: result.netProfit, sales: result.sales, createdAt: now
+      });
       updatedCompanies.push({
         symbol: result.symbol, revenue: result.revenue, expenses: result.expenses,
         netProfit: result.netProfit, sales: result.sales, newCustomers: result.newCustomers,
@@ -696,11 +737,27 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
       lastProcessedAt: nowMs, intervalMinutes: 15, population: NPC_MARKET_POPULATION,
       cycleCount: Math.max(0, Math.floor(num(metadata.cycleCount))) + 1
     };
-    const saved = await db.prepare(
-      "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=? AND config_version=?"
-    ).bind(JSON.stringify(state), now, sharedVersion, sharedConfigVersion).run();
-    if (Number(saved?.meta?.changes || 0) === 0) {
-      return { skipped: true, reason: "market_state_changed_during_economy_cycle" };
+    const statements = [
+      db.prepare(
+        "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=? AND config_version=?"
+      ).bind(JSON.stringify(state), now, sharedVersion, sharedConfigVersion),
+      db.prepare("INSERT INTO market_company_operating_tx_guard(ok) VALUES(changes())"),
+      db.prepare("DELETE FROM market_company_operating_tx_guard")
+    ];
+    for (const entry of operatingLedgerEntries) {
+      const id = entry.symbol + ":npc-market:" + entry.createdAt;
+      statements.push(db.prepare(
+        "INSERT OR IGNORE INTO market_company_operating_ledger(id,company_symbol,source,revenue,expenses,profit,sales,created_at) VALUES(?,?,'npc-market',?,?,?,?,?)"
+      ).bind(id, entry.symbol, entry.revenue, entry.expenses, entry.profit, entry.sales, entry.createdAt));
+    }
+    try {
+      await db.batch(statements);
+    } catch (error) {
+      const message = String(error?.message || error);
+      if (/market_company_operating_tx_guard|constraint failed|SQLITE_CONSTRAINT/i.test(message)) {
+        return { skipped: true, reason: "market_state_changed_during_economy_cycle" };
+      }
+      throw error;
     }
     return {
       ok: true, population: NPC_MARKET_POPULATION, intervalMinutes: 15,
