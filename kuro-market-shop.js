@@ -54,6 +54,7 @@ async function ensureSchema(db) {
   )`).run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_shop_sales_buyer ON market_shop_sales(buyer_user_id,created_at DESC)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_shop_sales_seller ON market_shop_sales(seller_user_id,created_at DESC)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS market_shop_tx_guard (ok INTEGER NOT NULL CHECK(ok=1))").run();
 }
 function accountModel(row) {
   return {
@@ -194,9 +195,11 @@ export async function handleKuroMarketShopRequest(request, env) {
       const buyerNext = {...buyerRow,cash:buyer.cash,history_json:JSON.stringify(buyer.hist),version:Number(buyerRow.version)||1,updated_at:now};
       const sellerNext = {...sellerRow,cash:seller.cash,history_json:JSON.stringify(seller.hist),version:Number(sellerRow.version)||1,updated_at:now};
       const statements = [
+        db.prepare("UPDATE market_shop_products SET stock=stock-?,updated_at=? WHERE id=? AND status='active' AND stock>=?").bind(quantity,now,id,quantity),
+        db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
+        db.prepare("DELETE FROM market_shop_tx_guard"),
         await accountUpdate(db,buyerNext,Number(buyerRow.version)||1),
         await accountUpdate(db,sellerNext,Number(sellerRow.version)||1),
-        db.prepare("UPDATE market_shop_products SET stock=stock-?,updated_at=? WHERE id=? AND status='active' AND stock>=?").bind(quantity,now,id,quantity),
         db.prepare("INSERT INTO market_shop_sales(id,product_id,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(saleId,id,auth.user.id,product.seller_user_id,quantity,Number(product.price),total,now)
       ];
       await db.batch(statements);
