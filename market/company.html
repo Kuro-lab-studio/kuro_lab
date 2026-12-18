@@ -584,7 +584,7 @@ employees(){
  '<div class="mt">'+searchRows+'</div><p class="note">オファーは相手が「マイワーク」で承認するまで社員として登録されません。給与は会社資金から自動支給されます。</p></div></div>'+
  (canSelf?'<div class="card mt"><h2>代表者の登録</h2><div class="body"><p class="note" style="margin-top:0">既存企業で代表者の社員情報がまだ登録されていません。自分を代表者として登録し、自分への給与を設定できます。</p><button class="btn" onclick="selfRegisterCompanyEmployee()">自分を代表取締役として登録</button></div></div>':'')+
  '<div class="card mt"><h2>社員一覧 <span class="hint">給与変更・即時支給・退職処理</span></h2><div class="scroll"><table><thead><tr><th class="l">社員</th><th>役職</th><th>給与（KCO）</th><th>周期</th><th>次回支給</th><th>操作</th></tr></thead><tbody>'+employeeRows+'</tbody></table></div><div class="body"><button class="btn g" onclick="runCompanyPayroll()">全社員の給与を今すぐ支給</button><p class="note">通常の給与は毎週・毎月の次回支給日に自動処理されます。即時支給を実行した場合は、その日を基準に次回支給日を再計算します。会社資金不足の社員は支給されません。</p></div></div>'+
- '<div class="card mt"><h2>採用オファー</h2><div class="scroll"><table><thead><tr><th class="l">応募先</th><th>役職</th><th>提示給与</th><th>周期</th><th>送信日時</th><th>操作</th></tr></thead><tbody>'+inviteRows+'</tbody></table></div></div>'+
+ '<div class="card mt"><h2>採用オファー</h2><div class="scroll"><table><thead><tr><th class="l">採用候補者</th><th>役職</th><th>提示給与</th><th>周期</th><th>送信日時</th><th>操作</th></tr></thead><tbody>'+inviteRows+'</tbody></table></div></div>'+
  '<div class="card mt"><h2>給与支給履歴 <span class="hint">直近40件</span></h2><div class="scroll"><table><thead><tr><th class="l">支給日時</th><th class="l">社員</th><th class="l">役職</th><th>支給額</th></tr></thead><tbody>'+payrollRows+'</tbody></table></div></div>';
 },
 security(){return`<div class="card"><h2>会社ログインパスワード</h2><div class="body">
