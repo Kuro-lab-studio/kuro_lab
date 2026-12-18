@@ -131,3 +131,40 @@ test("Worker exposes a cached same-origin snapshot route and a credential-free c
   assert.match(source, /publishKuroMarketPublicSnapshot/);
   assert.doesNotMatch(source, /TURSO_PUBLIC_READONLY_TOKEN/);
 });
+
+test("parallel Worker requests do not share an in-flight Turso snapshot promise", async () => {
+  const { readKuroMarketPublicSnapshot: readFresh } = await import("../kuro-market-turso.js?parallel-request-test");
+  const previousFetch = globalThis.fetch;
+  let calls = 0;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const snapshot = { version: 11, state: { cos: [{ s: "ANPN", p: 10 }] } };
+  globalThis.fetch = async () => {
+    calls++;
+    await gate;
+    return new Response(JSON.stringify({
+      results: [
+        { type: "ok", response: { type: "execute", result: {
+          rows: [[{ type: "text", value: JSON.stringify(snapshot) }]]
+        } } },
+        { type: "ok", response: { type: "close" } }
+      ]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const env = {
+      TURSO_DATABASE_URL: "libsql://parallel.example",
+      TURSO_AUTH_TOKEN: "worker-private-token"
+    };
+    const first = readFresh(env);
+    const second = readFresh(env);
+    assert.equal(calls, 2, "each request must start its own request-scoped Turso fetch");
+    release();
+    const [left, right] = await Promise.all([first, second]);
+    assert.deepEqual(left, snapshot);
+    assert.deepEqual(right, snapshot);
+  } finally {
+    release?.();
+    globalThis.fetch = previousFetch;
+  }
+});
