@@ -1874,6 +1874,10 @@ function validateCompanyState(next, current, symbol) {
     }
   }
 }
+async function cloudinarySha1Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin) {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
   const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
@@ -1897,30 +1901,62 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   if (!state.cos.some(item => item.s === symbol)) throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
 
   const cloudName = String(env?.CLOUDINARY_CLOUD_NAME || "").trim();
+  const apiKey = String(env?.CLOUDINARY_API_KEY || "").trim();
+  const apiSecret = String(env?.CLOUDINARY_API_SECRET || "").trim();
   const uploadPreset = String(env?.CLOUDINARY_UPLOAD_PRESET || "").trim();
-  if (!cloudName || !uploadPreset) throw Object.assign(new Error("画像保存サービスの設定が完了していません。"), { status: 503 });
+  const useSignedUpload = Boolean(apiKey && apiSecret);
+  if (!cloudName || (!useSignedUpload && !uploadPreset)) {
+    throw Object.assign(new Error("画像保存サービスの設定が完了していません（CloudinaryのCloud Nameと署名キー、またはUpload Presetが必要です）。"), { status: 503 });
+  }
+
+  const folder = "kuro-market/company-sites/" + symbol;
+  const tags = "kuro_market_company_site";
+  const context = "app=kuro-market|asset=company-site-top|symbol=" + symbol;
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-top." + imageTypes.get(contentType));
-  form.append("upload_preset", uploadPreset);
-  form.append("folder", "kuro-market/company-sites/" + symbol);
-  form.append("tags", "kuro_market_company_site");
-  form.append("context", "app=kuro-market|asset=company-site-top|symbol=" + symbol);
+  if (useSignedUpload) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = await cloudinarySha1Hex(
+      "context=" + context + "&folder=" + folder + "&tags=" + tags + "&timestamp=" + timestamp + apiSecret
+    );
+    form.append("api_key", apiKey);
+    form.append("timestamp", String(timestamp));
+    form.append("signature", signature);
+  } else {
+    form.append("upload_preset", uploadPreset);
+  }
+  form.append("folder", folder);
+  form.append("tags", tags);
+  form.append("context", context);
+
   let response;
   try {
     response = await fetch("https://api.cloudinary.com/v1_1/" + encodeURIComponent(cloudName) + "/image/upload", {
-      method: "POST", body: form, signal: AbortSignal.timeout(20000)
+      method: "POST", body: form, signal: AbortSignal.timeout(30000)
     });
-  } catch (_) {
-    throw Object.assign(new Error("画像保存サービスに接続できませんでした。"), { status: 502 });
+  } catch (error) {
+    const reason = String(error?.message || error || "network_error").replace(/\\s+/g, " ").slice(0, 160);
+    console.error("[KURO MARKET] Cloudinary company-site upload connection failed", reason);
+    throw Object.assign(new Error("Cloudinary画像保存サービスに接続できませんでした。" + (reason ? " (" + reason + ")" : "")), { status: 502 });
   }
+
   const result = await response.json().catch(() => null);
   const imageUrl = String(result?.secure_url || "");
-  if (!response.ok || !/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl)) {
-    throw Object.assign(new Error("TOP画像を保存できませんでした。"), { status: 502 });
+  if (!response.ok || !/^https:\\/\\/res\\.cloudinary\\.com\\/[A-Za-z0-9_-]+\\/image\\/upload\\//.test(imageUrl)) {
+    const providerError = String(result?.error?.message || result?.message || "Cloudinaryから有効な画像URLが返されませんでした。")
+      .replace(/\\s+/g, " ").slice(0, 220);
+    console.error("[KURO MARKET] Cloudinary company-site upload rejected", {
+      status: response.status,
+      signed: useSignedUpload,
+      message: providerError
+    });
+    throw Object.assign(
+      new Error("Cloudinaryへの画像保存に失敗しました（HTTP " + response.status + "）: " + providerError),
+      { status: 502 }
+    );
   }
   return json({ ok: true, url: imageUrl }, 200, origin);
 }
-
 async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const url = new URL(request.url);
   let body = {};
