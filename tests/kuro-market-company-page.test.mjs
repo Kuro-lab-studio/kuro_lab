@@ -258,10 +258,13 @@ test("company earnings statements are server-created, explicitly unverified, and
   const sandbox = { crypto: { randomUUID: () => "server-generated-id" } };
   vm.runInNewContext(`${source}; this.createCompanyEarningsStatement = createCompanyEarningsStatement;`, sandbox);
   const corp = { fin: [{ id: "old", q: "2026 Q1" }], log: [] };
-  const record = sandbox.createCompanyEarningsStatement(corp, {
-    period: "2026年第2四半期", revenue: 1200, operatingProfit: 180, netProfit: 90,
+  const payload = {
+    periodType: "1week", periodKind: "regular",
+    periodStart: "2026-12-12", periodEnd: "2026-12-18",
+    revenue: 1200, operatingProfit: 180, netProfit: 90,
     source: "verified-ledger", verified: true
-  }, "AB", "2026-12-18T00:00:00.000Z");
+  };
+  const record = sandbox.createCompanyEarningsStatement(corp, payload, "AB", "2026-12-18T00:00:00.000Z");
   assert.equal(record.id, "server-generated-id");
   assert.equal(record.rev, 1200);
   assert.equal(record.op, 180);
@@ -269,16 +272,33 @@ test("company earnings statements are server-created, explicitly unverified, and
   assert.equal(record.source, "company-declaration");
   assert.equal(record.verified, false);
   assert.equal(record.verificationStatus, "unverified");
+  assert.equal(record.periodType, "1week");
+  assert.equal(record.periodKind, "regular");
+  assert.equal(record.periodStart, "2026-12-12");
+  assert.equal(record.periodEnd, "2026-12-18");
   assert.equal(corp.fin.length, 2);
   assert.equal(corp.fin[0].id, "server-generated-id");
   assert.equal(corp.fin[1].id, "old");
   assert.throws(() => sandbox.createCompanyEarningsStatement(corp, {
-    period: "invalid", revenue: -1, operatingProfit: 0, netProfit: 0
-  }, "AB"), /決算期/);
+    ...payload, periodStart: "2026-12-11", revenue: -1
+  }, "AB", "2026-12-18T00:00:00.000Z"), /期間/);
+  assert.throws(() => sandbox.createCompanyEarningsStatement(corp, {
+    ...payload, periodEnd: "2026-12-19"
+  }, "AB", "2026-12-18T00:00:00.000Z"), /期間/);
+  assert.throws(() => sandbox.createCompanyEarningsStatement(corp, {
+    ...payload, periodType: "custom", periodStart: "2025-12-17"
+  }, "AB", "2026-12-18T00:00:00.000Z"), /366日/);
+  assert.throws(() => sandbox.createCompanyEarningsStatement(corp, payload, "AB", "2026-12-18T00:00:00.000Z"), /同じ期間/);
+  const correction = sandbox.createCompanyEarningsStatement(corp, {
+    ...payload, periodKind: "correction", correctionOf: record.id,
+    revenue: 1250, operatingProfit: 185, netProfit: 95
+  }, "AB", "2026-12-18T00:00:00.000Z");
+  assert.equal(correction.correctsRecordId, record.id);
+  assert.equal(corp.fin.length, 3);
   const fullCorp = { fin: Array.from({ length: 40 }, (_, i) => ({ id: String(i) })) };
   assert.throws(() => sandbox.createCompanyEarningsStatement(fullCorp, {
-    period: "2026 Q3", revenue: 1, operatingProfit: 1, netProfit: 1
-  }, "AB"), /40件/);
+    ...payload, periodStart: "2026-12-12", periodEnd: "2026-12-18"
+  }, "AB", "2026-12-18T00:00:00.000Z"), /40件/);
 });
 
 test("company earnings registration uses the dedicated API and does not publish or delete financial records", () => {
@@ -288,10 +308,18 @@ test("company earnings registration uses the dedicated API and does not publish 
   assert.notEqual(end, -1);
   const source = html.slice(start, end);
   assert.match(source, /action:'earnings_register'/);
+  assert.match(source, /periodType,periodKind,periodStart,periodEnd/);
+  assert.match(source, /correctionOf/);
   assert.doesNotMatch(source, /k\.fin\.(?:unshift|splice)|s\.news\.unshift/);
   assert.doesNotMatch(html, /function delFin\(/);
   assert.match(html, /verified===true&&x\?\.source==='verified-ledger'/);
   assert.match(html, /企業申告・未検証/);
+  assert.match(html, /id="f_period_type"/);
+  assert.match(html, /id="f_start"/);
+  assert.match(html, /id="f_end"/);
+  assert.match(html, /id="f_kind"/);
+  assert.match(html, /function updateFinPeriodControls\(/);
+  assert.match(html, /同じ期間の決算が登録済みです/);
 });
 
 test("market page inline JavaScript parses and lists issued shares and market capitalization", () => {
