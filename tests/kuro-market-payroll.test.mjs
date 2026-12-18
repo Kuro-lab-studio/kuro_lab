@@ -5,6 +5,7 @@ import { Script } from "node:vm";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 const worker = read("kuro-market-d1.js");
+const marketDb = read("kuro-market-turso-db.js");
 const entry = read("worker.js");
 const schema = read("market-turso-schema.js");
 const company = read("market/company.html");
@@ -162,4 +163,12 @@ test("company can issue repeatable extra salary without changing recurring payro
   assert.doesNotMatch(source, /UPDATE market_company_employees SET next_pay_at/);
   assert.match(company, /async function payExtraCompanyEmployee/);
   assert.match(company, /臨時給与を支給/);
+});
+
+test("market state loads only accounts with open orders", () => {
+  assert.match(worker, /async function marketAccountWithOpenOrders\(db\)/);
+  assert.match(worker, /marketAccounts\?\.withOpenOrders/);
+  assert.match(worker, /const rows = await marketAccountWithOpenOrders\(db\);/);
+  assert.match(marketDb, /withOpenOrders: \(\) => this\.getPrivateAccountsWithOpenOrders\(\)/);
+  assert.match(marketDb, /FROM market_user_accounts WHERE orders_json IS NOT NULL AND orders_json <> '' AND orders_json <> '\[\]'/);
 });
