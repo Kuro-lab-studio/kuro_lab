@@ -507,6 +507,7 @@ buyback(){const c=cur(),k=K(),st=stats(c,k),available=Math.max(0,Number(c.sh||0)
 </div></div>
 <div class="mt"><button class="btn o" data-tab="shares" onclick="setTab(this.dataset.tab)">株式管理に戻る</button></div>`},
 fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
+ finCurrentPeriodType='1week';
  const today=finJstToday();
  const datedStatements=st.all.filter(row=>row?.source==='company-declaration'&&row.periodStart&&row.periodEnd);
  const correctionOptions=datedStatements.map(row=>'<option value="'+esc(row.id)+'">'+esc(row.q||row.periodStart+'〜'+row.periodEnd)+' · '+esc(finPeriodKindLabel(row.periodKind))+'</option>').join('');
@@ -536,7 +537,7 @@ fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
  ${field('期間開始日','<input id="f_start" type="date" value="${finStartFor('1week',today)}" readonly>')}
  ${field('期間終了日／基準日','<input id="f_end" type="date" value="${today}" max="${today}" onchange="updateFinPeriodControls()">')}
  ${field('決算区分','<select id="f_kind" onchange="toggleFinCorrection()"><option value="regular">通常決算</option><option value="interim">中間決算</option><option value="summary">業績速報</option><option value="correction">訂正報告</option></select>')}
- ${field('訂正対象の決算','<select id="f_correction_record" onchange="syncFinCorrectionPeriod()">${correctionOptions||'<option value="">訂正可能な決算がありません</option>'}</select>','full')}
+ ${field('訂正対象の決算','<select id="f_correction_record" onchange="syncFinCorrectionPeriod()">${correctionOptions||'<option value="">訂正可能な決算がありません</option>'}</select>','full').replace('<div class="full">','<div class="full" hidden>')}
  ${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}
  ${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}
  ${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}
