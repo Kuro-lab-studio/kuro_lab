@@ -65,7 +65,9 @@ test("company top image upload is persistent and protected by company session", 
   assert.match(api, /CLOUDINARY_API_KEY/);
   assert.match(api, /CLOUDINARY_API_SECRET/);
   assert.match(api, /cloudinarySha1Hex/);
-  assert.ok(api.includes('"context=" + context + "&folder=" + folder + "&tags=" + tags + "&timestamp="'));
+  assert.ok(api.includes('form.append("public_id", publicId)'));
+  assert.ok(api.includes('"context=" + context + "&public_id=" + publicId + "&tags=" + tags + "&timestamp="'));
+  assert.match(api, /Unsigned presets may lock folder\/context parameters/);
   assert.match(api, /result\?\.error\?\.message/);
   assert.ok(worker.includes('url.pathname === "/api/kuro-market/company-site-image"'));
 });
