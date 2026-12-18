@@ -338,12 +338,13 @@ Deno.serve(async (req: Request) => {
         }
         const { data: userData, error: userError } = await admin.auth.admin.getUserById(userId);
         if (userError || !userData?.user) return reply({ error: "対象のKUROアカウントが見つかりません。" }, 404, origin);
-        const [economy, profileResult] = await Promise.all([
+        const [economyResult, profileResult] = await Promise.allSettled([
           callD1Economy(req, body),
           admin.from("profiles").select("id,username,display_name,kuro_id,avatar_url").eq("id", userId).maybeSingle()
         ]);
-        if (profileResult.error) throw profileResult.error;
-        const profile = profileResult.data || {};
+        if (profileResult.status === "rejected") throw profileResult.reason;
+        if (profileResult.value.error) throw profileResult.value.error;
+        const profile = profileResult.value.data || {};
         const user = {
           id: userData.user.id, email: userData.user.email || "",
           username: profile.username || "", display_name: profile.display_name || "",
@@ -351,15 +352,30 @@ Deno.serve(async (req: Request) => {
           created_at: userData.user.created_at || null,
           last_sign_in_at: userData.user.last_sign_in_at || null
         };
+        // The account identity is authoritative in Supabase. A temporary GAME Worker
+        // authorization/outage must not hide an otherwise valid user profile.
+        const economyAvailable = economyResult.status === "fulfilled";
+        const economy = economyAvailable ? economyResult.value : {};
+        const economyError = economyAvailable ? null : safeError(economyResult.reason);
+        if (!economyAvailable) {
+          console.warn("[admin-console] user profile loaded; economy details unavailable", economyError);
+        }
         if (action === "get_coin_user_detail") {
           return reply({
             user,
-            balance: economy.balance,
-            balanceUpdatedAt: economy.balanceUpdatedAt,
-            ledger: economy.ledger || []
+            balance: economy.balance ?? null,
+            balanceUpdatedAt: economy.balanceUpdatedAt ?? null,
+            ledger: Array.isArray(economy.ledger) ? economy.ledger : [],
+            economy_available: economyAvailable,
+            economy_error: economyError
           }, 200, origin);
         }
-        return reply({ ...economy, user }, 200, origin);
+        return reply({
+          ...economy,
+          user,
+          economy_available: economyAvailable,
+          economy_error: economyError
+        }, 200, origin);
       }
 
       const result = await callD1Economy(req, body);
