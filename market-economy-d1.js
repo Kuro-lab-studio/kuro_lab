@@ -1,6 +1,7 @@
 import { marketGetSharedRow, marketNormalizeState, marketParseJson } from "./kuro-market-d1.js";
 
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+import { appendMarketPerformanceHistory } from "./market-performance-history.js";
 
 const NPC_MARKET_POPULATION = 100000;
 const ECONOMY_INTERVAL_MS = 15 * 60 * 1000;
@@ -598,6 +599,10 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
         .map(offer => processedOffers.get(offer.id) || offer);
       business.cycleCount = Math.max(0, Math.floor(num(business.cycleCount))) + 1;
       business.lastCycleAt = now;
+      business.performanceHistory = appendMarketPerformanceHistory(business.performanceHistory, {
+        at: now, revenue: result.revenue, expenses: result.expenses, profit: result.netProfit,
+        sales: result.sales, newCustomers: result.newCustomers, activeCustomers: result.activeCustomers
+      });
       business.lastRevenue = result.revenue;
       business.lastExpenses = result.expenses;
       business.lastProfit = result.netProfit;
