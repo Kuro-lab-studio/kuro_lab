@@ -557,6 +557,15 @@ test("company buybacks are executed against real market sell orders through the 
 });
 
 
+test("treasury share retirement is verified and committed by the server", () => {
+  const source = functionSource(html, "retire", "splitCo");
+  assert.match(source, /action:'retire'/);
+  assert.doesNotMatch(source, /mut\\(/);
+  assert.match(worker, /body\\.action === "retire"/);
+  assert.match(worker, /company\\.sh\\) - quantity < heldShares/);
+  assert.match(worker, /company_treasury_shares_retired/);
+});
+
 test("stock order book is placed immediately below the selected stock chart", () => {
   const chart = marketHtml.indexOf('<canvas id="ch">');
   const book = marketHtml.indexOf('class="chart-orderbook card"');
