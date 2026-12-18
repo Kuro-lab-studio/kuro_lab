@@ -26,7 +26,7 @@ main{max-width:1180px;margin:auto;padding:24px 18px 60px}.intro{display:flex;jus
 .product-detail-gallery img{width:100%;height:100px;object-fit:cover;background:#f2f4f6}
 .product-detail-gallery img:first-child{grid-column:span 3;height:260px}
 .product-detail-copy{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;font-size:13px}
-.product-detail-copy p{margin:0 0 13px}.product-detail-price{font-size:21px;font-weight:700;margin:10px 0}
+.product-detail-copy p{margin:0 0 13px}.product-detail-price{font-size:21px;font-weight:700;margin:10px 0}.product-detail-buy{margin-top:10px;width:100%;padding:11px}.company-site-link{display:block;margin-top:9px;color:var(--sub);font-size:10px;text-decoration:none}.company-site-link:hover{text-decoration:underline}
 @media(max-width:650px){.product-detail-content{grid-template-columns:1fr}.product-detail-gallery img:first-child{height:220px}}
 </style>
 </head>
@@ -37,22 +37,11 @@ main{max-width:1180px;margin:auto;padding:24px 18px 60px}.intro{display:flex;jus
 <a class="account" id="accountLink" href="/market/">KURO共通アカウントでログイン</a>
 </div></header>
 <main>
-<section class="intro"><div><div class="eyebrow">KURO MARKET / SHOPPING</div><h1>ショップ</h1><p>企業とユーザーの商品が集まる、KURO MARKETの共通ショッピングスペース。</p></div><div class="intro-note">決済通貨：KCO<br>KURO MARKET内の仮想取引です</div></section>
+<section class="intro"><div><div class="eyebrow">KURO MARKET / SHOPPING</div><h1>ショップ</h1><p>企業が登録した商品・サービスを、詳細を確認してKCOで購入できます。</p></div><div class="intro-note">決済通貨：KCO<br>KURO MARKET内の仮想取引です</div></section>
 <section class="toolbar"><input id="search" type="search" placeholder="商品名・販売者で検索"><select id="category"><option value="all">すべてのカテゴリ</option><option value="goods">一般商品</option><option value="digital">デジタル</option><option value="food">食品</option><option value="apparel">アパレル</option><option value="service">サービス</option><option value="other">その他</option></select><select id="sort"><option value="new">新着順</option><option value="price_asc">価格が安い順</option><option value="price_desc">価格が高い順</option></select></section>
 <div class="section-head"><h2>商品一覧</h2><small id="count">読み込み中…</small></div><section class="grid" id="products"><div class="empty">商品を読み込んでいます…</div></section>
-<section class="panel" id="listingPanel"><h2>商品を出品する</h2><div id="loginHint" class="status">出品するにはKURO共通アカウントでログインしてください。</div>
-<form id="productForm" class="form">
-<label>商品名<input name="name" maxlength="80" required placeholder="商品名"></label>
-<label>カテゴリ<select name="category"><option value="goods">一般商品</option><option value="digital">デジタル</option><option value="food">食品</option><option value="apparel">アパレル</option><option value="service">サービス</option><option value="other">その他</option></select></label>
-<label>価格（KCO）<input name="price" type="number" min="0.01" max="1000000000" step="0.01" required></label>
-<label>在庫数<input name="stock" type="number" min="0" max="1000000" step="1" value="1" required></label>
-<label class="wide">商品画像URL（HTTPS）<input name="imageUrl" type="url" maxlength="2000" placeholder="https://..."></label>
-<label class="wide">商品説明<textarea name="description" maxlength="2000" placeholder="商品の説明"></textarea></label>
-<div class="form-actions"><button class="primary" id="submitProduct" type="submit">出品する</button><span class="status" id="formStatus" role="status"></span></div>
-</form></section>
-<section class="panel"><h2>自分の出品</h2><div class="manage-list" id="mine"><div class="status">ログインすると自分の商品を管理できます。</div></div></section>
 <section class="panel"><h2>購入・販売履歴</h2><div class="manage-list" id="sales"><div class="status">ログインすると取引履歴を確認できます。</div></div></section>
-<p class="status" style="margin-top:18px">※現在はKURO MARKET内のKCO決済です。現実の商品配送・住所登録・返品処理には対応していません。企業の事業商品は企業情報として掲載され、購入対象の商品と区別して表示されます。</p>
+<p class="status" style="margin-top:18px">※決済はKURO MARKET内の仮想通貨KCOで行われます。現実の商品配送・住所登録・返品処理には対応していません。</p>
 </main>
 <script>
 (function(){
@@ -61,7 +50,7 @@ const SUPABASE_URL="https://cprvpphlfpmiegjiutjn.supabase.co";
 const PUBLISHABLE_KEY="sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 const auth=window.supabase?.createClient(SUPABASE_URL,PUBLISHABLE_KEY);
 const $=id=>document.getElementById(id);
-let session=null,userId=null,data={products:[],mine:[],companyProducts:[],sales:[]},editingId=null;
+let session=null,userId=null,data={products:[],companyProducts:[],sales:[]};
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=value=>Number(value||0).toLocaleString("ja-JP",{maximumFractionDigits:2});
 function authHeaders(){return session?.access_token?{Authorization:"Bearer "+session.access_token}:{}}
@@ -79,31 +68,65 @@ function render(){
  const companyItems=(data.companyProducts||[]).filter(p=>(!query||(p.name+" "+p.companyName).toLocaleLowerCase().includes(query))&&(category==="all"||category==="other"||p.category===category));
  $("count").textContent=(items.length+companyItems.length)+" 件";
  const cards=items.map(p=>'<article class="product"><div class="photo">'+image(p.image_url)+'</div><div class="product-body"><span class="label">ユーザー出品</span><div class="seller">'+esc(p.seller_name)+'</div><h3>'+esc(p.name)+'</h3><div class="desc">'+esc(p.description||"")+'</div><div class="price">'+money(p.price)+' <small>KCO</small></div><div class="stock">在庫 '+Number(p.stock).toLocaleString("ja-JP")+'</div><div class="actions"><button '+(p.stock>0&&userId&&p.seller_user_id!==userId?"":"disabled")+' onclick="buyProduct(\''+esc(p.id)+'\')">購入する</button></div></div></article>').join("");
- const companies=companyItems.map(p=>'<article class="product"><div class="photo">'+image(p.image_url)+'</div><div class="product-body"><span class="label">企業商品・事業情報</span><div class="seller">'+esc(p.companyName)+' / '+esc(p.companySymbol)+'</div><h3>'+esc(p.name)+'</h3><div class="desc">'+esc(p.description||"")+'</div><div class="price">'+money(p.price)+' <small>KCO</small></div><div class="stock">企業の提供商品情報</div><div class="actions"><button class="secondary" onclick="showCompanyProduct(\''+esc(p.id)+'\')">商品詳細</button><a class="secondary" style="text-decoration:none;padding:8px 10px;font-size:11px" href="/market/company-site.html?symbol='+encodeURIComponent(p.companySymbol)+'">企業情報を見る</a></div></div></article>').join("");
+ const companies=companyItems.map(p=>{
+  const supply=p.availableQuantity===null?"供給数：制限なし":"今期の供給残り "+Number(p.availableQuantity||0).toLocaleString("ja-JP")+" 件";
+  const button=p.canPurchase
+   ? '<button '+(userId?"":"disabled title=\"ログインして購入してください\"")+' onclick="buyCompanyProduct(\''+esc(p.companySymbol)+'\',\''+esc(p.id)+'\')">購入する</button>'
+   : '<button disabled>'+esc(p.purchaseStatus||"購入できません")+'</button>';
+  return '<article class="product"><div class="photo">'+image(p.image_url)+'</div><div class="product-body"><span class="label">企業商品</span><div class="seller">'+esc(p.companyName)+' / '+esc(p.companySymbol)+'</div><h3>'+esc(p.name)+'</h3><div class="desc">'+esc(p.description||"")+'</div><div class="price">'+money(p.price)+' <small>KCO</small></div><div class="stock">'+esc(supply)+'</div><div class="actions"><button class="secondary" onclick="showCompanyProduct(\''+esc(p.companySymbol)+'\',\''+esc(p.id)+'\')">商品詳細</button>'+button+'</div><a class="company-site-link" href="/market/company-site.html?symbol='+encodeURIComponent(p.companySymbol)+'">企業情報を見る ↗</a></div></article>';
+ }).join("");
  $("products").innerHTML=cards+companies||'<div class="empty">条件に一致する商品はありません。</div>';
- $("mine").innerHTML=(data.mine||[]).map(p=>'<div class="manage-row">'+(p.image_url?'<img src="'+esc(p.image_url)+'" alt="">':'')+'<div class="copy"><strong>'+esc(p.name)+'</strong><small>'+money(p.price)+' KCO ・ 在庫 '+p.stock+' ・ '+(p.status==="active"?"掲載中":"非掲載")+'</small></div><button onclick="editProduct(\''+esc(p.id)+'\')">編集</button><button onclick="removeProduct(\''+esc(p.id)+'\')">削除</button></div>').join("")||'<div class="status">出品商品はありません。</div>';
- $("sales").innerHTML=(data.sales||[]).map(s=>'<div class="manage-row"><div class="copy"><strong>'+esc(s.product_name||s.product_id)+'</strong><small>'+(s.buyer_user_id===userId?"購入":"販売")+' ・ '+s.quantity+'個 ・ '+money(s.total)+' KCO ・ '+esc(s.created_at)+'</small></div></div>').join("")||'<div class="status">取引履歴はありません。</div>';
- $("productForm").querySelectorAll("input,select,textarea,button").forEach(el=>el.disabled=!userId);
- $("loginHint").textContent=userId?"KURO共通アカウントでログイン中。商品を登録できます。":"出品するにはKURO共通アカウントでログインしてください。";
+ $("sales").innerHTML=(data.sales||[]).map(s=>{
+  const type=s.sale_type==="company"?"企業商品購入":(s.buyer_user_id===userId?"購入":"販売");
+  const company=s.company_name?" ・ "+esc(s.company_name):"";
+  return '<div class="manage-row"><div class="copy"><strong>'+esc(s.product_name||s.product_id)+'</strong><small>'+type+company+' ・ '+s.quantity+'個 ・ '+money(s.total)+' KCO ・ '+esc(s.created_at)+'</small></div></div>';
+ }).join("")||'<div class="status">'+(userId?"取引履歴はありません。":"ログインすると購入履歴を確認できます。")+'</div>';
  $("accountLink").textContent=userId?"ログイン中・KUROアカウント":"ログイン / アカウント";
  $("accountLink").href=userId?"/market/":"/market/?login=1";
 }
-window.showCompanyProduct=id=>{
- const p=(data.companyProducts||[]).find(item=>String(item.id)===String(id));if(!p)return;
+window.showCompanyProduct=(symbol,id)=>{
+ const p=(data.companyProducts||[]).find(item=>String(item.id)===String(id)&&String(item.companySymbol)===String(symbol));if(!p)return;
  const validUrl=url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(String(url||""));
  const images=(Array.isArray(p.images)?p.images:[]).filter(validUrl).slice(0,8);
  if(!images.length&&validUrl(p.image_url))images.push(p.image_url);
  const backdrop=document.createElement("div");backdrop.className="product-detail-backdrop";
  const gallery=images.length?'<div class="product-detail-gallery">'+images.map((url,index)=>'<img src="'+esc(url)+'" alt="'+esc(p.name)+' '+(index+1)+'" loading="lazy">').join("")+'</div>':'<div class="empty">商品画像は登録されていません。</div>';
- backdrop.innerHTML='<section class="product-detail-dialog" role="dialog" aria-modal="true" aria-label="'+esc(p.name)+'の商品詳細"><div class="product-detail-head"><h2>'+esc(p.name)+'</h2><button class="product-detail-close" type="button">閉じる</button></div><div class="product-detail-content">'+gallery+'<div class="product-detail-copy"><small>'+esc(p.companyName)+' / '+esc(p.companySymbol)+'</small><div class="product-detail-price">'+money(p.price)+' KCO</div>'+(p.description?'<p>'+esc(p.description)+'</p>':'')+(p.details?'<p>'+esc(p.details)+'</p>':'<p>詳細情報は企業公式サイトをご確認ください。</p>')+'<p><a href="/market/company-site.html?symbol='+encodeURIComponent(p.companySymbol)+'">企業公式サイトを見る ↗</a></p></div></div></section>';
+ const supply=p.availableQuantity===null?"供給数：制限なし":"今期の供給残り "+Number(p.availableQuantity||0).toLocaleString("ja-JP")+" 件";
+ const purchaseLabel=!userId?"ログインして購入":p.canPurchase?"購入する":(p.purchaseStatus||"購入できません");
+ backdrop.innerHTML='<section class="product-detail-dialog" role="dialog" aria-modal="true" aria-label="'+esc(p.name)+'の商品詳細"><div class="product-detail-head"><h2>'+esc(p.name)+'</h2><button class="product-detail-close" type="button">閉じる</button></div><div class="product-detail-content">'+gallery+'<div class="product-detail-copy"><small>'+esc(p.companyName)+' / '+esc(p.companySymbol)+'</small><div class="product-detail-price">'+money(p.price)+' KCO</div><p class="stock">'+esc(supply)+'</p>'+(p.description?'<p>'+esc(p.description)+'</p>':'')+(p.details?'<p>'+esc(p.details)+'</p>':'<p>詳細情報は企業公式サイトをご確認ください。</p>')+'<p><a href="/market/company-site.html?symbol='+encodeURIComponent(p.companySymbol)+'">企業公式サイトを見る ↗</a></p><button class="primary product-detail-buy" type="button" '+(userId&&p.canPurchase?"":"disabled")+'>'+esc(purchaseLabel)+'</button></div></div></section>';
  const close=()=>backdrop.remove();backdrop.addEventListener("click",event=>{if(event.target===backdrop)close()});
- backdrop.querySelector(".product-detail-close").addEventListener("click",close);document.body.append(backdrop);
+ backdrop.querySelector(".product-detail-close").addEventListener("click",close);
+ backdrop.querySelector(".product-detail-buy").addEventListener("click",()=>window.buyCompanyProduct(p.companySymbol,p.id));
+ document.body.append(backdrop);
 };
 async function reload(){try{data=await api("GET");userId=data.userId||null;render()}catch(e){$("products").innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
-window.buyProduct=async id=>{const p=data.products.find(x=>x.id===id);if(!p||!userId){alert("購入にはログインが必要です。");return}const quantity=Number(prompt("購入数量を入力してください。","1"));if(!Number.isSafeInteger(quantity)||quantity<1)return;if(!confirm(p.name+" を "+quantity+" 個、合計 "+money(p.price*quantity)+" KCOで購入しますか？"))return;try{await api("POST",{action:"buy",id,quantity});await reload();alert("購入しました。")}catch(e){alert(e.message)}};
-window.editProduct=id=>{const p=data.mine.find(x=>x.id===id);if(!p)return;editingId=id;const f=$("productForm");for(const key of ["name","category","price","stock","imageUrl","description"])f.elements[key].value=key==="imageUrl"?p.image_url||"":p[key]??"";$("submitProduct").textContent="変更を保存";$("formStatus").textContent="編集中："+p.name;f.scrollIntoView({behavior:"smooth",block:"center"})};
-window.removeProduct=async id=>{if(!confirm("この商品をショップから取り下げますか？"))return;try{await api("POST",{action:"delete",id});await reload()}catch(e){alert(e.message)}};
-$("productForm").addEventListener("submit",async e=>{e.preventDefault();if(!userId){$("formStatus").textContent="先にログインしてください。";return}const f=e.currentTarget,body=Object.fromEntries(new FormData(f));body.action=editingId?"update":"create";if(editingId)body.id=editingId;body.price=Number(body.price);body.stock=Number(body.stock);$("submitProduct").disabled=true;$("formStatus").textContent="保存しています…";try{await api("POST",body);editingId=null;f.reset();$("submitProduct").textContent="出品する";$("formStatus").textContent="保存しました。";await reload()}catch(err){$("formStatus").textContent=err.message}finally{$("submitProduct").disabled=false}});
+window.buyProduct=async id=>{
+ const p=(data.products||[]).find(x=>String(x.id)===String(id));
+ if(!p||!userId){alert("購入にはログインが必要です。");return}
+ const quantity=Number(prompt("購入数量を入力してください。","1"));
+ if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10000)return;
+ if(quantity>Number(p.stock)){alert("在庫が不足しています。");return}
+ if(!confirm(p.name+" を "+quantity+" 個、合計 "+money(p.price*quantity)+" KCOで購入しますか？"))return;
+ try{await api("POST",{action:"buy",id,quantity});await reload();alert("購入しました。")}catch(e){alert(e.message)}
+};
+window.buyCompanyProduct=async(symbol,id)=>{
+ const p=(data.companyProducts||[]).find(x=>String(x.id)===String(id)&&String(x.companySymbol)===String(symbol));
+ if(!p||!userId){alert("企業商品の購入にはログインが必要です。");return}
+ if(!p.canPurchase){alert(p.purchaseStatus||"現在購入できません。");return}
+ const quantity=Number(prompt("購入数量を入力してください。","1"));
+ if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10000)return;
+ if(p.availableQuantity!==null&&p.availableQuantity!==undefined&&quantity>Number(p.availableQuantity)){
+  alert("今期の供給残りは "+Number(p.availableQuantity).toLocaleString("ja-JP")+" 件です。");return;
+ }
+ const total=Number(p.price)*quantity;
+ if(!Number.isFinite(total)||total<=0){alert("購入金額を確認できません。");return}
+ if(!confirm(p.companyName+" の「"+p.name+"」を "+quantity+" 件、合計 "+money(total)+" KCOで購入しますか？"))return;
+ try{
+  const result=await api("POST",{action:"buy_company",companySymbol:symbol,id,quantity});
+  await reload();
+  alert("購入しました。購入金額 "+money(result.total)+" KCO");
+ }catch(e){alert(e.message)}
+};
 ["search","category","sort"].forEach(id=>$(id).addEventListener(id==="search"?"input":"change",render));
 if(auth){auth.auth.getSession().then(({data:d})=>{session=d.session;reload()}).catch(()=>reload());auth.auth.onAuthStateChange((_event,next)=>{session=next;reload()})}else reload();
 })();
