@@ -86,7 +86,7 @@ test("employee search includes the signed-in account", () => {
   const source = worker.slice(start, end);
   assert.match(source, /const users = \(result\?\.results \|\| \[\]\)\.map\(row=>\(\{/);
   assert.doesNotMatch(source, /filter\(row=>String\(row\.id\)!==String\(auth\.user\.id\)\)/);
-  assert.match(source, /username: String\(row\.username/);
+  assert.match(source, /username:String\(row\.username/);
 });
 
 test("company employee search routes the signed-in user to representative registration", () => {
