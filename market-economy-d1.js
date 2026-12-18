@@ -283,9 +283,14 @@ export function normalizeBusinessOffer(value, index = 0, companyInfo = {}) {
   const imageUrl = isCloudinaryImage(rawImageUrl) ? rawImageUrl.slice(0, 2000) : "";
   const description = String(value.description ?? value.summary ?? "").replace(/\u0000/g, "").slice(0, 500);
   const details = String(value.details ?? "").replace(/\u0000/g, "").slice(0, 5000);
+  const isCloudinaryVideo = url => /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/video\/upload\//.test(url);
+  const productVideos = (Array.isArray(value.videos) ? value.videos : [])
+    .map(url => String(url || "").trim())
+    .filter(isCloudinaryVideo)
+    .slice(0, 3);
   return {
     id, name, model, segment, price: money(price),
-    description, details, images: productImages, imageUrl,
+    description, details, images: productImages, imageUrl, videos: productVideos,
     unitCost,
     fixedCost: money(clamp(value.fixedCost, 0, 1e12)),
     capacity, capacityPerHour, supplyRemainder: clamp(value.supplyRemainder, 0, 0.999999),
