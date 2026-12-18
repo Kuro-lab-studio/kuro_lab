@@ -1654,6 +1654,7 @@ buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);s
   return updateAccount(data&&data.session&&data.session.user||null);
  }).catch(error=>console.warn("KURO MARKET common account session restore failed:",error));
  setMode("login");
+ if(new URLSearchParams(location.search).get("login")==="1")openModal();
 })();
 </script>
 
