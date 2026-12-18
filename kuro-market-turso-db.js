@@ -140,6 +140,7 @@ class KuroMarketTursoDatabase {
     this.marketAccounts = {
       get: userId => this.getPrivateAccount(userId),
       all: () => this.getAllPrivateAccounts(),
+      withOpenOrders: () => this.getPrivateAccountsWithOpenOrders(),
       prepareInsert: row => this.preparePrivateAccountInsert(row),
       prepareUpdate: (row, expectedVersion) => this.preparePrivateAccountUpdate(row, expectedVersion),
       prepareUpsert: (row, expectedVersion) => this.preparePrivateAccountUpsert(row, expectedVersion),
@@ -279,6 +280,13 @@ class KuroMarketTursoDatabase {
     const result = await this.prepare(
       "SELECT user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at " +
       "FROM market_user_accounts ORDER BY user_id ASC"
+    ).all();
+    return Array.isArray(result?.results) ? result.results : [];
+  }
+  async getPrivateAccountsWithOpenOrders() {
+    const result = await this.prepare(
+      "SELECT user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at " +
+      "FROM market_user_accounts WHERE orders_json IS NOT NULL AND orders_json <> '' AND orders_json <> '[]'"
     ).all();
     return Array.isArray(result?.results) ? result.results : [];
   }
