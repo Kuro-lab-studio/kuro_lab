@@ -215,6 +215,7 @@ export async function handleKuroMarketShopRequest(request, env) {
             price:Number(offer.price)||0, category:String(offer.segment || offer.model || "other"),
             model:String(offer.model || "goods"),
             images:(Array.isArray(offer.images)?offer.images:[]).filter(url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(String(url||""))).slice(0,8),
+            videos:(Array.isArray(offer.videos)?offer.videos:[]).filter(url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/video\/upload\//.test(String(url||""))).slice(0,3),
             image_url:text(offer.imageUrl || offer.image_url || (Array.isArray(offer.images)?offer.images[0]:"") || "",2000),
             canPurchase:!availability.reviewPending && availability.remaining > 0,
             purchaseStatus:availability.reviewPending ? "AI審査中" :
