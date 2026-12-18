@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Script } from "node:vm";
+
+const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+const worker = read("kuro-market-d1.js");
+const entry = read("worker.js");
+const schema = read("market-turso-schema.js");
+const company = read("market/company.html");
+const work = read("market/work.html");
+const market = read("market/index.html");
+
+const inlineScripts = html => [...html.matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)]
+  .map(match => match[1].trim()).filter(Boolean);
+
+test("employee and payroll storage is part of the canonical Market schema", () => {
+  for (const table of [
+    "market_company_employees",
+    "market_company_work_invites",
+    "market_company_payroll_ledger"
+  ]) {
+    assert.ok(schema.includes('name: "' + table + '"'), "missing schema entry " + table);
+    assert.ok(worker.includes("CREATE TABLE IF NOT EXISTS " + table), "missing runtime schema " + table);
+  }
+  assert.match(schema, /UNIQUE\(employee_id,period_key\)/);
+  assert.match(schema, /idx_market_company_payroll_user/);
+});
+
+test("payroll posts company cash, employee KCO and an immutable ledger entry in one guarded batch", () => {
+  assert.match(worker, /async function processCompanyPayrollPayment/);
+  const start = worker.indexOf("async function processCompanyPayrollPayment");
+  const end = worker.indexOf("export async function handleKuroMarketScheduledPayroll", start);
+  assert.ok(start >= 0 && end > start);
+  const source = worker.slice(start, end);
+  assert.match(source, /corp\.cash = Math\.round\(\(companyCash - salary\)/);
+  assert.match(source, /account\.cash = Math\.round\(\(Number\(account\.cash \|\| 0\) \+ salary\)/);
+  assert.match(source, /marketAccountPrepareUpdate|marketAccountPrepareInsert/);
+  assert.match(source, /market_company_payroll_ledger/);
+  assert.match(source, /guardedBatch\(db, \[sharedOperation, nextEmployeeOperation, accountOperation, ledgerOperation\]\)/);
+  assert.match(source, /already_paid/);
+  assert.match(worker, /payrollExpenses/);
+  assert.match(worker, /operating\.profit\+shopRevenue-payrollExpenses/);
+});
+
+test("company hiring actions require company authentication and limit employee self-service to the signed-in user", () => {
+  const start = worker.indexOf("async function handleKuroMarketCompanyRequest");
+  const end = worker.indexOf("const MARKET_NEWS_MODEL", start);
+  const source = worker.slice(start, end);
+  assert.match(source, /requireMarketCompanyManager\(request, env\)/);
+  assert.match(source, /verifyCompanySession\(env, auth\.user, symbol/);
+  for (const action of ["employee_search", "employee_invite", "employee_update", "employee_terminate", "employee_cancel_invite", "payroll_run"]) {
+    assert.ok(source.includes('body.action === "' + action + '"'), "missing company action " + action);
+  }
+  assert.match(source, /SELECT id,company_symbol,company_name,role,salary,pay_frequency,status,created_at FROM market_company_work_invites WHERE user_id=\? AND status='pending'/);
+  assert.match(source, /WHERE id=\? AND user_id=\? AND status='pending'/);
+  assert.match(source, /WHERE id=\? AND user_id=\? AND status='active'/);
+});
+
+test("Worker exposes the employee API and runs automatic salary payments", () => {
+  assert.match(entry, /handleKuroMarketWorkRequest/);
+  assert.match(entry, /url\.pathname === "\/api\/kuro-market\/work"/);
+  assert.match(entry, /handleKuroMarketScheduledPayroll\(env, scheduledAt\)/);
+  assert.match(entry, /marketPayroll,/);
+});
+
+test("company management offers hiring, salary settings and payroll controls", () => {
+  assert.match(company, /\['employees','人事・給与'\]/);
+  for (const term of ["employee_search", "employee_invite", "employee_update", "payroll_run", "自分を代表取締役として登録", "全社員の給与を今すぐ支給"]) {
+    assert.ok(company.includes(term), "missing company UI feature " + term);
+  }
+  assert.match(company, /async function loadCompanyWorkData/);
+  assert.match(company, /async function refreshCompanyWorkData/);
+});
+
+test("My Work page exposes offer acceptance, refusal, resignation and payroll history", () => {
+  assert.match(market, /href="\/market\/work\.html"/);
+  for (const term of ["採用オファー", "在籍企業", "給与支給履歴", "data-action=\\"accept\\"", "data-action=\\"decline\\"", "data-action=\\"resign\\""]) {
+    assert.ok(work.includes(term), "missing My Work feature " + term);
+  }
+});
+
+test("company and employee page inline scripts parse", () => {
+  for (const [name, html] of [["company", company], ["work", work]]) {
+    const scripts = inlineScripts(html);
+    assert.ok(scripts.length > 0, name + " inline scripts exist");
+    scripts.forEach((source, index) => {
+      assert.doesNotThrow(
+        () => new Script(source, { filename: name + "-inline-" + index + ".js" }),
+        name + " inline script " + index + " should parse"
+      );
+    });
+  }
+});
