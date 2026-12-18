@@ -166,6 +166,13 @@ async function marketAccountAll(db) {
   if (db?.marketAccounts?.all) return db.marketAccounts.all();
   return getAll(db.prepare("SELECT * FROM market_user_accounts"));
 }
+async function marketAccountWithOpenOrders(db) {
+  if (db?.marketAccounts?.withOpenOrders) return db.marketAccounts.withOpenOrders();
+  return getAll(db.prepare(
+    "SELECT user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at " +
+    "FROM market_user_accounts WHERE orders_json IS NOT NULL AND orders_json <> '' AND orders_json <> '[]'"
+  ));
+}
 function marketAccountRowFromModel(existing, userId, account, now) {
   return {
     ...(existing || {}),
@@ -854,11 +861,7 @@ async function executePendingOrders(db, sharedRow) {
   // truncating this list would leave visible orders permanently outside the matcher.
   // Matching is price-time priority: best bid/highest first, best ask/lowest first,
   // then oldest order.
-  const rows = (await marketAccountAll(db))
-    .filter(row => {
-      const orders = parseJson(row.orders_json, []);
-      return Array.isArray(orders) && orders.length > 0;
-    });
+  const rows = await marketAccountWithOpenOrders(db);
   if (!rows.length) return sharedRow;
 
   const participants = rows.map(row => {
@@ -1108,7 +1111,7 @@ async function getClientShareInventory(db, state) {
 async function getClientOrderBook(db, state) {
   // Aggregate from each user's actual holdings and orders so a share already
   // transferred to company treasury can never remain represented as a public ask.
-  const rows = await marketAccountAll(db);
+  const rows = await marketAccountWithOpenOrders(db);
   const grouped = {};
   const levels = new Map();
   for (const company of Array.isArray(state?.cos) ? state.cos : []) {
@@ -5024,8 +5027,6 @@ export async function handleKuroMarketRequest(request, env) {
       let shared = await ensureSharedState(db);
       const orderRepair = await repairLegacyMarketOrders(db, shared);
       shared = orderRepair.sharedRow || shared;
-      const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, shared);
-      shared = staleOrderRepair.sharedRow || shared;
       const initialVersion = Number(shared?.version || 1);
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
