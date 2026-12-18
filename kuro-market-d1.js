@@ -1688,9 +1688,9 @@ async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart,
     reasons.push("企業ショップの販売履歴と累計記録が一致していません");
   }
   let operating={revenue:0,expenses:0,profit:0,eventCount:0};
-  let source="企業ショップ販売履歴";
+  const sources=[];
   if(Number(business.cycleCount)>0||business.lastCycleAt) {
-    source="NPC市場の営業実績＋企業ショップ";
+    sources.push("NPC市場");
     const meta=await db.prepare(
       "SELECT started_at,initial_cycle_count,initial_revenue,initial_expenses,initial_profit FROM market_company_operating_ledger_meta WHERE company_symbol=? LIMIT 1"
     ).bind(symbol).first();
@@ -1717,12 +1717,13 @@ async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart,
         reasons.push("NPC市場の累計業績と履歴台帳が一致していません");
       }
     }
-    operating={
-      revenue:Number(period?.revenue)||0,expenses:Number(period?.expenses)||0,
-      profit:Number(period?.profit)||0,eventCount:Number(period?.event_count)||0
-    };
-  } else if(corp?.aiManagement?.initialized===true) {
-    source="AI経営実績＋企業ショップ";
+    operating.revenue+=Number(period?.revenue)||0;
+    operating.expenses+=Number(period?.expenses)||0;
+    operating.profit+=Number(period?.profit)||0;
+    operating.eventCount+=Number(period?.event_count)||0;
+  }
+  if(corp?.aiManagement?.initialized===true) {
+    sources.push("AI経営");
     try {
       const all=await db.prepare(
         "SELECT COALESCE(SUM(revenue),0) AS revenue,COALESCE(SUM(expenses),0) AS expenses,COALESCE(SUM(net_profit),0) AS profit,COUNT(*) AS event_count FROM market_ai_company_decisions WHERE symbol=?"
@@ -1733,14 +1734,15 @@ async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart,
       if(Number(all?.event_count||0)!==Math.max(0,Math.floor(Number(corp.aiManagement.decisionCount)||0))) {
         reasons.push("AI経営の決定履歴と累計回数が一致していません");
       }
-      operating={
-        revenue:Number(period?.revenue)||0,expenses:Number(period?.expenses)||0,
-        profit:Number(period?.profit)||0,eventCount:Number(period?.event_count)||0
-      };
+      operating.revenue+=Number(period?.revenue)||0;
+      operating.expenses+=Number(period?.expenses)||0;
+      operating.profit+=Number(period?.profit)||0;
+      operating.eventCount+=Number(period?.event_count)||0;
     } catch (_) {
       reasons.push("AI経営の決定履歴を読み込めません");
     }
   }
+  const source=(sources.length?sources.join("＋"):"企業ショップ")+"の実績";
   const revenue=operating.revenue+shopRevenue;
   const expenses=operating.expenses;
   // Company-shop settlement credits the full sale amount without a separate
