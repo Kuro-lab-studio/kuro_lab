@@ -199,7 +199,11 @@ export async function handleKuroMarketShopRequest(request, env) {
         db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
         db.prepare("DELETE FROM market_shop_tx_guard"),
         await accountUpdate(db,buyerNext,Number(buyerRow.version)||1),
+        db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
+        db.prepare("DELETE FROM market_shop_tx_guard"),
         await accountUpdate(db,sellerNext,Number(sellerRow.version)||1),
+        db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
+        db.prepare("DELETE FROM market_shop_tx_guard"),
         db.prepare("INSERT INTO market_shop_sales(id,product_id,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(saleId,id,auth.user.id,product.seller_user_id,quantity,Number(product.price),total,now)
       ];
       await db.batch(statements);
