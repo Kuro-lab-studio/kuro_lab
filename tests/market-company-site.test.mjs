@@ -80,3 +80,13 @@ test("market and earnings pages always link to company websites", () => {
   assert.doesNotMatch(market, /site\?\.published===true/);
   assert.doesNotMatch(earnings, /site\?\.published===true/);
 });
+
+
+test("invalid Cloudinary unsigned upload presets return an actionable configuration error", () => {
+  const api = read("kuro-market-d1.js");
+  assert.match(api, /upload preset not found/i);
+  assert.match(api, /CloudinaryのUnsigned Upload Presetが見つかりません/);
+  assert.match(api, /CLOUDINARY_UPLOAD_PRESET/);
+  assert.match(api, /CLOUDINARY_API_KEYとCLOUDINARY_API_SECRET/);
+  assert.match(api, /\{ status: 503 \}/);
+});
