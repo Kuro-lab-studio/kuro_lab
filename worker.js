@@ -5,7 +5,7 @@ import { findKuroIpBan } from "./kuro-ip-utils.js";
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration } from "./kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketWorkRequest, handleKuroMarketScheduledPayroll, handleKuroMarketScheduledNews, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration } from "./kuro-market-d1.js";
 import { handleKuroMarketShopRequest } from "./kuro-market-shop.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
@@ -5904,6 +5904,15 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/kuro-market/work") {
+      try {
+        return await handleKuroMarketWorkRequest(request, env);
+      } catch (error) {
+        console.error("KURO Market work API failed", error?.message || error);
+        return json({ error: error?.message || "マイワークを処理できませんでした。" }, Number(error?.status) || 503);
+      }
+    }
+
     if (url.pathname === "/api/kuro-market/shop") {
       const response = await handleKuroMarketShopRequest(request, env);
       if (request.method === "POST" && response.ok) {
@@ -6731,6 +6740,7 @@ export default {
           marketBots.randomRunsPerDay = randomBotSchedule.count;
         }
         const marketAiCompanies = await handleKuroMarketScheduledAiCompanies(env);
+        const marketPayroll = await handleKuroMarketScheduledPayroll(env, scheduledAt);
         const marketSupplyReview = await handleKuroMarketSupplyReviewQueue(env);
         const marketEconomy = await handleKuroMarketScheduledEconomy(env);
         try {
@@ -6757,6 +6767,7 @@ export default {
           marketBots,
           marketAiCompanies,
           marketSupplyReview,
+          marketPayroll,
           marketEconomy,
           aiAutonomous,
           aiLab: { skipped: true, reason: "hard_kill_switch" }
