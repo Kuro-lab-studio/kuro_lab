@@ -376,11 +376,16 @@ const field=(l,h,c)=>`<div${c?` class="${c}"`:''}><label>${l}</label>${h}</div>`
 const trow=(rows,span,msg)=>rows||`<tr><td colspan="${span}" class="empty">${msg}</td></tr>`;
 const kv=rows=>`<table class="kv"><tbody>${rows.map(([a,b])=>`<tr><td>${a}</td><td class="num">${b}</td></tr>`).join('')}</tbody></table>`;
 const DIVP={none:'無配（内部留保を優先）',stable:'安定配当（毎期安定した配当を維持）',perf:'業績連動（配当性向を目安に配分）'};
-function stats(c,k){const free=Number(c.sh)>0?Math.max(0,Number(c.sh)-Number(k.treasury||0)):null,f4=k.fin.slice(0,4),ttm=f4.length?f4.reduce((t,x)=>t+x.net,0):null,eps=ttm!=null&&free>0?ttm/free:null;
- return{free,f4,ttm,eps,per:eps>0&&Number(c.p)>0?c.p/eps:null,bps:null}}
+function officialFinancialStatements(k){
+ const rows=Array.isArray(k?.fin)?k.fin:[];
+ // Hide legacy automated entries while preserving stored history.
+ return rows.filter(x=>!['npc-market','ai-management'].includes(String(x?.source||'')));
+}
+function stats(c,k){const free=Number(c.sh)>0?Math.max(0,Number(c.sh)-Number(k.treasury||0)):null,all=officialFinancialStatements(k),f4=all.slice(0,4),ttm=f4.length?f4.reduce((t,x)=>t+(Number(x.net)||0),0):null,eps=ttm!=null&&free>0?ttm/free:null;
+ return{free,f4,all,ttm,eps,per:eps>0&&Number(c.p)>0?Number(c.p)/eps:null,bps:null}}
 /* ===== 画面 ===== */
 const views={
-dash(){const c=cur(),k=K(),st=stats(c,k),l=k.fin[0],h=S.hold[SYM],ai=k.aiManagement&&k.aiManagement.initialized?k.aiManagement:null;
+dash(){const c=cur(),k=K(),st=stats(c,k),l=st.all[0],h=S.hold[SYM],ai=k.aiManagement&&k.aiManagement.initialized?k.aiManagement:null;
  const kp=(t,v,u,sub)=>`<div class="card kpi body"><small>${t}</small><div class="big num">${v}<span class="unit">${u}</span></div><small>${sub}</small></div>`;
  return`<div class="grid g4">${kp('株価',f(c.p),'KCO',Number(c.p)>0&&Number(c.o)>0?`<span class="${cls(pct(c))} num">${arw(pct(c))} ${sg(pct(c))}%</span>`:'初値未設定')}
  ${kp('時価総額',Number(c.p)>0&&Number(c.sh)>0?f(c.p*c.sh/1e6,1):'—','百万KCO','株価 × 発行済株式数')}
@@ -492,14 +497,14 @@ buyback(){const c=cur(),k=K(),st=stats(c,k),available=Math.max(0,Number(c.sh||0)
 </div></div>
 <div class="mt"><button class="btn o" data-tab="shares" onclick="setTab(this.dataset.tab)">株式管理に戻る</button></div>`},
 fin(){const c=cur(),k=K(),st=stats(c,k);
- return`<div class="grid g4"><div class="card kpi body"><small>直近${st.f4.length}期の純利益</small><div class="big num ${st.ttm!=null?cls(st.ttm):''}">${st.ttm!=null?f(st.ttm,0):'-'}<span class="unit">KCO</span></div><small>${k.fin.length?'最大4期の合計':'決算が未登録です'}</small></div>
+ return`<div class="grid g4"><div class="card kpi body"><small>直近${st.f4.length}期の純利益</small><div class="big num ${st.ttm!=null?cls(st.ttm):''}">${st.ttm!=null?f(st.ttm,0):'-'}<span class="unit">KCO</span></div><small>${st.all.length?'最大4期の合計':'決算が未登録です'}</small></div>
  <div class="card kpi body"><small>1株利益 (EPS)</small><div class="big num">${st.eps!=null?f(st.eps,3):'-'}<span class="unit">KCO</span></div><small>流通株式数 ${f(st.free,0)}株で計算</small></div>
  <div class="card kpi body"><small>株価収益率 (PER)</small><div class="big num">${st.per?f(st.per,1):'-'}<span class="unit">倍</span></div><small>赤字・未登録のときは表示なし</small></div>
  <div class="card kpi body"><small>会社資金</small><div class="big num">${f(k.cash,0)}<span class="unit">KCO</span></div><small>増資や配当で増減します</small></div></div>
  ${k.aiManagement&&k.aiManagement.initialized?'<p class="note mt">AI社長が定期経営判断を行うと、売上・営業損益が「AI経営シミュレーション」として決算履歴へ自動記録されます。これらはKURO MARKET内のシミュレーション値で、現実の企業実績ではありません。</p>':''}
  <div class="card mt"><h2>決算を登録</h2><div class="body"><div class="frm">${field('期','<input id="f_l" maxlength="30" placeholder="例：2026年第4四半期">')}${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}</div>
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="f_p" checked>市場のニュースにも掲載する</label><button class="btn mt" onclick="addFin()">確認へ進む</button></div></div>
- <div class="card mt"><h2>決算履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th></th></tr></thead><tbody>${trow(k.fin.map((x,i)=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><button class="btn sm r" onclick="delFin(${i})">削除</button></td></tr>`).join(''),6,'決算はまだ登録されていません')}</tbody></table></div></div>`},
+ <div class="card mt"><h2>決算履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th></th></tr></thead><tbody>${trow(st.all.map((x,i)=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><button class="btn sm r" onclick="delFin(${i})">削除</button></td></tr>`).join(''),6,'決算はまだ登録されていません')}</tbody></table></div></div>`},
 holders(){const c=cur(),k=K(),h=S.hold[SYM],u=h?h.q:0,tr=k.treasury,ot=Math.max(0,c.sh-u-tr),P=x=>Number(c.sh)>0?x/c.sh*100:null;
  if(!(Number(c.sh)>0))return'<div class="card body">発行済株式数は未設定です。初値と発行済株式数が登録されると、株主構成を表示します。</div>';
  return`<div class="card"><h2>株主構成<span class="hint">発行済 ${f(c.sh,0)}株</span></h2><div class="body"><div class="stack" role="img" aria-label="株主構成"><i style="width:${P(u)}%;background:var(--gold)"></i><i style="width:${P(tr)}%;background:var(--sub)"></i><i style="width:${P(ot)}%;background:var(--down);opacity:.55"></i></div>
@@ -819,7 +824,7 @@ function chgAuth(){const c=cur(),k=K(),v=inp('a_v'),u=val('a_u');if(!isFinite(v)
 function addFin(){const lb=txt('f_l'),rev=inp('f_r'),op=inp('f_o'),net=inp('f_n'),pub=$('f_p').checked;
  if(!lb||![rev,op,net].every(isFinite)||rev<0)return toast('期・売上・営業利益・純利益を入力してください',1);
  go({title:'決算を登録します',ok:'登録する',lines:[lb,`売上 ${f(rev)} ／ 営業利益 ${f(op)} ／ 純利益 ${f(net)} KCO`,...(pub?['市場のニュースにも掲載します。']:[])]},
-  ()=>mut((s,k,c)=>{k.fin.unshift({q:lb,rev,op,net});k.fin=k.fin.slice(0,40);if(pub){s.news.unshift(['本日',`${c.n}、${lb}決算：売上${f(rev,0)}・純利益${f(net,0)} KCO`]);s.news=s.news.slice(0,20)}return{m:`決算を登録：${lb}`}}))}
+  ()=>mut((s,k,c)=>{k.fin.unshift({q:lb,rev,op,net,source:'manual',createdAt:new Date().toISOString()});k.fin=k.fin.slice(0,40);if(pub){s.news.unshift(['本日',`${c.n}、${lb}決算：売上${f(rev,0)}・純利益${f(net,0)} KCO`]);s.news=s.news.slice(0,20)}return{m:`決算を登録：${lb}`}}))}
 function delFin(i){const x=K().fin[i];if(!x)return;go({title:'決算を削除します',danger:1,ok:'削除する',lines:[`${x.q}（売上 ${f(x.rev)} ／ 純利益 ${f(x.net)}）`]},()=>mut((s,k)=>{const y=k.fin.splice(i,1)[0];return{m:'決算を削除：'+(y?y.q:'')}}))}
 function postIr(){const t=txt('n_t'),b=txt('n_b'),pub=$('n_p').checked;if(!t)return toast('見出しを入力してください',1);
  go({title:'IRを発表します',ok:'発表する',lines:[t,...(b?[b]:[]),...(pub?['市場のニュースにも掲載します。']:[])]},
