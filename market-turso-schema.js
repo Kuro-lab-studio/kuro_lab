@@ -325,7 +325,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
   },
   {
     name: "market_company_employees",
-    createSql: \`CREATE TABLE IF NOT EXISTS market_company_employees (
+    createSql: `CREATE TABLE IF NOT EXISTS market_company_employees (
       id TEXT PRIMARY KEY,
       company_symbol TEXT NOT NULL,
       company_name TEXT NOT NULL,
@@ -341,7 +341,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       last_error TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL,
       UNIQUE(company_symbol,user_id)
-    )\`,
+    )`,
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_market_company_employees_company_status ON market_company_employees(company_symbol,status)",
       "CREATE INDEX IF NOT EXISTS idx_market_company_employees_due ON market_company_employees(status,next_pay_at,last_attempt_at)",
@@ -350,7 +350,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
   },
   {
     name: "market_company_work_invites",
-    createSql: \`CREATE TABLE IF NOT EXISTS market_company_work_invites (
+    createSql: `CREATE TABLE IF NOT EXISTS market_company_work_invites (
       id TEXT PRIMARY KEY,
       company_symbol TEXT NOT NULL,
       company_name TEXT NOT NULL,
@@ -363,7 +363,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       accepted_at TEXT
-    )\`,
+    )`,
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_user ON market_company_work_invites(user_id,status,created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_company ON market_company_work_invites(company_symbol,status)"
@@ -371,7 +371,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
   },
   {
     name: "market_company_payroll_ledger",
-    createSql: \`CREATE TABLE IF NOT EXISTS market_company_payroll_ledger (
+    createSql: `CREATE TABLE IF NOT EXISTS market_company_payroll_ledger (
       id TEXT PRIMARY KEY,
       company_symbol TEXT NOT NULL,
       company_name TEXT NOT NULL,
@@ -383,7 +383,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       paid_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
       UNIQUE(employee_id,period_key)
-    )\`,
+    )`,
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_user ON market_company_payroll_ledger(user_id,paid_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_company ON market_company_payroll_ledger(company_symbol,paid_at DESC)"
