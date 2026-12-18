@@ -122,8 +122,10 @@ export async function handleKuroMarketShopRequest(request, env) {
         return (Array.isArray(offers) ? offers : []).filter(offer => offer && offer.active !== false).slice(0,100).map(offer => ({
           id: String(offer.id || company.s + "-" + (offer.name || "")), companySymbol:String(company.s),
           companyName:String(company.n || company.s), name:text(offer.name || "企業商品",100),
-          description:text(offer.description || offer.summary || "",500), price:Number(offer.price)||0,
-          category:String(offer.segment || offer.model || "other"), image_url:text(offer.imageUrl || offer.image_url || "",2000)
+          description:text(offer.description || offer.summary || "",500), details:text(offer.details || "",5000),
+          price:Number(offer.price)||0, category:String(offer.segment || offer.model || "other"),
+          images:(Array.isArray(offer.images)?offer.images:[]).filter(url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(String(url||""))).slice(0,8),
+          image_url:text(offer.imageUrl || offer.image_url || (Array.isArray(offer.images)?offer.images[0]:"") || "",2000)
         })).filter(item => item.price > 0);
       });
       const sales = auth ? await db.prepare(
