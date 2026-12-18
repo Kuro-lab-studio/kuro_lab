@@ -2387,7 +2387,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const result = await profileDb.prepare(
       "SELECT id,username,display_name FROM profiles WHERE (username LIKE ? COLLATE NOCASE OR display_name LIKE ? COLLATE NOCASE) ORDER BY username LIMIT 12"
     ).bind(pattern+"%",pattern+"%").all();
-    const users = (result?.results || []).filter(row=>String(row.id)!==String(auth.user.id)).map(row=>({
+    const users = (result?.results || []).map(row=>({
       id:String(row.id),username:String(row.username||""),displayName:String(row.display_name||row.username||"KUROユーザー")
     }));
     return json({ok:true,users},200,origin);
