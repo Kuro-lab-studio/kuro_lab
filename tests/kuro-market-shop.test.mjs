@@ -129,7 +129,7 @@ test("company purchases reserve supply and atomically update buyer and company s
 });
 
 
-test("company product descriptions and galleries survive NPC economy normalization", () => {
+test("company product descriptions, galleries, and videos survive NPC economy normalization", () => {
   const normalized = normalizeBusinessOffer({
     id: "offer-media",
     name: "Gallery Product",
@@ -144,6 +144,11 @@ test("company product descriptions and galleries survive NPC economy normalizati
       "https://res.cloudinary.com/demo/image/upload/second.jpg",
       "https://example.com/not-allowed.jpg"
     ],
+    videos: [
+      "https://res.cloudinary.com/demo/video/upload/product.mp4",
+      "https://res.cloudinary.com/demo/video/upload/demo.webm",
+      "https://example.com/not-allowed.mp4"
+    ],
     capacityPerHour: 400,
     aiMetricsReview: { status: "completed", source: "legacy" }
   });
@@ -154,4 +159,17 @@ test("company product descriptions and galleries survive NPC economy normalizati
     "https://res.cloudinary.com/demo/image/upload/main.jpg",
     "https://res.cloudinary.com/demo/image/upload/second.jpg"
   ]);
+  assert.deepEqual(normalized.videos, [
+    "https://res.cloudinary.com/demo/video/upload/product.mp4",
+    "https://res.cloudinary.com/demo/video/upload/demo.webm"
+  ]);
+});
+
+test("shop API exposes video media and the product detail player does not autoplay", () => {
+  const api = read("kuro-market-shop.js");
+  const shop = read("market/shop.html");
+  assert.match(api, /videos:\(Array\.isArray\(offer\.videos\)/);
+  assert.match(shop, /product-detail-videos/);
+  assert.match(shop, /controls playsinline preload="metadata"/);
+  assert.doesNotMatch(shop, /autoplay/);
 });
