@@ -2299,7 +2299,7 @@ function companyNextPayAt(frequency, baseMs) {
   if (!Number.isFinite(base.getTime())) throw Object.assign(new Error("次回給与日を計算できません。"), { status: 400 });
   if (frequency === "weekly") return base.getTime() + 7 * 86400000;
   const year = base.getUTCFullYear(), month = base.getUTCMonth() + 1, day = base.getUTCDate();
-  const lastDay = new Date(Date.UTC(year, month + 2, 0)).getUTCDate();
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   return Date.UTC(year, month, Math.min(day, lastDay), base.getUTCHours(), base.getUTCMinutes(), base.getUTCSeconds(), base.getUTCMilliseconds());
 }
 
@@ -2586,7 +2586,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     if (Number(active?.count || 0) > 0) throw Object.assign(new Error("社員が在籍している企業では、自分を代表者として登録できません。"),{status:409});
     const now = new Date().toISOString(), nowMs = Date.now();
     await db.prepare(
-      "INSERT INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?)"
+      "INSERT INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?) ON CONFLICT(company_symbol,user_id) DO UPDATE SET company_name=excluded.company_name,role='代表取締役',salary=0,pay_frequency='monthly',status='active',hired_at=excluded.hired_at,next_pay_at=excluded.next_pay_at,last_attempt_at=0,last_error='',updated_at=excluded.updated_at"
     ).bind(crypto.randomUUID(),symbol,String(company.n || symbol),auth.user.id,"代表取締役",now,companyNextPayAt("monthly",nowMs),now).run();
     await adminAudit(db,auth.user.id,"company_employee_self_registered",null,{symbol});
     return json({ok:true,...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB)},200,origin);
@@ -2994,10 +2994,10 @@ export async function handleKuroMarketWorkRequest(request, env) {
     await ensureCompanyWorkSchema(db);
     if (request.method === "GET") {
       const employees = await db.prepare(
-        "SELECT * FROM market_company_employees WHERE user_id=? AND status='active' ORDER BY hired_at DESC LIMIT 50"
+        "SELECT id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_paid_at FROM market_company_employees WHERE user_id=? AND status='active' ORDER BY hired_at DESC LIMIT 50"
       ).bind(auth.user.id).all();
       const invites = await db.prepare(
-        "SELECT * FROM market_company_work_invites WHERE user_id=? AND status='pending' ORDER BY created_at DESC LIMIT 30"
+        "SELECT id,company_symbol,company_name,role,salary,pay_frequency,status,created_at FROM market_company_work_invites WHERE user_id=? AND status='pending' ORDER BY created_at DESC LIMIT 30"
       ).bind(auth.user.id).all();
       const payroll = await db.prepare(
         "SELECT id,company_symbol,company_name,role,amount,paid_at FROM market_company_payroll_ledger WHERE user_id=? ORDER BY paid_at DESC LIMIT 60"
