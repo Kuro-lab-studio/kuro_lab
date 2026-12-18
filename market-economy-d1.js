@@ -542,13 +542,8 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
       business.totalExpenses = money(num(business.totalExpenses) + result.expenses);
       business.totalProfit = money(num(business.totalProfit) + result.netProfit);
       corp.business = business;
-      corp.fin = Array.isArray(corp.fin) ? corp.fin : [];
-      corp.fin.unshift({
-        q: "NPC市場決算 " + now.slice(0, 16).replace("T", " "),
-        rev: result.revenue, expenses: result.expenses, op: result.netProfit, net: result.netProfit,
-        source: "npc-market", sales: result.sales, customers: result.activeCustomers, createdAt: now
-      });
-      corp.fin = corp.fin.slice(0, 40);
+      // NPC operating cycles are operational metrics, not official financial statements.
+      // Keep revenue, expenses and profit in business aggregates and logs only.
       corp.log = Array.isArray(corp.log) ? corp.log : [];
       corp.log.unshift({
         t: new Date(nowMs).toLocaleString("ja-JP"),
