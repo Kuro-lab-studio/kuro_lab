@@ -129,6 +129,15 @@ test("My Work page exposes offer acceptance, refusal, resignation and payroll hi
   }
 });
 
+test("company landing shows the signed-in user's active employers and password-free My Work route", () => {
+  assert.match(company, /window\.loadMyCompanyEmployment=async function/);
+  assert.match(company, /fetch\("\/api\/kuro-market\/work"/);
+  assert.match(company, /setMyEmploymentRows/);
+  assert.match(company, /<span class="pill on">雇用中<\/span>/);
+  assert.match(company, /マイワーク（ノーパス）/);
+  assert.match(company, /雇用情報は会社パスワード不要/);
+});
+
 test("company and employee page inline scripts parse", () => {
   for (const [name, html] of [["company", company], ["work", work]]) {
     const scripts = inlineScripts(html);
