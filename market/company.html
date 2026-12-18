@@ -1081,7 +1081,8 @@ async function loadFinPreview(){
   $('f_preview_operating').textContent=f(preview.operatingProfit,0);
   $('f_preview_net').textContent=f(preview.netProfit,0);
   const detail='対象：'+String(preview.source||'営業実績')+
-   ' ／ 営業サイクル '+f(preview.cycleCount||0,0)+'回 ／ ショップ販売 '+f(preview.shopSales||0,0)+'件';
+   ' ／ 営業サイクル '+f(preview.cycleCount||0,0)+'回 ／ ショップ販売 '+f(preview.shopSales||0,0)+'件'+
+   (preview.minimumPeriodStart?' ／ 集計可能な最短開始日 '+preview.minimumPeriodStart:'');
   status.textContent=(preview.complete?'自動集計完了。':'自動集計未完了：')+
    (preview.reason||detail)+(preview.complete?' '+detail:'');
   button.disabled=preview.complete!==true || !edit;
