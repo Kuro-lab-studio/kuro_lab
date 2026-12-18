@@ -9,7 +9,8 @@ import {
   reviewUnlimitedSupply,
   getSupplyReviewInput,
   getAiCostProfile,
-  getSupplyReviewKey
+  getSupplyReviewKey,
+  removeAutomatedFinancialRecords
 } from "../market-economy-d1.js";
 
 function offer(overrides = {}) {
@@ -28,6 +29,27 @@ function offer(overrides = {}) {
     ...overrides
   };
 }
+
+test("one-time financial cleanup removes automated NPC and AI records but preserves manual and untagged statements", () => {
+  const state = {
+    corp: {
+      KFA: { fin: [
+        { q: "NPC record", source: "npc-market" },
+        { q: "AI record", source: "ai-management" },
+        { q: "Manual record", source: "manual" },
+        { q: "Legacy manual record" }
+      ] },
+      KFB: { fin: [{ q: "Another NPC record", source: "npc-market" }] },
+      __MARKET_ECONOMY__: { lastProcessedAt: 123, fin: [{ q: "metadata is not a company" }] }
+    }
+  };
+  const removed = removeAutomatedFinancialRecords(state);
+  assert.deepEqual(removed, { npcMarket: 2, aiManagement: 1, total: 3 });
+  assert.deepEqual(state.corp.KFA.fin.map(row => row.q), ["Manual record", "Legacy manual record"]);
+  assert.deepEqual(state.corp.KFB.fin, []);
+  assert.equal(state.corp.__MARKET_ECONOMY__.lastProcessedAt, 123);
+  assert.equal(state.corp.__MARKET_ECONOMY__.fin[0].q, "metadata is not a company");
+});
 
 test("business offers reject invalid prices and normalize a bounded portfolio", () => {
   assert.equal(normalizeBusinessOffer(offer({ price: 0 })), null);
