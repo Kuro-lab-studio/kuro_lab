@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ショップ | KURO MARKET</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{color-scheme:light;--bg:#f4f5f7;--paper:#fff;--ink:#18202b;--sub:#697586;--line:#e2e5e9;--navy:#132d49;--gold:#b58a42;--green:#16794b;--red:#c33b4a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "IBM Plex Sans JP",sans-serif}
+a{color:inherit}button,input,select,textarea{font:inherit}
+header{background:var(--navy);color:#fff}.top{max-width:1180px;margin:auto;min-height:58px;padding:10px 18px;display:flex;align-items:center;gap:18px}.brand{font-size:18px;font-weight:700;letter-spacing:.04em;text-decoration:none;white-space:nowrap}.brand b{color:#d8b46e}.topnav{display:flex;gap:8px;margin-left:auto}.topnav a{padding:7px 10px;border:1px solid #ffffff40;border-radius:3px;text-decoration:none;font-size:11px}.topnav a.active{border-color:var(--gold);color:#f4d59b}.account{font-size:11px;color:#d7dfeb;text-decoration:none;white-space:nowrap}
+main{max-width:1180px;margin:auto;padding:24px 18px 60px}.intro{display:flex;justify-content:space-between;align-items:end;gap:18px;margin:2px 0 20px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--gold);font-weight:700}.intro h1{font-size:28px;margin:4px 0}.intro p{margin:0;color:var(--sub);font-size:12px}.intro-note{color:var(--sub);font-size:11px;text-align:right}
+.toolbar{display:grid;grid-template-columns:minmax(180px,1fr) 180px 150px;gap:9px;padding:14px;background:var(--paper);border:1px solid var(--line);margin-bottom:14px}.toolbar input,.toolbar select,.form input,.form select,.form textarea{width:100%;min-width:0;border:1px solid var(--line);border-radius:3px;background:#fff;color:var(--ink);padding:10px;font:inherit;font-size:12px}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 10px}.section-head h2{font-size:15px;margin:0}.section-head small{color:var(--sub);font-size:11px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.product{min-width:0;background:var(--paper);border:1px solid var(--line);display:flex;flex-direction:column}.photo{aspect-ratio:1.25;background:#eef0f3;display:grid;place-items:center;overflow:hidden;color:#9aa3af;font-size:12px}.photo img{width:100%;height:100%;object-fit:cover}.product-body{padding:12px;display:flex;flex-direction:column;gap:5px;flex:1}.seller{color:var(--sub);font-size:10px}.product h3{font-size:13px;margin:0;overflow-wrap:anywhere}.desc{color:var(--sub);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:34px}.price{font:600 18px "IBM Plex Mono",monospace;margin-top:auto;padding-top:8px}.price small{font:11px "IBM Plex Sans JP",sans-serif;color:var(--sub)}.stock{font-size:10px;color:var(--sub)}.actions{display:flex;gap:6px;margin-top:8px}.actions button,.primary{border:0;border-radius:3px;background:var(--navy);color:white;padding:9px 11px;font-size:11px;font-weight:700;cursor:pointer}.actions button.secondary{background:#fff;color:var(--ink);border:1px solid var(--line)}.actions button:disabled{opacity:.45;cursor:not-allowed}.label{display:inline-block;font-size:9px;letter-spacing:.05em;color:#70501c;background:#f8f0df;padding:2px 6px;align-self:flex-start}
+.panel{background:var(--paper);border:1px solid var(--line);padding:16px;margin-top:20px}.panel h2{margin:0 0 12px;font-size:15px}.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.form label{display:grid;gap:5px;color:var(--sub);font-size:10px;font-weight:700}.form .wide{grid-column:1/-1}.form textarea{min-height:78px;resize:vertical}.form-actions{display:flex;align-items:center;gap:10px;grid-column:1/-1}.status{font-size:11px;color:var(--sub);min-height:20px}.manage-list{display:grid;gap:8px}.manage-row{display:flex;align-items:center;gap:12px;padding:9px;border:1px solid var(--line);min-width:0}.manage-row img{width:48px;height:48px;object-fit:cover;background:#eee}.manage-row .copy{min-width:0;flex:1}.manage-row strong,.manage-row small{display:block;overflow-wrap:anywhere}.manage-row small{color:var(--sub);font-size:10px}.manage-row button{border:1px solid var(--line);background:#fff;border-radius:3px;padding:6px 9px;font-size:10px;cursor:pointer}.empty{grid-column:1/-1;padding:32px;text-align:center;color:var(--sub);background:var(--paper);border:1px solid var(--line);font-size:12px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:620px){main{padding:16px 11px 42px}.top{padding:9px 12px;gap:10px;flex-wrap:wrap}.topnav{order:3;width:100%;margin:0}.topnav a{flex:1;text-align:center}.account{margin-left:auto}.intro{align-items:flex-start;flex-direction:column}.intro h1{font-size:23px}.intro-note{text-align:left}.toolbar{grid-template-columns:1fr 1fr;padding:10px}.toolbar input{grid-column:1/-1}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.product-body{padding:9px}.price{font-size:16px}.form{grid-template-columns:1fr}.form .wide,.form-actions{grid-column:1}.panel{padding:12px}}
+</style>
+</head>
+<body>
+<header><div class="top">
+<a class="brand" href="/market/">KURO <b>MARKET</b></a>
+<nav class="topnav"><a href="/market/">市場</a><a href="/market/company/">企業</a><a class="active" href="/market/shop.html">ショップ</a><a href="/market/news.html">NEWS</a></nav>
+<a class="account" id="accountLink" href="/market/">KURO共通アカウントでログイン</a>
+</div></header>
+<main>
+<section class="intro"><div><div class="eyebrow">KURO MARKET / SHOPPING</div><h1>ショップ</h1><p>企業とユーザーの商品が集まる、KURO MARKETの共通ショッピングスペース。</p></div><div class="intro-note">決済通貨：KCO<br>KURO MARKET内の仮想取引です</div></section>
+<section class="toolbar"><input id="search" type="search" placeholder="商品名・販売者で検索"><select id="category"><option value="all">すべてのカテゴリ</option><option value="goods">一般商品</option><option value="digital">デジタル</option><option value="food">食品</option><option value="apparel">アパレル</option><option value="service">サービス</option><option value="other">その他</option></select><select id="sort"><option value="new">新着順</option><option value="price_asc">価格が安い順</option><option value="price_desc">価格が高い順</option></select></section>
+<div class="section-head"><h2>商品一覧</h2><small id="count">読み込み中…</small></div><section class="grid" id="products"><div class="empty">商品を読み込んでいます…</div></section>
+<section class="panel" id="listingPanel"><h2>商品を出品する</h2><div id="loginHint" class="status">出品するにはKURO共通アカウントでログインしてください。</div>
+<form id="productForm" class="form">
+<label>商品名<input name="name" maxlength="80" required placeholder="商品名"></label>
+<label>カテゴリ<select name="category"><option value="goods">一般商品</option><option value="digital">デジタル</option><option value="food">食品</option><option value="apparel">アパレル</option><option value="service">サービス</option><option value="other">その他</option></select></label>
+<label>価格（KCO）<input name="price" type="number" min="0.01" max="1000000000" step="0.01" required></label>
+<label>在庫数<input name="stock" type="number" min="0" max="1000000" step="1" value="1" required></label>
+<label class="wide">商品画像URL（HTTPS）<input name="imageUrl" type="url" maxlength="2000" placeholder="https://..."></label>
+<label class="wide">商品説明<textarea name="description" maxlength="2000" placeholder="商品の説明"></textarea></label>
+<div class="form-actions"><button class="primary" id="submitProduct" type="submit">出品する</button><span class="status" id="formStatus" role="status"></span></div>
+</form></section>
+<section class="panel"><h2>自分の出品</h2><div class="manage-list" id="mine"><div class="status">ログインすると自分の商品を管理できます。</div></div></section>
+<section class="panel"><h2>購入・販売履歴</h2><div class="manage-list" id="sales"><div class="status">ログインすると取引履歴を確認できます。</div></div></section>
+<p class="status" style="margin-top:18px">※現在はKURO MARKET内のKCO決済です。現実の商品配送・住所登録・返品処理には対応していません。企業の事業商品は企業情報として掲載され、購入対象の商品と区別して表示されます。</p>
+</main>
+<script>
+(function(){
+"use strict";
+const SUPABASE_URL="https://cprvpphlfpmiegjiutjn.supabase.co";
+const PUBLISHABLE_KEY="sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
+const auth=window.supabase?.createClient(SUPABASE_URL,PUBLISHABLE_KEY);
+const $=id=>document.getElementById(id);
+let session=null,userId=null,data={products:[],mine:[],companyProducts:[],sales:[]},editingId=null;
+const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=value=>Number(value||0).toLocaleString("ja-JP",{maximumFractionDigits:2});
+function authHeaders(){return session?.access_token?{Authorization:"Bearer "+session.access_token}:{}}
+async function api(method="GET",body=null){
+ const response=await fetch("/api/kuro-market/shop",{method,credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json",...authHeaders(),...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok||!payload.ok)throw new Error(payload.error||"ショップに接続できませんでした。");
+ return payload;
+}
+function image(url){return /^https:\/\//i.test(String(url||""))?'<img loading="lazy" src="'+esc(url)+'" alt="">':'<span>NO IMAGE</span>'}
+function render(){
+ const query=$("search").value.trim().toLocaleLowerCase(),category=$("category").value,sort=$("sort").value;
+ let items=(data.products||[]).filter(p=>(!query||(p.name+" "+p.seller_name+" "+p.description).toLocaleLowerCase().includes(query))&&(category==="all"||p.category===category));
+ if(sort==="price_asc")items.sort((a,b)=>a.price-b.price);else if(sort==="price_desc")items.sort((a,b)=>b.price-a.price);
+ const companyItems=(data.companyProducts||[]).filter(p=>(!query||(p.name+" "+p.companyName).toLocaleLowerCase().includes(query))&&(category==="all"||category==="other"||p.category===category));
+ $("count").textContent=(items.length+companyItems.length)+" 件";
+ const cards=items.map(p=>'<article class="product"><div class="photo">'+image(p.image_url)+'</div><div class="product-body"><span class="label">ユーザー出品</span><div class="seller">'+esc(p.seller_name)+'</div><h3>'+esc(p.name)+'</h3><div class="desc">'+esc(p.description||"")+'</div><div class="price">'+money(p.price)+' <small>KCO</small></div><div class="stock">在庫 '+Number(p.stock).toLocaleString("ja-JP")+'</div><div class="actions"><button '+(p.stock>0&&userId&&p.seller_user_id!==userId?"":"disabled")+' onclick="buyProduct(\''+esc(p.id)+'\')">購入する</button></div></div></article>').join("");
+ const companies=companyItems.map(p=>'<article class="product"><div class="photo">'+image(p.image_url)+'</div><div class="product-body"><span class="label">企業商品・事業情報</span><div class="seller">'+esc(p.companyName)+' / '+esc(p.companySymbol)+'</div><h3>'+esc(p.name)+'</h3><div class="desc">'+esc(p.description||"")+'</div><div class="price">'+money(p.price)+' <small>KCO</small></div><div class="stock">企業の提供商品情報</div><div class="actions"><a class="secondary" style="text-decoration:none;padding:8px 10px;font-size:11px" href="/market/company-site.html?symbol='+encodeURIComponent(p.companySymbol)+'">企業情報を見る</a></div></div></article>').join("");
+ $("products").innerHTML=cards+companies||'<div class="empty">条件に一致する商品はありません。</div>';
+ $("mine").innerHTML=(data.mine||[]).map(p=>'<div class="manage-row">'+(p.image_url?'<img src="'+esc(p.image_url)+'" alt="">':'')+'<div class="copy"><strong>'+esc(p.name)+'</strong><small>'+money(p.price)+' KCO ・ 在庫 '+p.stock+' ・ '+(p.status==="active"?"掲載中":"非掲載")+'</small></div><button onclick="editProduct(\''+esc(p.id)+'\')">編集</button><button onclick="removeProduct(\''+esc(p.id)+'\')">削除</button></div>').join("")||'<div class="status">出品商品はありません。</div>';
+ $("sales").innerHTML=(data.sales||[]).map(s=>'<div class="manage-row"><div class="copy"><strong>'+esc(s.product_id)+'</strong><small>'+(s.buyer_user_id===userId?"購入":"販売")+' ・ '+s.quantity+'個 ・ '+money(s.total)+' KCO ・ '+esc(s.created_at)+'</small></div></div>').join("")||'<div class="status">取引履歴はありません。</div>';
+ $("productForm").querySelectorAll("input,select,textarea,button").forEach(el=>el.disabled=!userId);
+ $("loginHint").textContent=userId?"KURO共通アカウントでログイン中。商品を登録できます。":"出品するにはKURO共通アカウントでログインしてください。";
+ $("accountLink").textContent=userId?"ログイン中・KUROアカウント":"ログイン / アカウント";
+}
+async function reload(){try{data=await api("GET");userId=data.userId||null;render()}catch(e){$("products").innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
+window.buyProduct=async id=>{const p=data.products.find(x=>x.id===id);if(!p||!userId){alert("購入にはログインが必要です。");return}const quantity=Number(prompt("購入数量を入力してください。","1"));if(!Number.isSafeInteger(quantity)||quantity<1)return;if(!confirm(p.name+" を "+quantity+" 個、合計 "+money(p.price*quantity)+" KCOで購入しますか？"))return;try{await api("POST",{action:"buy",id,quantity});await reload();alert("購入しました。")}catch(e){alert(e.message)}};
+window.editProduct=id=>{const p=data.mine.find(x=>x.id===id);if(!p)return;editingId=id;const f=$("productForm");for(const key of ["name","category","price","stock","imageUrl","description"])f.elements[key].value=key==="imageUrl"?p.image_url||"":p[key]??"";$("submitProduct").textContent="変更を保存";$("formStatus").textContent="編集中："+p.name;f.scrollIntoView({behavior:"smooth",block:"center"})};
+window.removeProduct=async id=>{if(!confirm("この商品をショップから取り下げますか？"))return;try{await api("POST",{action:"delete",id});await reload()}catch(e){alert(e.message)}};
+$("productForm").addEventListener("submit",async e=>{e.preventDefault();if(!userId){$("formStatus").textContent="先にログインしてください。";return}const f=e.currentTarget,body=Object.fromEntries(new FormData(f));body.action=editingId?"update":"create";if(editingId)body.id=editingId;body.price=Number(body.price);body.stock=Number(body.stock);$("submitProduct").disabled=true;$("formStatus").textContent="保存しています…";try{await api("POST",body);editingId=null;f.reset();$("submitProduct").textContent="出品する";$("formStatus").textContent="保存しました。";await reload()}catch(err){$("formStatus").textContent=err.message}finally{$("submitProduct").disabled=false}});
+["search","category","sort"].forEach(id=>$(id).addEventListener(id==="search"?"input":"change",render));
+if(auth){auth.auth.getSession().then(({data:d})=>{session=d.session;reload()}).catch(()=>reload());auth.auth.onAuthStateChange((_event,next)=>{session=next;reload()})}else reload();
+})();
+</script>
+</body></html>
