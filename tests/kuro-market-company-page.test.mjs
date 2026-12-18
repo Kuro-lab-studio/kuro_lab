@@ -557,3 +557,10 @@ test("company console sends only its own company data instead of the full market
   assert.ok(worker.includes("rawOffers.length > 250"));
   assert.ok(html.includes("portfolio.offers.length>=250"));
 });
+
+
+test("company admin avatar and frame previews use the active public Storage relay", () => {
+  assert.ok(html.includes('"/api/kurogame-public/storage-relay?resource="'));
+  assert.equal(html.includes('"/api/kuro-storage-relay?resource="'), false,
+    "the retired /api/kuro-storage-relay route must not be used by the company admin page");
+});
