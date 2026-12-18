@@ -141,3 +141,16 @@ test("company and employee page inline scripts parse", () => {
     });
   }
 });
+
+test("company can issue repeatable extra salary without changing recurring payroll schedule", () => {
+  assert.match(worker, /async function processCompanyExtraPayrollPayment/);
+  assert.match(worker, /body\.action === "payroll_extra"/);
+  const start = worker.indexOf("async function processCompanyExtraPayrollPayment");
+  const end = worker.indexOf("export async function handleKuroMarketScheduledPayroll", start);
+  const source = worker.slice(start, end);
+  assert.match(source, /"extra:" \+ ledgerId/);
+  assert.match(source, /guardedBatch\(db, \[sharedOperation, accountOperation, ledgerOperation\]\)/);
+  assert.doesNotMatch(source, /UPDATE market_company_employees SET next_pay_at/);
+  assert.match(company, /async function payExtraCompanyEmployee/);
+  assert.match(company, /臨時給与を支給/);
+});
