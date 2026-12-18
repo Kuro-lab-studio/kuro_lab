@@ -507,6 +507,9 @@ buyback(){const c=cur(),k=K(),st=stats(c,k),available=Math.max(0,Number(c.sh||0)
 </div></div>
 <div class="mt"><button class="btn o" data-tab="shares" onclick="setTab(this.dataset.tab)">株式管理に戻る</button></div>`},
 fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
+ const today=finJstToday();
+ const datedStatements=st.all.filter(row=>row?.source==='company-declaration'&&row.periodStart&&row.periodEnd);
+ const correctionOptions=datedStatements.map(row=>'<option value="'+esc(row.id)+'">'+esc(row.q||row.periodStart+'〜'+row.periodEnd)+' · '+esc(finPeriodKindLabel(row.periodKind))+'</option>').join('');
  const shopRevenue=Math.max(0,Number(business.shopRevenue)||0);
  const totalRevenue=Math.max(shopRevenue,Math.max(0,Number(business.totalRevenue)||0));
  const marketRevenue=Math.max(0,totalRevenue-shopRevenue);
@@ -527,10 +530,20 @@ fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
  </tbody></table></div>
  <p class="note">企業ショップ売上は購入者が支払った商品代金の全額です。累計売上合計にも含まれており、二重計上はしません。増資・借入・株式取引などの資金移動は売上に含みません。ここに表示する累計売上は、企業申告（未検証）とは別のシステム集計です。</p>
  </div></div>
- <div class="card mt"><h2>決算を登録</h2><div class="body"><div class="frm">${field('期','<input id="f_l" maxlength="30" placeholder="例：2026年第4四半期">')}${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}</div>
- <p class="note">ここに登録する数値は企業による申告で、外部資料や取引記録との照合前です。市場ニュースへの自動掲載やEPS・PERへの反映は行いません。同じ決算期を再登録した場合は新しい申告が最新となり、過去の申告も履歴として残ります。</p>
+ <div class="card mt"><h2>決算を登録</h2><div class="body">
+ <div class="frm">
+ ${field('対象期間','<select id="f_period_type" onchange="updateFinPeriodControls()"><option value="1day">直近1日</option><option value="1week" selected>直近1週間</option><option value="1month">直近1か月</option><option value="3months">直近3か月</option><option value="6months">直近6か月</option><option value="1year">直近1年間</option><option value="custom">期間を指定</option></select>')}
+ ${field('期間開始日','<input id="f_start" type="date" value="${finStartFor('1week',today)}" readonly>')}
+ ${field('期間終了日／基準日','<input id="f_end" type="date" value="${today}" max="${today}" onchange="updateFinPeriodControls()">')}
+ ${field('決算区分','<select id="f_kind" onchange="toggleFinCorrection()"><option value="regular">通常決算</option><option value="interim">中間決算</option><option value="summary">業績速報</option><option value="correction">訂正報告</option></select>')}
+ ${field('訂正対象の決算','<select id="f_correction_record" onchange="syncFinCorrectionPeriod()">${correctionOptions||'<option value="">訂正可能な決算がありません</option>'}</select>','full')}
+ ${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}
+ ${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}
+ ${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}
+ </div>
+ <p class="note">期間選択は終了日を基準に自動計算します。「期間を指定」は最大1年間です。既存の決算期間と重なる場合は確認を表示し、同じ期間を再申告する場合は「訂正報告」を選びます。登録内容は企業申告・未検証で、EPS・PERには反映されません。</p>
  <button class="btn mt" onclick="addFin()">企業申告として登録</button></div></div>
- <div class="card mt"><h2>決算申告履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th>区分</th></tr></thead><tbody>${trow(st.all.map(x=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><span class="tag">企業申告・未検証</span></td></tr>`).join(''),6,'決算申告はまだありません')}</tbody></table></div></div>`},
+ <div class="card mt"><h2>決算申告履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th>区分</th></tr></thead><tbody>${trow(st.all.map(x=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><span class="tag">${esc(finPeriodKindLabel(x.periodKind))} · 未検証</span></td></tr>`).join(''),6,'決算申告はまだありません')}</tbody></table></div></div>`},
 holders(){const c=cur(),k=K(),h=S.hold[SYM],u=h?h.q:0,tr=k.treasury,ot=Math.max(0,c.sh-u-tr),P=x=>Number(c.sh)>0?x/c.sh*100:null;
  if(!(Number(c.sh)>0))return'<div class="card body">発行済株式数は未設定です。初値と発行済株式数が登録されると、株主構成を表示します。</div>';
  return`<div class="card"><h2>株主構成<span class="hint">発行済 ${f(c.sh,0)}株</span></h2><div class="body"><div class="stack" role="img" aria-label="株主構成"><i style="width:${P(u)}%;background:var(--gold)"></i><i style="width:${P(tr)}%;background:var(--sub)"></i><i style="width:${P(ot)}%;background:var(--down);opacity:.55"></i></div>
@@ -970,23 +983,96 @@ function chgAuth(){const c=cur(),k=K(),v=inp('a_v'),u=val('a_u');if(!isFinite(v)
  go({title:'発行可能株式総数を変更します（定款変更）',danger:1,ok:'変更する',lines:[`${f(k.auth,0)} → ${f(n,0)} 株`,`発行済株式数 ${f(c.sh,0)}株に対する上限の余裕：${f(n-c.sh,0)}株`]},
   ()=>mut((s,kk,cc)=>{const nn=u==='%'?Math.round(kk.auth*(1+v/100)):kk.auth+Math.trunc(v);if(nn<cc.sh)return{e:'発行済株式数を下回る変更はできません'};const b=kk.auth;kk.auth=nn;return{m:`発行可能株式総数を変更：${f(b,0)} → ${f(nn,0)} 株`}}))}
 /* ===== 操作：財務・IR ===== */
+const FIN_PERIOD_MONTHS={"1month":1,"3months":3,"6months":6,"1year":12};
+let finCurrentPeriodType="1week";
+function finJstToday(){return new Date(Date.now()+9*60*60*1000).toISOString().slice(0,10)}
+function finShiftMonths(value,months){
+ const [year,month,day]=value.split('-').map(Number),index=year*12+month-1-months;
+ const targetYear=Math.floor(index/12),targetMonth=((index%12)+12)%12;
+ const last=new Date(Date.UTC(targetYear,targetMonth+1,0)).getUTCDate();
+ const date=new Date(Date.UTC(targetYear,targetMonth,Math.min(day,last)));
+ date.setUTCDate(date.getUTCDate()+1);
+ return date.toISOString().slice(0,10);
+}
+function finStartFor(type,end){
+ if(!end)return '';
+ if(type==='1day')return end;
+ if(type==='1week'){const d=new Date(end+'T00:00:00.000Z');d.setUTCDate(d.getUTCDate()-6);return d.toISOString().slice(0,10)}
+ const months=FIN_PERIOD_MONTHS[type];
+ return months?finShiftMonths(end,months):end;
+}
+function finPeriodKindLabel(kind){return({regular:'通常決算',interim:'中間決算',summary:'業績速報',correction:'訂正報告'})[kind]||'企業申告'}
+function updateFinPeriodControls(){
+ const type=val('f_period_type'),end=$('f_end'),start=$('f_start'),today=finJstToday();
+ end.max=today;
+ if(!end.value||end.value>today)end.value=today;
+ if(type==='custom'){
+  if(finCurrentPeriodType!=='custom')start.value=end.value;
+  start.readOnly=false;
+ }else{
+  start.readOnly=true;
+  start.value=finStartFor(type,end.value);
+ }
+ finCurrentPeriodType=type;
+}
+function toggleFinCorrection(){
+ const kind=val('f_kind'),select=$('f_correction_record');
+ if(!select)return;
+ select.parentElement.hidden=kind!=='correction';
+ if(kind==='correction'&&select.value)syncFinCorrectionPeriod();
+}
+function syncFinCorrectionPeriod(){
+ const id=val('f_correction_record');
+ const row=companyDeclaredFinancialStatements(K()).find(item=>String(item.id)===String(id));
+ if(!row||!row.periodStart||!row.periodEnd)return;
+ $('f_period_type').value='custom';
+ $('f_start').readOnly=false;
+ $('f_start').value=row.periodStart;
+ $('f_end').value=row.periodEnd;
+ $('f_end').max=finJstToday();
+ finCurrentPeriodType='custom';
+}
 function addFin(){
- const period=txt('f_l'),revenue=inp('f_r'),operatingProfit=inp('f_o'),netProfit=inp('f_n');
- if(!period||![revenue,operatingProfit,netProfit].every(Number.isFinite)||revenue<0)return toast('期・売上・営業利益・純利益を入力してください',1);
- go({title:'企業申告として決算を登録します',ok:'登録する',lines:[
-  period,`売上 ${f(revenue)} ／ 営業利益 ${f(operatingProfit)} ／ 純利益 ${f(netProfit)} KCO`,
-  'この数値は企業申告・未検証として記録され、EPS・PERには反映されません。',
-  '登録後の編集・削除はできません。同じ期を再登録すると訂正履歴として追加されます。'
- ]},async()=>{
+ const periodType=val('f_period_type'),periodKind=val('f_kind');
+ const periodStart=val('f_start'),periodEnd=val('f_end');
+ const revenue=inp('f_r'),operatingProfit=inp('f_o'),netProfit=inp('f_n');
+ const rows=companyDeclaredFinancialStatements(K());
+ if(!periodStart||!periodEnd||periodStart>periodEnd||periodEnd>finJstToday())
+  return toast('決算期間の日付を確認してください',1);
+ const duration=Math.floor((Date.parse(periodEnd+'T00:00:00Z')-Date.parse(periodStart+'T00:00:00Z'))/86400000)+1;
+ if(periodType==='custom'&&duration>366)return toast('指定できる決算期間は最大1年間です',1);
+ if(periodType!=='custom'&&periodStart!==finStartFor(periodType,periodEnd))
+  return toast('選択した期間の日付が一致しません。期間を選び直してください',1);
+ if(![revenue,operatingProfit,netProfit].every(Number.isFinite)||revenue<0)
+  return toast('売上・営業利益・純利益を入力してください',1);
+ const samePeriod=rows.filter(row=>row.periodStart===periodStart&&row.periodEnd===periodEnd);
+ let correctionOf='';
+ if(periodKind==='correction'){
+  correctionOf=val('f_correction_record');
+  if(!samePeriod.some(row=>String(row.id)===String(correctionOf)))
+   return toast('同じ期間の訂正対象を選択してください',1);
+ }else if(samePeriod.length){
+  return toast('同じ期間の決算が登録済みです。訂正報告を選択してください',1);
+ }
+ const overlaps=rows.filter(row=>row.periodStart&&row.periodEnd&&
+  row.periodStart<=periodEnd&&row.periodEnd>=periodStart&&!samePeriod.includes(row));
+ const period=periodStart+'〜'+periodEnd;
+ const lines=[period,finPeriodKindLabel(periodKind),
+  '売上 '+f(revenue)+' ／ 営業利益 '+f(operatingProfit)+' ／ 純利益 '+f(netProfit)+' KCO',
+  'この数値は企業申告・未検証として保存され、EPS・PERには反映されません。',
+  '登録後の編集・削除はできません。訂正は元の申告を残して追加記録します。'];
+ if(periodKind==='correction')lines.push('訂正対象：'+(samePeriod.find(row=>String(row.id)===String(correctionOf))?.q||period));
+ if(overlaps.length)lines.push('注意：既存の決算期間 '+overlaps.slice(0,5).map(row=>row.q||row.periodStart+'〜'+row.periodEnd).join('、')+' と一部重複します。重複を確認してください。');
+ go({title:'企業申告として決算を登録します',ok:'登録する',lines},async()=>{
   try{
    const result=await window.kuroMarketCompanyApi('POST',{
-    action:'earnings_register',symbol:SYM,period,revenue,operatingProfit,netProfit,
-    configVersion:marketSharedVersion
+    action:'earnings_register',symbol:SYM,period,periodType,periodKind,periodStart,periodEnd,
+    correctionOf,revenue,operatingProfit,netProfit,configVersion:marketSharedVersion
    });
    marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
    const account=S?{cash:S.cash,hold:S.hold,wal:S.wal,ord:S.ord,hist:S.hist,fxh:S.fxh}:{};
    S={...(result.state||{}),...account};
-   $('f_l').value='';$('f_r').value='';$('f_o').value='';$('f_n').value='';
+   $('f_r').value='';$('f_o').value='';$('f_n').value='';
    render();toast('企業申告として登録しました（未検証）');
   }catch(error){toast(error?.message||'決算の登録に失敗しました',1)}
  });
