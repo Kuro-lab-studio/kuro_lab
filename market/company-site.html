@@ -107,6 +107,13 @@ footer{border-top:1px solid var(--line);background:#fafbfc}
 @media(max-width:640px){.company-product-gallery{grid-template-columns:repeat(3,minmax(0,1fr))}.company-product-gallery img.main{grid-column:span 3;height:190px}}
 .company-product-videos{display:grid;gap:10px;margin:12px 0}.company-product-videos video{display:block;width:100%;max-height:280px;background:#111;border-radius:4px;object-fit:contain}
 </style>
+<style>
+.company-return{max-width:1160px;margin:0 auto;padding:18px 24px 0}
+.company-return a{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:8px 14px;border:1px solid var(--line);background:#fff;color:var(--navy);text-decoration:none;font-size:12px;font-weight:600;transition:background .15s,border-color .15s}
+.company-return a:hover{background:var(--wash);border-color:#aab6c5}
+.company-return a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:760px){.company-return{padding:14px 16px 0}.company-return a{min-height:42px}}
+</style>
 </head>
 <body>
 <header class="site-header">
@@ -123,6 +130,7 @@ footer{border-top:1px solid var(--line);background:#fafbfc}
   </nav>
  </div>
 </header>
+<div class="company-return"><a href="/market/" onclick="if(document.referrer){try{if(new URL(document.referrer).origin===location.origin){history.back();return false}}catch(_){}}">← 市場に戻る</a></div>
 <main id="app"><div class="status">企業情報を読み込んでいます…</div></main>
 <footer><div class="footer-inner"><strong>KURO MARKET</strong><span>Company information is provided by each listed company.</span><span id="updated">—</span></div></footer>
 <script src="/market/market-data.js?v=20261213-turso-public-read"></script>
