@@ -153,12 +153,14 @@ footer{border-top:1px solid var(--line);background:#fafbfc}
  function navState(sections){document.querySelectorAll("[data-nav]").forEach(link=>{link.hidden=!sections[link.dataset.nav]})}
  function directory(companies){
   const nav=document.querySelector(".site-nav");if(nav)nav.hidden=true;
+  const returnLink=document.querySelector(".company-return");if(returnLink)returnLink.hidden=true;
   const visible=companies.slice().sort((a,b)=>String(a.company.n||"").localeCompare(String(b.company.n||""),"ja"));
   document.title="企業公式サイト一覧 | KURO MARKET";
   if(!visible.length){status("現在、上場企業はありません。");return}
   app.innerHTML='<section class="directory"><div class="eyebrow">KURO MARKET / COMPANY DIRECTORY</div><h1 style="margin:12px 0 8px;font-size:34px;font-weight:600">企業公式サイト</h1><p style="margin:0 0 26px;color:#697586">企業管理に登録された会社情報・経営方針・事業・IRを自動反映しています。</p><div class="company-list">'+visible.map(item=>{const name=String(item.company.n||item.symbol);const iconUrl=safeCompanyIcon(item.site?.iconImageUrl);const initial=String(name.trim().slice(0,1)||"会");const icon=iconUrl?'<img class="company-link-icon" src="'+esc(iconUrl)+'" alt="" loading="lazy">':'<span class="company-link-icon company-link-icon-fallback" aria-hidden="true">'+esc(initial)+'</span>';return '<a class="company-link" href="/market/company-site.html?symbol='+encodeURIComponent(item.symbol)+'">'+icon+'<span class="company-link-copy"><strong>'+esc(name)+'</strong><small>'+esc(item.symbol)+' ・ '+esc(item.company.sec||"業種未設定")+'</small></span></a>'}).join("")+'</div></section>';
  }
  function renderCompany(company,corp){
+  const returnLink=document.querySelector(".company-return");if(returnLink)returnLink.hidden=false;
   const settings=corp.site&&typeof corp.site==="object"?corp.site:{};
   const info=corp.info&&typeof corp.info==="object"?corp.info:{};
   const policy=corp.policy&&typeof corp.policy==="object"?corp.policy:{};
