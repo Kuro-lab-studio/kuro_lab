@@ -2849,11 +2849,22 @@ async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date
   if (!force && Number(employee.last_attempt_at) > nowMs - 60 * 60 * 1000) {
     return { paid: false, reason: "retry_throttled" };
   }
-  const periodKey = String(dueAt);
+  if (force && dueAt > nowMs && employee.last_paid_at) {
+    return { paid: false, reason: "already_paid_this_cycle" };
+  }
+  const periodKey = force && dueAt > nowMs ? "manual:" + String(nowMs) : String(dueAt);
   const duplicate = await db.prepare(
     "SELECT id FROM market_company_payroll_ledger WHERE employee_id=? AND period_key=? LIMIT 1"
   ).bind(employee.id, periodKey).first();
-  if (duplicate) return { paid: false, reason: "already_paid" };
+  if (duplicate) {
+    if (!force && dueAt <= nowMs) {
+      const timestamp = new Date(nowMs).toISOString();
+      await db.prepare(
+        "UPDATE market_company_employees SET next_pay_at=?,last_paid_at=COALESCE(last_paid_at,?),last_attempt_at=?,last_error='',updated_at=? WHERE id=? AND status='active' AND next_pay_at=?"
+      ).bind(companyNextPayAt(companyWorkFrequency(employee.pay_frequency), nowMs), timestamp, nowMs, timestamp, employee.id, dueAt).run();
+    }
+    return { paid: false, reason: "already_paid" };
+  }
 
   const sharedRow = await ensureSharedState(db);
   const state = normalizeMarketState(parseJson(sharedRow?.state_json, {}));
