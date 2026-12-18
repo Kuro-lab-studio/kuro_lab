@@ -1630,6 +1630,132 @@ function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new 
     previousShares, issuedShares, primaryAvailableShares
   };
 }
+async function ensureCompanyEarningsLedgerSchema(db) {
+  await db.prepare(\`CREATE TABLE IF NOT EXISTS market_company_operating_ledger (
+    id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, source TEXT NOT NULL,
+    revenue REAL NOT NULL DEFAULT 0, expenses REAL NOT NULL DEFAULT 0,
+    profit REAL NOT NULL DEFAULT 0, sales REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, UNIQUE(company_symbol, source, created_at)
+  )\`).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_company_operating_ledger_period ON market_company_operating_ledger(company_symbol,source,created_at)").run();
+  await db.prepare(\`CREATE TABLE IF NOT EXISTS market_company_operating_ledger_meta (
+    company_symbol TEXT PRIMARY KEY, started_at TEXT NOT NULL,
+    initial_cycle_count INTEGER NOT NULL DEFAULT 0,
+    initial_revenue REAL NOT NULL DEFAULT 0,
+    initial_expenses REAL NOT NULL DEFAULT 0,
+    initial_profit REAL NOT NULL DEFAULT 0
+  )\`).run();
+  await db.prepare(\`CREATE TABLE IF NOT EXISTS market_shop_company_sales (
+    id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL,
+    product_id TEXT NOT NULL, product_name TEXT NOT NULL, buyer_user_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0), unit_price REAL NOT NULL,
+    total REAL NOT NULL, created_at TEXT NOT NULL
+  )\`).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_shop_company_sales_period ON market_shop_company_sales(company_symbol,created_at)").run();
+}
+function companyEarningsDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+  if (!match) return null;
+  const year=Number(match[1]),month=Number(match[2]),day=Number(match[3]);
+  const date=new Date(Date.UTC(year,month-1,day));
+  return date.toISOString().slice(0,10)===value?date:null;
+}
+async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart, periodEnd, now = new Date().toISOString()) {
+  const startDate=companyEarningsDate(periodStart),endDate=companyEarningsDate(periodEnd);
+  const jstToday=new Date(new Date(now).getTime()+9*60*60*1000).toISOString().slice(0,10);
+  if(!startDate||!endDate||periodStart>periodEnd||periodEnd>jstToday) {
+    throw Object.assign(new Error("決算期間の日付を確認してください。"),{status:400});
+  }
+  const duration=Math.floor((endDate.getTime()-startDate.getTime())/86400000)+1;
+  if(duration>366)throw Object.assign(new Error("指定できる期間は最大366日です。"),{status:400});
+  await ensureCompanyEarningsLedgerSchema(db);
+  const startAt=new Date(startDate.getTime()-9*60*60*1000).toISOString();
+  const endAt=new Date(endDate.getTime()+24*60*60*1000-9*60*60*1000).toISOString();
+  const business=corp?.business&&typeof corp.business==="object"?corp.business:{};
+  const shopTotals=await db.prepare(
+    "SELECT COALESCE(SUM(total),0) AS revenue,COALESCE(SUM(quantity),0) AS quantity,COUNT(*) AS event_count FROM market_shop_company_sales WHERE company_symbol=?"
+  ).bind(symbol).first();
+  const shopPeriod=await db.prepare(
+    "SELECT COALESCE(SUM(total),0) AS revenue,COALESCE(SUM(quantity),0) AS quantity,COUNT(*) AS event_count FROM market_shop_company_sales WHERE company_symbol=? AND created_at>=? AND created_at<?"
+  ).bind(symbol,startAt,endAt).first();
+  const shopRevenue=Math.max(0,Number(shopPeriod?.revenue)||0);
+  const allShopRevenue=Number(shopTotals?.revenue)||0;
+  const allShopSales=Number(shopTotals?.quantity)||0;
+  const expectedShopRevenue=Math.max(0,Number(business.shopRevenue)||0);
+  const expectedShopSales=Math.max(0,Number(business.shopSales)||0);
+  const reasons=[];
+  if(Math.abs(allShopRevenue-expectedShopRevenue)>0.0001||allShopSales!==expectedShopSales) {
+    reasons.push("企業ショップの販売履歴と累計記録が一致していません");
+  }
+  let operating={revenue:0,expenses:0,profit:0,eventCount:0};
+  let source="企業ショップ販売履歴";
+  if(Number(business.cycleCount)>0||business.lastCycleAt) {
+    source="NPC市場の営業実績＋企業ショップ";
+    const meta=await db.prepare(
+      "SELECT started_at,initial_cycle_count,initial_revenue,initial_expenses,initial_profit FROM market_company_operating_ledger_meta WHERE company_symbol=? LIMIT 1"
+    ).bind(symbol).first();
+    const all=await db.prepare(
+      "SELECT COALESCE(SUM(revenue),0) AS revenue,COALESCE(SUM(expenses),0) AS expenses,COALESCE(SUM(profit),0) AS profit,COUNT(*) AS event_count FROM market_company_operating_ledger WHERE company_symbol=? AND source='npc-market'"
+    ).bind(symbol).first();
+    const period=await db.prepare(
+      "SELECT COALESCE(SUM(revenue),0) AS revenue,COALESCE(SUM(expenses),0) AS expenses,COALESCE(SUM(profit),0) AS profit,COUNT(*) AS event_count FROM market_company_operating_ledger WHERE company_symbol=? AND source='npc-market' AND created_at>=? AND created_at<?"
+    ).bind(symbol,startAt,endAt).first();
+    const allCount=Number(all?.event_count)||0;
+    const expectedCount=(Number(meta?.initial_cycle_count)||0)+allCount;
+    const currentCount=Math.max(0,Math.floor(Number(business.cycleCount)||0));
+    if(!meta)reasons.push("NPC市場の自動集計履歴がまだ開始されていません");
+    else {
+      if(startAt<String(meta.started_at||""))reasons.push("指定期間に自動集計履歴の開始前が含まれています");
+      if(expectedCount!==currentCount)reasons.push("NPC市場の営業履歴に不足があります");
+      const expectedRevenue=(Number(meta.initial_revenue)||0)+(Number(all?.revenue)||0);
+      const expectedExpenses=(Number(meta.initial_expenses)||0)+(Number(all?.expenses)||0);
+      const expectedProfit=(Number(meta.initial_profit)||0)+(Number(all?.profit)||0);
+      const currentNpcRevenue=(Number(business.totalRevenue)||0)-expectedShopRevenue;
+      if(Math.abs(expectedRevenue-currentNpcRevenue)>0.01||
+          Math.abs(expectedExpenses-(Number(business.totalExpenses)||0))>0.01||
+          Math.abs(expectedProfit-(Number(business.totalProfit)||0))>0.01) {
+        reasons.push("NPC市場の累計業績と履歴台帳が一致していません");
+      }
+    }
+    operating={
+      revenue:Number(period?.revenue)||0,expenses:Number(period?.expenses)||0,
+      profit:Number(period?.profit)||0,eventCount:Number(period?.event_count)||0
+    };
+  } else if(corp?.aiManagement?.initialized===true) {
+    source="AI経営実績＋企業ショップ";
+    try {
+      const all=await db.prepare(
+        "SELECT COALESCE(SUM(revenue),0) AS revenue,COALESCE(SUM(expenses),0) AS expenses,COALESCE(SUM(net_profit),0) AS profit,COUNT(*) AS event_count FROM market_ai_company_decisions WHERE symbol=?"
+      ).bind(symbol).first();
+      const period=await db.prepare(
+        "SELECT COALESCE(SUM(revenue),0) AS revenue,COALESCE(SUM(expenses),0) AS expenses,COALESCE(SUM(net_profit),0) AS profit,COUNT(*) AS event_count FROM market_ai_company_decisions WHERE symbol=? AND created_at>=? AND created_at<?"
+      ).bind(symbol,startAt,endAt).first();
+      if(Number(all?.event_count||0)!==Math.max(0,Math.floor(Number(corp.aiManagement.decisionCount)||0))) {
+        reasons.push("AI経営の決定履歴と累計回数が一致していません");
+      }
+      operating={
+        revenue:Number(period?.revenue)||0,expenses:Number(period?.expenses)||0,
+        profit:Number(period?.profit)||0,eventCount:Number(period?.event_count)||0
+      };
+    } catch (_) {
+      reasons.push("AI経営の決定履歴を読み込めません");
+    }
+  }
+  const revenue=operating.revenue+shopRevenue;
+  const expenses=operating.expenses;
+  // Company-shop settlement credits the full sale amount without a separate
+  // product-cost posting, so the current game accounting treats it as margin.
+  const operatingProfit=operating.profit+shopRevenue;
+  const netProfit=operatingProfit;
+  return {
+    complete:reasons.length===0,reason:reasons.join("。"),
+    periodStart,periodEnd,startAt,endAt,source,
+    revenue,expenses,operatingProfit,netProfit,
+    cycleCount:operating.eventCount,shopSales:Number(shopPeriod?.quantity)||0,
+    shopRevenue,accountingNote:"現行の企業ショップ決済では商品原価を別計上しないため、販売額を利益にも加算します。"
+  };
+}
+
 function createCompanyEarningsStatement(corp, body, symbol, now = new Date().toISOString()) {
   const periodType = String(body?.periodType || "").trim();
   const periodKind = String(body?.periodKind || "regular").trim();
@@ -2210,12 +2336,31 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const current = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   const company = current.cos.find(item => item.s === symbol);
   if (!company) throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
+  if (body.action === "earnings_preview") {
+    const corp = current.corp?.[symbol];
+    if (!corp || typeof corp !== "object" || Array.isArray(corp)) {
+      throw Object.assign(new Error("会社の財務データが見つかりません。"), { status: 404 });
+    }
+    const preview = await calculateCompanyEarningsFromLedger(
+      db, corp, symbol, String(body.periodStart || ""), String(body.periodEnd || "")
+    );
+    return json({ ok: true, preview, source: "cloudflare-ledger" }, 200, origin);
+  }
   if (body.action === "earnings_register") {
     const corp = current.corp?.[symbol];
     if (!corp || typeof corp !== "object" || Array.isArray(corp)) {
       throw Object.assign(new Error("会社の財務データが見つかりません。"), { status: 404 });
     }
-    const record = createCompanyEarningsStatement(corp, body, symbol);
+    const preview = await calculateCompanyEarningsFromLedger(
+      db, corp, symbol, String(body.periodStart || ""), String(body.periodEnd || "")
+    );
+    if (preview.complete !== true) {
+      throw Object.assign(new Error(preview.reason || "対象期間の営業履歴が不足しているため、決算を登録できません。"), { status: 409 });
+    }
+    const record = createCompanyEarningsStatement(corp, {
+      ...body, revenue: preview.revenue, operatingProfit: preview.operatingProfit,
+      netProfit: preview.netProfit
+    }, symbol);
     const now = record.createdAt;
     const update = await db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
