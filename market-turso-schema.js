@@ -324,6 +324,72 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
     )`
   },
   {
+    name: "market_company_employees",
+    createSql: \`CREATE TABLE IF NOT EXISTS market_company_employees (
+      id TEXT PRIMARY KEY,
+      company_symbol TEXT NOT NULL,
+      company_name TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT '一般社員',
+      salary REAL NOT NULL DEFAULT 0 CHECK(salary >= 0),
+      pay_frequency TEXT NOT NULL CHECK(pay_frequency IN ('weekly','monthly')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','terminated','resigned')),
+      hired_at TEXT NOT NULL,
+      next_pay_at INTEGER NOT NULL,
+      last_paid_at TEXT,
+      last_attempt_at INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      UNIQUE(company_symbol,user_id)
+    )\`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_company_employees_company_status ON market_company_employees(company_symbol,status)",
+      "CREATE INDEX IF NOT EXISTS idx_market_company_employees_due ON market_company_employees(status,next_pay_at,last_attempt_at)",
+      "CREATE INDEX IF NOT EXISTS idx_market_company_employees_user ON market_company_employees(user_id,status)"
+    ]
+  },
+  {
+    name: "market_company_work_invites",
+    createSql: \`CREATE TABLE IF NOT EXISTS market_company_work_invites (
+      id TEXT PRIMARY KEY,
+      company_symbol TEXT NOT NULL,
+      company_name TEXT NOT NULL,
+      inviter_user_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      salary REAL NOT NULL DEFAULT 0 CHECK(salary >= 0),
+      pay_frequency TEXT NOT NULL CHECK(pay_frequency IN ('weekly','monthly')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined','cancelled')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      accepted_at TEXT
+    )\`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_user ON market_company_work_invites(user_id,status,created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_company ON market_company_work_invites(company_symbol,status)"
+    ]
+  },
+  {
+    name: "market_company_payroll_ledger",
+    createSql: \`CREATE TABLE IF NOT EXISTS market_company_payroll_ledger (
+      id TEXT PRIMARY KEY,
+      company_symbol TEXT NOT NULL,
+      company_name TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      period_key TEXT NOT NULL,
+      role TEXT NOT NULL,
+      amount REAL NOT NULL CHECK(amount > 0),
+      paid_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(employee_id,period_key)
+    )\`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_user ON market_company_payroll_ledger(user_id,paid_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_company ON market_company_payroll_ledger(company_symbol,paid_at DESC)"
+    ]
+  },
+  {
     name: "market_currency_exchanges",
     createSql: `CREATE TABLE IF NOT EXISTS market_currency_exchanges (
       id TEXT PRIMARY KEY,
