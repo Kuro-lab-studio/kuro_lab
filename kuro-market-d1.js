@@ -2371,10 +2371,6 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       "SELECT id FROM market_company_employees WHERE company_symbol=? AND user_id=? AND status='active' LIMIT 1"
     ).bind(symbol,auth.user.id).first();
     if (existing) return json({ ok:true, alreadyRegistered:true, ...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB) },200,origin);
-    const active = await db.prepare(
-      "SELECT COUNT(*) AS count FROM market_company_employees WHERE company_symbol=? AND status='active'"
-    ).bind(symbol).first();
-    if (Number(active?.count || 0) > 0) throw Object.assign(new Error("社員が在籍している企業では、自分を代表者として登録できません。"),{status:409});
     const now = new Date().toISOString(), nowMs = Date.now();
     await db.prepare(
       "INSERT INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?) ON CONFLICT(company_symbol,user_id) DO UPDATE SET company_name=excluded.company_name,role='代表取締役',salary=0,pay_frequency='monthly',status='active',hired_at=excluded.hired_at,next_pay_at=excluded.next_pay_at,last_attempt_at=0,last_error='',updated_at=excluded.updated_at"
