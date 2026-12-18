@@ -68,7 +68,8 @@ test("company top image upload is persistent and protected by company session", 
   assert.match(api, /const publicId = productAsset/);
   assert.match(api, /kuro_market_company_product/);
   assert.match(api, /"product-video"/);
-  assert.ok(api.includes("/video/upload"));
+  assert.ok(api.includes('"/" + resourceType + "/upload"'));
+  assert.match(api, /resourceType = videoAsset \? "video" : "image"/);
   assert.ok(api.includes("25 * 1024 * 1024"));
   assert.match(api, /productAsset \? "\|media=" \+ mediaId : ""/);
   assert.ok(api.includes('url.pathname === "/api/kuro-market/company-site-image"'));
