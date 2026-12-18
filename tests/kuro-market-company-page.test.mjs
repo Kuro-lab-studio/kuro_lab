@@ -720,3 +720,9 @@ test("public company performance rankings and charts exclude unverified company 
   assert.match(earningsHtml, /historyChart\(verifiedHistory\)/);
   assert.match(earningsHtml, /企業申告（未検証）/);
 });
+
+test("earnings page clearly separates company declarations from verified revenue totals", () => {
+  assert.match(earningsHtml, /検証済み決算売上合計/);
+  assert.match(earningsHtml, /未検証申告のみ/);
+  assert.match(earningsHtml, /ランキング・合計・EPS・PERには反映しません/);
+});
