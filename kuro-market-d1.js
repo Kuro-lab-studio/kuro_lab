@@ -2299,7 +2299,7 @@ function companyNextPayAt(frequency, baseMs) {
   if (!Number.isFinite(base.getTime())) throw Object.assign(new Error("次回給与日を計算できません。"), { status: 400 });
   if (frequency === "weekly") return base.getTime() + 7 * 86400000;
   const year = base.getUTCFullYear(), month = base.getUTCMonth() + 1, day = base.getUTCDate();
-  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const lastDay = new Date(Date.UTC(year, month + 2, 0)).getUTCDate();
   return Date.UTC(year, month, Math.min(day, lastDay), base.getUTCHours(), base.getUTCMinutes(), base.getUTCSeconds(), base.getUTCMilliseconds());
 }
 
@@ -2572,7 +2572,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
         "INSERT OR IGNORE INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?)"
       ).bind(crypto.randomUUID(),symbol,String(company.n || symbol),ownerId,"代表取締役",new Date().toISOString(),companyNextPayAt("monthly",Date.now()),new Date().toISOString()).run();
     }
-    return json({ ok:true, ...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB), source:"cloudflare-turso" },200,origin);
+    return json({ ok:true, viewerUserId:auth.user.id, ...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB), source:"cloudflare-turso" },200,origin);
   }
   if (body.action === "employee_self_register") {
     await ensureCompanyWorkSchema(db);
