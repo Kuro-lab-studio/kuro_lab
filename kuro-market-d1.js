@@ -1732,15 +1732,15 @@ function validateCompanyState(next, current, symbol) {
   }
   const site = corp.site;
   if (site !== undefined) {
-    const imageUrl = String(site?.heroImageUrl || "");
+    const isValidCompanySiteImage = value =>
+      typeof value === "string" &&
+      value.length <= 1200 &&
+      (value === "" || /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(value));
     if (!site || typeof site !== "object" || Array.isArray(site) ||
-        (site.heroImageUrl !== undefined && (
-          typeof site.heroImageUrl !== "string" ||
-          imageUrl.length > 1200 ||
-          (imageUrl !== "" && !/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl))
-        )) ||
+        (site.heroImageUrl !== undefined && !isValidCompanySiteImage(site.heroImageUrl)) ||
+        (site.iconImageUrl !== undefined && !isValidCompanySiteImage(site.iconImageUrl)) ||
         (site.updatedAt !== undefined && (typeof site.updatedAt !== "string" || site.updatedAt.length > 40))) {
-      throw Object.assign(new Error("企業公式サイトのTOP画像設定が正しくありません。"), { status: 400 });
+      throw Object.assign(new Error("企業公式サイトの画像設定が正しくありません。"), { status: 400 });
     }
   }
   const info = corp.info || {}, policy = corp.policy || {};
@@ -1880,6 +1880,9 @@ async function cloudinarySha1Hex(value) {
 }
 async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin) {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
+  const url = new URL(request.url);
+  const asset = String(url.searchParams.get("asset") || "top").trim().toLowerCase();
+  if (!["top", "icon"].includes(asset)) throw Object.assign(new Error("画像の種類が正しくありません。"), { status: 400 });
   const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   const imageTypes = new Map([
     ["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"], ["image/avif", "avif"]
@@ -1891,7 +1894,6 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   if (!bytes.byteLength) throw Object.assign(new Error("画像ファイルが空です。"), { status: 400 });
   if (bytes.byteLength > 8 * 1024 * 1024) throw Object.assign(new Error("TOP画像は8MB以下にしてください。"), { status: 413 });
 
-  const url = new URL(request.url);
   const symbol = String(url.searchParams.get("symbol") || "").trim().toUpperCase();
   if (!/^[A-Z0-9]{2,6}$/.test(symbol)) throw Object.assign(new Error("企業コードが正しくありません。"), { status: 400 });
   const auth = await requireMarketCompanyManager(request, env);
@@ -1911,9 +1913,9 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
 
   const folder = "kuro-market/company-sites/" + symbol;
   const tags = "kuro_market_company_site";
-  const context = "app=kuro-market|asset=company-site-top|symbol=" + symbol;
+  const context = "app=kuro-market|asset=company-site-" + asset + "|symbol=" + symbol;
   const form = new FormData();
-  form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-top." + imageTypes.get(contentType));
+  form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-" + asset + "." + imageTypes.get(contentType));
   if (useSignedUpload) {
     const timestamp = Math.floor(Date.now() / 1000);
     const signature = await cloudinarySha1Hex(
