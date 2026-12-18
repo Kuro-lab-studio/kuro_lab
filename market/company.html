@@ -502,12 +502,27 @@ buyback(){const c=cur(),k=K(),st=stats(c,k),available=Math.max(0,Number(c.sh||0)
 <p class="note">取得価格は1株あたりの上限です。指定価格以下の売り注文と約定します。指定株数すべてが約定するとは限りません。実際の取得株数・平均価格・支払額は約定結果で確定します。</p>
 </div></div>
 <div class="mt"><button class="btn o" data-tab="shares" onclick="setTab(this.dataset.tab)">株式管理に戻る</button></div>`},
-fin(){const c=cur(),k=K(),st=stats(c,k);
+fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
+ const shopRevenue=Math.max(0,Number(business.shopRevenue)||0);
+ const totalRevenue=Math.max(shopRevenue,Math.max(0,Number(business.totalRevenue)||0));
+ const marketRevenue=Math.max(0,totalRevenue-shopRevenue);
+ const shopSales=Math.max(0,Math.floor(Number(business.shopSales)||0));
+ const marketShare=totalRevenue>0?marketRevenue/totalRevenue*100:0;
+ const shopShare=totalRevenue>0?shopRevenue/totalRevenue*100:0;
  return`<div class="grid g4"><div class="card kpi body"><small>直近${st.f4.length}期の純利益</small><div class="big num ${st.ttm!=null?cls(st.ttm):''}">${st.ttm!=null?f(st.ttm,0):'-'}<span class="unit">KCO</span></div><small>${st.all.length?'最大4期の合計':'決算が未登録です'}</small></div>
  <div class="card kpi body"><small>1株利益 (EPS)</small><div class="big num">${st.eps!=null?f(st.eps,3):'-'}<span class="unit">KCO</span></div><small>流通株式数 ${f(st.free,0)}株で計算</small></div>
  <div class="card kpi body"><small>株価収益率 (PER)</small><div class="big num">${st.per?f(st.per,1):'-'}<span class="unit">倍</span></div><small>赤字・未登録のときは表示なし</small></div>
  <div class="card kpi body"><small>会社資金</small><div class="big num">${f(k.cash,0)}<span class="unit">KCO</span></div><small>増資や配当で増減します</small></div></div>
  ${k.aiManagement&&k.aiManagement.initialized?'<p class="note mt">AI社長の売上・営業損益はAI経営シミュレーション欄と経営判断履歴で確認できます。正式な決算履歴には自動追加されません。</p>':''}
+ <div class="card mt"><h2>収入内訳（累計）<span class="hint">システム記録の売上</span></h2><div class="body">
+ <div class="stack" role="img" aria-label="統合NPC市場と企業ショップの売上構成"><i style="width:${marketShare}%;background:var(--brand)"></i><i style="width:${shopShare}%;background:var(--gold)"></i></div>
+ <div class="scroll"><table><thead><tr><th class="l">収入源</th><th>売上額</th><th>構成比</th></tr></thead><tbody>
+ <tr><td class="l">統合NPC市場の商品・サービス売上</td><td class="num">${f(marketRevenue,0)} KCO</td><td class="num">${f(marketShare,1)}%</td></tr>
+ <tr><td class="l">企業ショップ売上<small class="note">販売件数 ${f(shopSales,0)} 件</small></td><td class="num">${f(shopRevenue,0)} KCO</td><td class="num">${f(shopShare,1)}%</td></tr>
+ <tr><td class="l"><b>累計売上合計</b></td><td class="num"><b>${f(totalRevenue,0)} KCO</b></td><td class="num">${totalRevenue>0?'100.0%':'—'}</td></tr>
+ </tbody></table></div>
+ <p class="note">企業ショップ売上は購入者が支払った商品代金の全額です。累計売上合計にも含まれており、二重計上はしません。増資・借入・株式取引などの資金移動は売上に含みません。ここに表示する累計売上は、手入力の正式な決算履歴とは別のシステム集計です。</p>
+ </div></div>
  <div class="card mt"><h2>決算を登録</h2><div class="body"><div class="frm">${field('期','<input id="f_l" maxlength="30" placeholder="例：2026年第4四半期">')}${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}</div>
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="f_p" checked>市場のニュースにも掲載する</label><button class="btn mt" onclick="addFin()">確認へ進む</button></div></div>
  <div class="card mt"><h2>決算履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th></th></tr></thead><tbody>${trow(st.all.map((x,i)=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><button class="btn sm r" onclick="delFin(${i})">削除</button></td></tr>`).join(''),6,'決算はまだ登録されていません')}</tbody></table></div></div>`},
