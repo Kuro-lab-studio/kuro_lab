@@ -2453,6 +2453,10 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     if (Number(result?.meta?.changes||0)!==1) throw Object.assign(new Error("保留中の採用オファーが見つかりません。"),{status:404});
     return json({ok:true,...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB)},200,origin);
   }
+  if (body.action === "payroll_extra") {
+    const result = await processCompanyExtraPayrollPayment(db, symbol, String(body.employeeId || ""), body.amount, body.reason, auth.user.id);
+    return json({ ok: true, ...result, ...await companyEmployeeRows(db, symbol, env?.KURO_BACKEND_DB) }, 200, origin);
+  }
   if (body.action === "payroll_run") {
     await ensureCompanyWorkSchema(db);
     const targetId = String(body.employeeId || "");
@@ -2943,6 +2947,48 @@ async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date
     });
   } catch (_) {}
   return { paid: true, employeeId: String(employee.id), userId: String(employee.user_id), amount: salary, nextPayAt };
+}
+
+async function processCompanyExtraPayrollPayment(db, symbol, employeeId, amountInput, reasonInput, actorUserId) {
+  await ensureCompanyWorkSchema(db);
+  const employee = await db.prepare("SELECT * FROM market_company_employees WHERE id=? AND company_symbol=? AND status='active' LIMIT 1").bind(String(employeeId), String(symbol).toUpperCase()).first();
+  if (!employee) throw Object.assign(new Error("在籍中の社員が見つかりません。"), { status: 404 });
+  const amount = companySalary(amountInput);
+  if (!(amount > 0) || amount > 1000000000) throw Object.assign(new Error("臨時給与は0より大きく、上限以内で指定してください。"), { status: 400 });
+  const reason = String(reasonInput || "").trim().slice(0, 100);
+  if (!reason) throw Object.assign(new Error("臨時給与の内容・理由を入力してください。"), { status: 400 });
+  const sharedRow = await ensureSharedState(db);
+  const state = normalizeMarketState(parseJson(sharedRow?.state_json, {}));
+  const company = state.cos.find(item => item.s === String(symbol).toUpperCase());
+  const corp = state.corp?.[String(symbol).toUpperCase()];
+  if (!company || !corp || typeof corp !== "object" || Array.isArray(corp)) throw Object.assign(new Error("会社データが見つかりません。"), { status: 404 });
+  const companyCash = Number(corp.cash);
+  if (!Number.isFinite(companyCash) || companyCash < amount) throw Object.assign(new Error("会社資金が不足しています。"), { status: 409 });
+  await ensureUserAccount(db, employee.user_id);
+  const accountRow = await marketAccountGet(db, employee.user_id);
+  const timestamp = new Date().toISOString(), displayName = String(company.n || symbol);
+  const historyEntry = { t: timestamp, side: "salary", tradeType: "salary", n: displayName + " 臨時給与", q: 1, p: amount, amount, fee: 0, companySymbol: String(symbol).toUpperCase(), companyName: displayName, note: reason, salaryType: "extra" };
+  let accountOperation;
+  if (accountRow) {
+    const account = accountFromRow(accountRow);
+    account.cash = Math.round((Number(account.cash || 0) + amount) * 100) / 100;
+    account.hist = Array.isArray(account.hist) ? account.hist : [];
+    account.hist.unshift(historyEntry); account.hist = account.hist.slice(0, 500);
+    accountOperation = await marketAccountPrepareUpdate(db, marketAccountRowFromModel(accountRow, employee.user_id, account, timestamp), Number(accountRow.version) || 1);
+  } else {
+    accountOperation = await marketAccountPrepareInsert(db, { user_id: String(employee.user_id), cash: amount, holdings_json: "{}", wallets_json: "{}", orders_json: "[]", history_json: JSON.stringify([historyEntry]), fx_history_json: "[]", version: 1, created_at: timestamp, updated_at: timestamp });
+  }
+  corp.cash = Math.round((companyCash - amount) * 100) / 100;
+  corp.log = Array.isArray(corp.log) ? corp.log : [];
+  corp.log.unshift({ t: new Date(timestamp).toLocaleString("ja-JP"), a: "臨時給与：" + String(employee.role || "一般社員") + " ／ " + amount.toLocaleString("ja-JP") + " KCO（" + reason + "）" });
+  corp.log = corp.log.slice(0, 200);
+  const ledgerId = crypto.randomUUID();
+  const ledgerOperation = db.prepare("INSERT INTO market_company_payroll_ledger(id,company_symbol,company_name,employee_id,user_id,period_key,role,amount,paid_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(ledgerId, String(symbol).toUpperCase(), displayName, String(employee.id), String(employee.user_id), "extra:" + ledgerId, String(employee.role || "一般社員") + "（臨時：" + reason + "）", amount, timestamp, timestamp);
+  const sharedOperation = db.prepare("UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?").bind(JSON.stringify(state), timestamp, String(actorUserId || employee.user_id), Number(sharedRow.version || 1), Number(sharedRow.config_version || 1));
+  try { await guardedBatch(db, [sharedOperation, accountOperation, ledgerOperation]); }
+  catch (error) { throw Object.assign(new Error("臨時給与の支給中に会社資金または口座が更新されました。最新情報を再読み込みしてください。"), { status: 409, cause: error }); }
+  try { await adminAudit(db, String(actorUserId || employee.user_id), "company_extra_salary_paid", null, { symbol: String(symbol).toUpperCase(), employeeId: String(employee.id), userId: String(employee.user_id), amount, reason, ledgerId }); } catch (_) {}
+  return { paid: true, extra: true, employeeId: String(employee.id), userId: String(employee.user_id), amount, reason };
 }
 
 export async function handleKuroMarketScheduledPayroll(env, scheduledTime = Date.now()) {
