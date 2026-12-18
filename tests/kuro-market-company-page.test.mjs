@@ -145,7 +145,14 @@ test("company saves merge only own company data and preserve market-wide setting
       { s: "AB", n: "Old", sec: "Tech", sh: 1000, p: 20 },
       { s: "CD", n: "Other", sec: "Finance", sh: 2000, p: 30 }
     ],
-    corp: { AB: { info: { emp: 5 }, policy: { vision: "old" } }, CD: { info: { emp: 9 } } },
+    corp: {
+      AB: {
+        cash: 500, treasury: 20, auth: 5000,
+        info: { emp: 5 }, policy: { vision: "old" },
+        business: { totalRevenue: 900, shopRevenue: 300, shopSales: 12, offers: [] }
+      },
+      CD: { info: { emp: 9 } }
+    },
     fx: [{ pair: "USDJPY", rate: 150 }],
     news: [["today", "market-wide news"]],
     newsSettings: { enabled: true },
@@ -163,6 +170,10 @@ test("company saves merge only own company data and preserve market-wide setting
   submitted.halt = true;
   submitted.corp.AB.info.emp = 12;
   submitted.corp.AB.policy.vision = "new";
+  submitted.corp.AB.cash = 999999999;
+  submitted.corp.AB.treasury = 999;
+  submitted.corp.AB.business.shopRevenue = 999999999;
+  submitted.corp.AB.business.shopSales = 999999;
   submitted.corp.CD.info.emp = 999;
   const merged = sandbox.mergeCompanyScopedState(submitted, current, "AB");
   assert.equal(merged.cos[0].n, "New");
@@ -171,12 +182,39 @@ test("company saves merge only own company data and preserve market-wide setting
   assert.equal(merged.cos[1].n, "Other");
   assert.equal(merged.corp.AB.info.emp, 12);
   assert.equal(merged.corp.AB.policy.vision, "new");
+  assert.equal(merged.corp.AB.cash, 500, "company console cannot forge company cash");
+  assert.equal(merged.corp.AB.treasury, 20, "company console cannot forge treasury shares");
+  assert.equal(merged.corp.AB.business.shopRevenue, 300, "company console cannot forge shop revenue");
+  assert.equal(merged.corp.AB.business.shopSales, 12, "company console cannot forge shop sales count");
   assert.equal(merged.corp.CD.info.emp, 9);
   assert.equal(JSON.stringify(merged.fx), JSON.stringify(current.fx));
   assert.equal(JSON.stringify(merged.news), JSON.stringify(current.news));
   assert.equal(JSON.stringify(merged.newsSettings), JSON.stringify(current.newsSettings));
   assert.equal(merged.halt, false);
   assert.equal(JSON.stringify(merged.priceHistory), JSON.stringify(current.priceHistory));
+});
+
+test("company state validation rejects direct cash and treasury balance changes", () => {
+  const source = workerFunction("validateCompanyState", "handleKuroMarketCompanyRequest");
+  const sandbox = {
+    equalValue: (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null)
+  };
+  vm.runInNewContext(`${source}; this.validateCompanyState = validateCompanyState;`, sandbox);
+  const current = {
+    cos: [{ s: "AB", n: "Company", sec: "Technology", sh: 1000 }],
+    corp: { AB: {
+      cash: 500, treasury: 20, auth: 5000,
+      info: { emp: 5 }, policy: { payout: 0 }, fin: [], ir: [], log: [],
+      business: { offers: [] }
+    } },
+    fx: [], news: [], newsArticles: [], newsSettings: {}, notice: null,
+    halt: false, peg: { c: "USD", n: 1 }, fxUpdatedAt: 0
+  };
+  for (const [key, value] of [["cash", 999999], ["treasury", 999]]) {
+    const next = structuredClone(current);
+    next.corp.AB[key] = value;
+    assert.throws(() => sandbox.validateCompanyState(next, current, "AB"), /会社資金・自己株式/);
+  }
 });
 
 test("market page inline JavaScript parses and lists issued shares and market capitalization", () => {
