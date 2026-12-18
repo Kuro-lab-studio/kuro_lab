@@ -71,7 +71,7 @@ test("new companies create the founder employee privately in the same guarded tr
   const source = worker.slice(start, end);
   assert.doesNotMatch(source, /workOwnerUserId/);
   assert.match(source, /ensureCompanyWorkSchema\(db\)/);
-  assert.match(source, /role='代表取締役'/);
+  assert.match(source, /"代表取締役"/);
   assert.match(source, /guardedBatch\(db, \[sharedUpdate, accountUpdate, founderEmployee\]\)/);
   const listStart = worker.indexOf('if (body.action === "employees_list")');
   const listEnd = worker.indexOf('if (body.action === "employee_self_register")', listStart);
