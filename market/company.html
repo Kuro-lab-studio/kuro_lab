@@ -395,7 +395,7 @@ dash(){const c=cur(),k=K(),st=stats(c,k),l=st.all[0],h=S.hold[SYM],ai=k.aiManage
  kp('直近損益',f(ai.lastProfit,0),'KCO','経費を差し引いた損益')+
  kp('会社資金',f(ai.lastCash,0),'KCO','会社の運転資金')+
  kp('株価評価変化',sg(ai.lastStockChangePct),'%','直近の業績連動評価')+
- '</div><p class="note">AI社長の方針：'+esc(ai.lastActionLabel||'—')+' ／ 最終判断：'+esc(ai.lastDecisionAt?new Date(ai.lastDecisionAt).toLocaleString('ja-JP'):'—')+'。この数値はKURO MARKET内の経営シミュレーションです。</p></div></div>':''}
+ '</div><p class="note">AI社長の方針：'+esc(ai.lastActionLabel||'—')+' ／ 最終判断：'+esc(ai.lastDecisionAt?new Date(ai.lastDecisionAt).toLocaleString('ja-JP'):'—')+'。この数値はKURO MARKET内のAI経営シミュレーションであり、現実の企業実績ではありません。</p></div></div>':''}
  <div class="grid g2 mt"><div class="card"><h2>株式の概況</h2>${kv([['発行可能株式総数',(Number(k.auth)>0?f(k.auth,0):'—')+' 株'],['発行済株式数',(Number(c.sh)>0?f(c.sh,0):'—')+' 株'],['自己株式',(Number(c.sh)>0?f(k.treasury,0):'—')+' 株'],['流通株式数',f(st.free,0)+' 株'],['最新の株主（ユーザー）',h?f(h.q,0)+' 株（'+f(h.q/c.sh*100,2)+'%）':'保有なし']])}</div>
  <div class="card"><h2>業績と株価指標<span class="hint">${l?esc(l.q):'決算は未登録です'}</span></h2>${l?kv([['売上',f(l.rev)+' KCO'],['営業利益',f(l.op)+' KCO'],['純利益',f(l.net)+' KCO'],['直近'+st.f4.length+'期の1株利益(EPS)',st.eps!=null?f(st.eps,3)+' KCO':'-'],['株価収益率(PER)',st.per?f(st.per,1)+' 倍':'-']]):'<div class="body" style="color:var(--sub)">「財務・決算」から決算を登録すると表示されます。</div>'}</div></div>
  <div class="grid g2 mt"><div class="card"><h2>経営方針</h2><div class="body">${k.policy.vision?`<div class="txt">${esc(k.policy.vision)}</div>`:'<span style="color:var(--sub)">未設定です</span>'}<p class="note">配当方針：${esc(DIVP[k.policy.div]||'-')}${k.policy.div==='perf'?'（配当性向の目標 '+f(k.policy.payout,0)+'%）':''}</p></div></div>
