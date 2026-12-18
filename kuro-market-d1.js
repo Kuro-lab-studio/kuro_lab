@@ -2178,6 +2178,47 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       source: "cloudflare-d1"
     }, 200, origin);
   }
+  if (body.action === "retire") {
+    const quantity = Math.floor(Number(body.quantity));
+    const corp = current.corp?.[symbol];
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || !corp ||
+        quantity > Math.max(0, Math.floor(Number(corp.treasury) || 0)) ||
+        quantity >= Number(company.sh || 0)) {
+      throw Object.assign(new Error("消却株数は自己株式の保有数以内で、発行済株式数を1株以上残してください。"), { status: 400 });
+    }
+    const accounts = await marketAccountAll(db);
+    const heldShares = accounts.reduce((total, row) =>
+      total + Math.max(0, Math.floor(Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0)), 0);
+    if (Number(company.sh) - quantity < heldShares) {
+      throw Object.assign(new Error("消却後の発行済株式数がユーザーの保有株式数を下回ります。"), { status: 409 });
+    }
+    const previousTreasury = Math.floor(Number(corp.treasury) || 0);
+    const previousShares = Math.floor(Number(company.sh) || 0);
+    company.sh = previousShares - quantity;
+    corp.treasury = previousTreasury - quantity;
+    corp.log = Array.isArray(corp.log) ? corp.log : [];
+    corp.log.unshift({
+      t: new Date().toLocaleString("ja-JP"),
+      a: "自己株式を消却：" + quantity.toLocaleString("ja-JP") + "株"
+    });
+    corp.log = corp.log.slice(0, 200);
+    const now = new Date().toISOString();
+    const update = await db.prepare(
+      "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+    ).bind(JSON.stringify(current), now, auth.user.id, Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)).run();
+    if (Number(update?.meta?.changes || 0) !== 1) {
+      throw Object.assign(new Error("会社データが同時に更新されました。再読み込みしてからやり直してください。"), { status: 409 });
+    }
+    await adminAudit(db, auth.user.id, "company_treasury_shares_retired", null, {
+      symbol, quantity, previousTreasury, remainingTreasury: corp.treasury,
+      previousShares, remainingShares: company.sh
+    });
+    return json({
+      ok: true, retired: quantity,
+      ...sharedStateForClient(await getSharedRow(db)),
+      source: "cloudflare-d1"
+    }, 200, origin);
+  }
   if (body.action === "issue") {
     const issue = applyCompanyShareIssue(current, symbol, body.quantity, body.price);
     const now = new Date().toISOString();
