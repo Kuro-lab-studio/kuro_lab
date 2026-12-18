@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>マイワーク | KURO MARKET</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#141a24;--sub:#667085;--line:#e1e5ec;--brand:#12374a;--gold:#b5862a;--ok:#168357;--warn:#9b5c12;--bad:#c73c49;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1219;--panel:#151c26;--ink:#e8edf4;--sub:#8c98aa;--line:#26303f;--brand:#0c2a38;--gold:#d9a94a;--ok:#3cc68a;--warn:#e6a94e;--bad:#ff6877;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "IBM Plex Sans JP",system-ui,sans-serif}
+header{background:var(--brand);color:#fff}
+.bar{max-width:1100px;margin:auto;padding:12px 18px;display:flex;align-items:center;gap:14px}
+.logo{font-weight:700;font-size:18px;letter-spacing:.04em}.logo b{color:var(--gold)}
+.bar-title{font-size:13px;color:#ffffffc9;border-left:1px solid #ffffff44;padding-left:14px}
+.back{margin-left:auto;color:#fff;text-decoration:none;border:1px solid #ffffff55;padding:7px 12px;border-radius:3px;font-size:12px}
+main{max-width:1100px;margin:0 auto;padding:24px 18px 60px}
+h1{font-size:27px;line-height:1.35;margin:0 0 6px;font-weight:700}
+.lead{color:var(--sub);margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:5px;min-width:0}
+.card h2{font-size:14px;margin:0;padding:13px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.body{padding:16px}
+.kpi small{color:var(--sub);display:block}.kpi .big{font:500 26px/1.25 "IBM Plex Mono",monospace;margin:5px 0}.kpi .unit{font:12px "IBM Plex Sans JP",sans-serif;color:var(--sub);margin-left:5px}
+.list{display:grid;gap:12px;padding:14px}
+.job,.offer{border:1px solid var(--line);border-radius:4px;padding:15px;min-width:0}
+.job-head,.offer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.company{font-size:16px;font-weight:700}.meta{font-size:12px;color:var(--sub);margin-top:3px}
+.role{font-size:12px;border:1px solid var(--line);padding:3px 8px;border-radius:2px;white-space:nowrap}
+.detail{display:flex;gap:22px;flex-wrap:wrap;margin:14px 0 4px}
+.detail div{min-width:120px}.detail small{display:block;font-size:11px;color:var(--sub)}.detail strong{display:block;font:500 17px "IBM Plex Mono",monospace;margin-top:2px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.btn{border:0;background:var(--brand);color:#fff;padding:8px 14px;border-radius:3px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.btn.ok{background:var(--ok)}.btn.bad{background:var(--bad)}.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:560px}
+th,td{padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{font-size:11px;color:var(--sub);font-weight:500;background:var(--bg)}
+.empty{padding:28px 14px;text-align:center;color:var(--sub)}
+.note{font-size:12px;color:var(--sub);margin:10px 0 0}
+.status{font-size:12px;color:var(--sub);min-height:22px;margin:10px 0}
+.login{max-width:480px;margin:15vh auto;padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:5px}
+@media(max-width:700px){main{padding:20px 12px 42px}.grid{grid-template-columns:1fr;gap:9px}.bar{padding:10px 12px;gap:9px}.bar-title{font-size:11px;padding-left:9px}.back{padding:6px 9px}h1{font-size:23px}}
+</style>
+</head>
+<body>
+<header><div class="bar"><div class="logo">KURO <b>MARKET</b></div><div class="bar-title">MY WORK</div><a class="back" href="/market/">市場へ戻る</a></div></header>
+<main>
+<section>
+<h1>マイワーク</h1>
+<p class="lead">採用オファーの確認、在籍企業、給与支給履歴を管理します。</p>
+<div id="summary" class="grid">
+<div class="card kpi body"><small>在籍企業</small><div class="big">—</div><small>ログイン後に表示</small></div>
+<div class="card kpi body"><small>未回答オファー</small><div class="big">—</div><small>採用通知</small></div>
+<div class="card kpi body"><small>給与受取履歴</small><div class="big">—</div><small>支給済みの記録</small></div>
+</div>
+</section>
+<section class="card"><h2>採用オファー <span id="inviteCount" class="meta"></span></h2><div id="invites" class="list"><div class="empty">読み込み中です。</div></div></section>
+<section class="card" style="margin-top:16px"><h2>在籍企業</h2><div id="jobs" class="list"><div class="empty">読み込み中です。</div></div></section>
+<section class="card" style="margin-top:16px"><h2>給与支給履歴 <span class="meta">直近60件</span></h2><div class="table-wrap"><table><thead><tr><th>支給日時</th><th>企業</th><th>役職</th><th>金額</th></tr></thead><tbody id="payroll"><tr><td colspan="4" class="empty">読み込み中です。</td></tr></tbody></table></div></section>
+<p class="note">給与は企業が設定した周期で自動支給されます。企業の資金が不足している場合は支給されず、資金が補充された後に再試行されます。ここでは在籍情報の確認、オファーの承認・辞退、退職申請ができます。</p>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+</main>
+<script>
+(function(){
+"use strict";
+const SUPABASE_URL="https://cprvpphlfpmiegjiutjn.supabase.co";
+const PUBLISHABLE_KEY="sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
+let authDb=null,accessToken="";
+let state={employees:[],invites:[],payroll:[]};
+const $=id=>document.getElementById(id);
+const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const money=value=>Number(value||0).toLocaleString("ja-JP",{minimumFractionDigits:2,maximumFractionDigits:2});
+const date=value=>Number(value)>0?new Date(Number(value)).toLocaleString("ja-JP"):"—";
+function message(value,error){$("status").textContent=value||"";$("status").style.color=error?"var(--bad)":"var(--sub)"}
+async function cloudflareFetch(input,init){
+ const request=new Request(input,init||{}),target=new URL(request.url);
+ if(target.origin!==SUPABASE_URL)return fetch(request);
+ const bodyBuffer=["GET","HEAD"].includes(request.method)?new ArrayBuffer(0):await request.clone().arrayBuffer();
+ const bytes=new Uint8Array(bodyBuffer);let binary="";
+ for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+ const headers=Object.fromEntries(request.headers.entries());
+ const response=await fetch("/api/cloudflare-relay",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:target.pathname+target.search,method:request.method,headers,bodyBase64:bytes.length?btoa(binary):"",clientId:"market-my-work"})});
+ const result=await response.json().catch(()=>null);
+ if(!response.ok||!result||typeof result.status!=="number")throw new Error(result?.error||"アカウント認証に失敗しました。");
+ let body=result.bodyText??"";
+ if(result.isBinary&&result.bodyBase64){const raw=atob(result.bodyBase64),out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);body=out}
+ return new Response([204,205,304].includes(result.status)?null:body,{status:result.status,headers:result.headers||{}});
+}
+async function api(method,payload){
+ if(!accessToken)throw new Error("ログイン状態を確認できません。");
+ const response=await fetch("/api/kuro-market/work",{method,credentials:"same-origin",cache:"no-store",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json",...(method==="POST"?{"Content-Type":"application/json"}:{})},...(method==="POST"?{body:JSON.stringify(payload||{})}:{})});
+ const result=await response.json().catch(()=>null);
+ if(!response.ok||!result?.ok)throw new Error(result?.error||"マイワークAPIに接続できませんでした。");
+ return result;
+}
+function render(){
+ const employees=state.employees||[],invites=state.invites||[],payroll=state.payroll||[];
+ $("summary").innerHTML='<div class="card kpi body"><small>在籍企業</small><div class="big">'+employees.length+'<span class="unit">社</span></div><small>現在在籍中</small></div><div class="card kpi body"><small>未回答オファー</small><div class="big">'+invites.length+'<span class="unit">件</span></div><small>承認・辞退できます</small></div><div class="card kpi body"><small>給与受取履歴</small><div class="big">'+payroll.length+'<span class="unit">件</span></div><small>直近60件</small></div>';
+ $("inviteCount").textContent=invites.length+"件";
+ $("invites").innerHTML=invites.length?invites.map(x=>'<article class="offer"><div class="offer-head"><div><div class="company">'+esc(x.company_name||x.company_symbol)+'</div><div class="meta">'+esc(x.company_symbol)+' ・ 採用オファー</div></div><span class="role">'+esc(x.role||"一般社員")+'</span></div><div class="detail"><div><small>提示給与</small><strong>'+money(x.salary)+' KCO</strong></div><div><small>支給周期</small><strong>'+(x.pay_frequency==="weekly"?"毎週":"毎月")+'</strong></div><div><small>送信日</small><strong style="font-size:13px">'+esc(x.created_at?new Date(x.created_at).toLocaleDateString("ja-JP"):"—")+'</strong></div></div><div class="actions"><button class="btn ok" data-action="accept" data-id="'+esc(x.id)+'">承認して入社</button><button class="btn ghost" data-action="decline" data-id="'+esc(x.id)+'">辞退</button></div></article>').join(""):'<div class="empty">現在、採用オファーはありません。</div>';
+ $("jobs").innerHTML=employees.length?employees.map(x=>'<article class="job"><div class="job-head"><div><div class="company">'+esc(x.company_name||x.company_symbol)+'</div><div class="meta">'+esc(x.company_symbol)+' ・ 入社 '+esc(x.hired_at?new Date(x.hired_at).toLocaleDateString("ja-JP"):"—")+'</div></div><span class="role">'+esc(x.role||"一般社員")+'</span></div><div class="detail"><div><small>給与</small><strong>'+money(x.salary)+' KCO</strong></div><div><small>支給周期</small><strong>'+(x.pay_frequency==="weekly"?"毎週":"毎月")+'</strong></div><div><small>次回支給予定</small><strong style="font-size:13px">'+esc(date(x.next_pay_at))+'</strong></div></div><div class="actions"><button class="btn bad" data-action="resign" data-id="'+esc(x.id)+'">退職を申請</button></div></article>').join(""):'<div class="empty">在籍している企業はありません。採用オファーが届くとここに表示されます。</div>';
+ $("payroll").innerHTML=payroll.length?payroll.map(x=>'<tr><td>'+esc(date(Date.parse(x.paid_at)))+'</td><td>'+esc(x.company_name||x.company_symbol)+'</td><td>'+esc(x.role||"—")+'</td><td><b>'+money(x.amount)+' KCO</b></td></tr>').join(""):'<tr><td colspan="4" class="empty">給与支給履歴はありません。</td></tr>';
+}
+async function refresh(){const result=await api("GET");state={employees:result.employees||[],invites:result.invites||[],payroll:result.payroll||[]};render()}
+$("invites").addEventListener("click",async event=>{const button=event.target.closest("button[data-action]");if(!button)return;const action=button.dataset.action,id=button.dataset.id;if(!id)return;const label=action==="accept"?"この採用オファーを承認して入社しますか？":"この採用オファーを辞退しますか？";if(!confirm(label))return;button.disabled=true;try{await api("POST",{action,inviteId:id});message(action==="accept"?"入社しました。":"オファーを辞退しました。");await refresh()}catch(error){message(error.message,true);button.disabled=false}});
+$("jobs").addEventListener("click",async event=>{const button=event.target.closest("button[data-action='resign']");if(!button)return;const id=button.dataset.id;if(!id||!confirm("この企業から退職しますか？給与支給は停止されます。"))return;button.disabled=true;try{await api("POST",{action:"resign",employeeId:id});message("退職処理が完了しました。");await refresh()}catch(error){message(error.message,true);button.disabled=false}});
+async function initialize(){
+ try{
+  if(!window.supabase)throw new Error("認証モジュールを読み込めませんでした。");
+  authDb=window.supabase.createClient(SUPABASE_URL,PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},global:{fetch:cloudflareFetch}});
+  const result=await authDb.auth.getSession();
+  if(result.error)throw result.error;
+  const session=result.data?.session;
+  if(!session){location.replace("/?auth=1&next="+encodeURIComponent(location.pathname+location.search));return}
+  accessToken=session.access_token;
+  authDb.auth.onAuthStateChange((_event,nextSession)=>{if(nextSession?.access_token)accessToken=nextSession.access_token});
+  await refresh();
+ }catch(error){message(error?.message||"ログイン情報を読み込めませんでした。",true);$("invites").innerHTML='<div class="empty">マイワークを読み込めませんでした。</div>';$("jobs").innerHTML='<div class="empty">ページを再読み込みしてください。</div>'}
+}
+initialize();
+})();
+</script>
+</body>
+</html>
