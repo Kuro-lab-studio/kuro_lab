@@ -1084,7 +1084,7 @@ async function loadFinPreview(){
    ' ／ 営業サイクル '+f(preview.cycleCount||0,0)+'回 ／ ショップ販売 '+f(preview.shopSales||0,0)+'件';
   status.textContent=(preview.complete?'自動集計完了。':'自動集計未完了：')+
    (preview.reason||detail)+(preview.complete?' '+detail:'');
-  button.disabled=preview.complete!==true;
+  button.disabled=preview.complete!==true || !edit;
  }catch(error){
   if(sequence!==finPreviewSequence)return;
   status.textContent=error?.message||'営業実績の集計に失敗しました。';
