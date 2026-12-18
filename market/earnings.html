@@ -108,7 +108,7 @@ function getSnapshot(company){
   ?business.performanceHistory:business.performanceHistoryCleared===true?[]:business.lastCycleAt?[{at:business.lastCycleAt,revenue:business.lastRevenue,expenses:business.lastExpenses,profit:business.lastProfit,sales:business.lastSales,newCustomers:business.lastNewCustomers,activeCustomers:business.activeCustomers}]:[];
  const aiHistory=Array.isArray(ai.performanceHistory)&&ai.performanceHistory.length
   ?ai.performanceHistory:ai.performanceHistoryCleared===true?[]:ai.lastDecisionAt?[{at:ai.lastDecisionAt,revenue:ai.lastRevenue,expenses:ai.lastExpenses,profit:ai.lastProfit}]:[];
- let source="決算記録",revenue=last?num(last.rev):null,expenses=last?num(last.expenses):null,profit=last?num(last.net??last.op):null,sales=last?num(last.sales):null,customers=last?num(last.customers):null,updatedAt=last?.createdAt||null;
+ let source=last?(last.verified===true?"検証済み決算":"企業申告（未検証）"):"決算記録",revenue=last?num(last.rev):null,expenses=last?num(last.expenses):null,profit=last?num(last.net??last.op):null,sales=last?num(last.sales):null,customers=last?num(last.customers):null,updatedAt=last?.createdAt||null;
  if(hasBusinessCycle){
   source="NPC市場の営業実績";
   revenue=num(business.lastRevenue);expenses=num(business.lastExpenses);profit=num(business.lastProfit);sales=num(business.lastSales);customers=num(business.activeCustomers);updatedAt=business.lastCycleAt||updatedAt;
@@ -233,7 +233,7 @@ function renderHistory(records){
  if(!records.length)return '<div class="empty">決算履歴はまだ登録されていません。営業サイクルや決算登録後にここへ表示されます。</div>';
  return '<div class="table-wrap"><table><thead><tr><th>期間・記録</th><th>売上高</th><th>費用</th><th>利益</th><th>販売・契約</th><th>顧客数</th><th>区分</th></tr></thead><tbody>'+
   records.slice(0,20).map(row=>{
-   const label=row.source==="npc-market"?"NPC営業":row.source==="ai-management"?"AI経営":"企業決算";
+   const label=row.source==="npc-market"?"NPC営業":row.source==="ai-management"?"AI経営":row.verified===true?"検証済み決算":"企業申告・未検証";
    return '<tr><td>'+esc(row.q||dateText(row.createdAt))+'</td><td>'+money(row.rev)+'</td><td>'+money(row.expenses)+'</td><td class="'+tone(row.net??row.op)+'">'+money(row.net??row.op)+'</td><td>'+fmt(row.sales)+'</td><td>'+fmt(row.customers)+'</td><td><span class="tag">'+label+'</span></td></tr>';
   }).join("")+'</tbody></table></div>';
 }
@@ -254,10 +254,10 @@ function renderDetail(){
    '<div class="kpi"><small>顧客・契約数</small><strong>'+fmt(snap.customers)+'</strong><em>直近の有効顧客</em></div>'+
    '<div class="kpi"><small>会社資金</small><strong>'+money(cash)+'</strong><em>企業会計データ</em></div>'+
    '<div class="kpi"><small>負債</small><strong>'+money(debt)+'</strong><em>企業会計データ</em></div>'+
-   '<div class="kpi"><small>保存済み決算数</small><strong>'+fmt(recordCount)+'</strong><em>最大40件の保存枠</em></div>'+
+   '<div class="kpi"><small>企業申告の保存数</small><strong>'+fmt(recordCount)+'</strong><em>未検証の申告履歴</em></div>'+
   '</div>'+
   '<section class="section"><h3>業績グラフ</h3><p class="section-note">決算・NPC営業・AI経営を別々の時系列として表示します。売上高と利益はそれぞれ独立した縦軸で描画し、異なる記録元の数値は混ぜません。</p>'+
-   (history.length?'<div class="trend-source"><div class="trend-source-head"><strong>企業決算</strong><span>登録済み決算履歴</span></div>'+historyChart(history)+'</div>':'')+
+   (history.length?'<div class="trend-source"><div class="trend-source-head"><strong>企業申告・未検証</strong><span>企業が登録した参考情報。検証済み決算とは区別して表示</span></div>'+historyChart(history)+'</div>':'')+
    (snap.operatingHistory.length?'<div class="trend-source"><div class="trend-source-head"><strong>NPC市場の営業実績</strong><span>15分ごとの営業サイクル · 最大40件</span></div>'+operatingHistoryChart(snap.operatingHistory,true)+'</div>':'')+
    (snap.aiHistory.length?'<div class="trend-source"><div class="trend-source-head"><strong>AI経営の実績</strong><span>経営判断ごとの記録 · 最大40件</span></div>'+operatingHistoryChart(snap.aiHistory,false)+'</div>':'')+
    (!history.length&&!snap.operatingHistory.length&&!snap.aiHistory.length?'<div class="trend-empty">グラフに表示できる業績記録はまだありません。決算登録または営業サイクルの記録後に表示されます。</div>':'')+
