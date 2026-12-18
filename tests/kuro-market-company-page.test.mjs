@@ -301,7 +301,7 @@ test("company earnings statements are server-created, explicitly unverified, and
   }, "AB", "2026-12-18T00:00:00.000Z"), /40件/);
 });
 
-test("company earnings registration uses the dedicated API and does not publish or delete financial records", () => {
+test("company earnings registration uses the dedicated API, auto-calculates amounts, and preserves append-only records", () => {
   const start = html.indexOf("function addFin()");
   const end = html.indexOf("function postIr()", start + 1);
   assert.notEqual(start, -1);
@@ -310,16 +310,26 @@ test("company earnings registration uses the dedicated API and does not publish 
   assert.match(source, /action:'earnings_register'/);
   assert.match(source, /periodType,periodKind,periodStart,periodEnd/);
   assert.match(source, /correctionOf/);
-  assert.doesNotMatch(source, /k\.fin\.(?:unshift|splice)|s\.news\.unshift/);
-  assert.doesNotMatch(html, /function delFin\(/);
-  assert.match(html, /verified===true&&x\?\.source==='verified-ledger'/);
+  assert.doesNotMatch(source, /k\\.fin\\.(?:unshift|splice)|s\\.news\\.unshift/);
+  const registerStart = source.indexOf("action:'earnings_register'");
+  const registerEnd = source.indexOf("});", registerStart);
+  assert.doesNotMatch(source.slice(registerStart, registerEnd), /\\b(revenue|operatingProfit|netProfit)\\s*:/);
+  assert.doesNotMatch(html, /function delFin\\(/);
+  assert.match(html, /verified===true&&x\\?\\.source==='verified-ledger'/);
   assert.match(html, /企業申告・未検証/);
   assert.match(html, /id="f_period_type"/);
-  assert.match(html, /id="f_start"/);
-  assert.match(html, /id="f_end"/);
+  assert.match(html, /id="f_start" type="date"/);
+  assert.match(html, /id="f_end" type="date"/);
+  assert.doesNotMatch(html, /id="f_start"[^>]*readonly/i);
+  assert.match(html, /updateFinPeriodControls\\(&quot;start&quot;\\)/);
+  assert.match(html, /id="f_preview_status"/);
+  assert.match(html, /action:'earnings_preview'/);
   assert.match(html, /id="f_kind"/);
-  assert.match(html, /function updateFinPeriodControls\(/);
+  assert.match(html, /function updateFinPeriodControls\\(/);
   assert.match(html, /同じ期間の決算が登録済みです/);
+  assert.doesNotMatch(html, /id="f_[ron]"/);
+  assert.match(worker, /body\\.action === "earnings_preview"/);
+  assert.match(worker, /calculateCompanyEarningsFromLedger/);
 });
 
 test("market page inline JavaScript parses and lists issued shares and market capitalization", () => {
