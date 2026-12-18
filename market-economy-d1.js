@@ -598,11 +598,19 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
       business.offers = (Array.isArray(business.offers) ? business.offers : [])
         .map(offer => processedOffers.get(offer.id) || offer);
       business.cycleCount = Math.max(0, Math.floor(num(business.cycleCount))) + 1;
-      business.lastCycleAt = now;
-      business.performanceHistory = appendMarketPerformanceHistory(business.performanceHistory, {
+      const previousPerformanceHistory = Array.isArray(business.performanceHistory)
+        ? business.performanceHistory
+        : business.lastCycleAt ? [{
+            at: business.lastCycleAt, revenue: business.lastRevenue,
+            expenses: business.lastExpenses, profit: business.lastProfit,
+            sales: business.lastSales, newCustomers: business.lastNewCustomers,
+            activeCustomers: business.activeCustomers
+          }] : [];
+      business.performanceHistory = appendMarketPerformanceHistory(previousPerformanceHistory, {
         at: now, revenue: result.revenue, expenses: result.expenses, profit: result.netProfit,
         sales: result.sales, newCustomers: result.newCustomers, activeCustomers: result.activeCustomers
       });
+      business.lastCycleAt = now;
       business.lastRevenue = result.revenue;
       business.lastExpenses = result.expenses;
       business.lastProfit = result.netProfit;
