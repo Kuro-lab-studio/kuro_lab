@@ -2185,12 +2185,18 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const submitted = normalizeMarketState(body.state);
     const next = mergeCompanyScopedState(submitted, current, symbol);
     validateCompanyState(next, current, symbol);
-    const holdings = await marketAccountAll(db);
-    const heldShares = holdings.reduce((total, row) => total + Number(parseJson(row.holdings_json, {})?.[symbol]?.q || 0), 0);
     const previousShares = Number(current.cos.find(item => item.s === symbol)?.sh || 0);
     const updatedShares = Number(next.cos.find(item => item.s === symbol)?.sh || 0);
-    if (!equalValue(previousShares, updatedShares) && updatedShares < heldShares) {
-      throw Object.assign(new Error("発行済株式数をユーザーの保有株式数より少なくすることはできません。"), { status: 409 });
+    // Product, policy, and profile edits do not change share ownership.
+    // Avoid decrypting and scanning every market account unless the issued-share
+    // count is actually being reduced; this keeps ordinary company saves cheap.
+    if (!equalValue(previousShares, updatedShares) && updatedShares < previousShares) {
+      const holdings = await marketAccountAll(db);
+      const heldShares = holdings.reduce((total, row) =>
+        total + Number(parseJson(row.holdings_json, {})?.[symbol]?.q || 0), 0);
+      if (updatedShares < heldShares) {
+        throw Object.assign(new Error("発行済株式数をユーザーの保有株式数より少なくすることはできません。"), { status: 409 });
+      }
     }
     const update = await db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
