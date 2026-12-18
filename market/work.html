@@ -85,7 +85,7 @@ async function cloudflareFetch(input,init){
  const bytes=new Uint8Array(bodyBuffer);let binary="";
  for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
  const headers=Object.fromEntries(request.headers.entries());
- const response=await fetch("/api/cloudflare-relay",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:target.pathname+target.search,method:request.method,headers,bodyBase64:bytes.length?btoa(binary):"",clientId:"market-my-work"})});
+ const response=await fetch("/api/cloudflare-relay",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:target.pathname+target.search,method:request.method,headers,bodyBase64:bytes.length?btoa(binary):"",clientId:"admin-console"})});
  const result=await response.json().catch(()=>null);
  if(!response.ok||!result||typeof result.status!=="number")throw new Error(result?.error||"アカウント認証に失敗しました。");
  let body=result.bodyText??"";
