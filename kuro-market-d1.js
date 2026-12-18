@@ -1958,6 +1958,12 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
       signed: useSignedUpload,
       message: providerError
     });
+    if (!useSignedUpload && response.status === 400 && /upload preset not found/i.test(providerError)) {
+      throw Object.assign(
+        new Error("CloudinaryのUnsigned Upload Presetが見つかりません。Cloudflare Worker「kuro-lab」のCLOUDINARY_UPLOAD_PRESETを有効なプリセット名に修正するか、CLOUDINARY_API_KEYとCLOUDINARY_API_SECRETをWorker Secretsに登録してください。"),
+        { status: 503 }
+      );
+    }
     throw Object.assign(
       new Error("Cloudinaryへの画像保存に失敗しました（HTTP " + response.status + "）: " + providerError),
       { status: 502 }
