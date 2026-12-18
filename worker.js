@@ -6,6 +6,7 @@ import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1SecurityGate } from "./kuro-security-d1.js";
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
 import { handleKuroMarketRequest, handleKuroMarketScheduledNews, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration } from "./kuro-market-d1.js";
+import { handleKuroMarketShopRequest } from "./kuro-market-shop.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots, getKuroMarketRandomBotSchedule } from "./market-bots-d1.js";
@@ -5901,6 +5902,10 @@ export default {
         console.error("KURO D1 admin check failed", error?.message || error);
         return json({ error: "管理者権限を確認できませんでした。" }, 503);
       }
+    }
+
+    if (url.pathname === "/api/kuro-market/shop") {
+      return await handleKuroMarketShopRequest(request, env);
     }
 
     if (url.pathname === "/api/kuro-market/company-auth") {
