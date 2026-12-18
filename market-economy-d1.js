@@ -478,26 +478,59 @@ function safePriceMove(company, profit, revenue, expenses) {
   return { before: current, after: next, percent: current > 0 ? (next / current - 1) * 100 : 0 };
 }
 
+function automatedFinancialRecordType(record) {
+  const source = String(record?.source || "");
+  const label = String(record?.q ?? record?.title ?? "").trim();
+  if (source === "npc-market" || label.startsWith("NPC市場決算")) return "npcMarket";
+  if (source === "ai-management" || label.startsWith("AI経営シミュレーション")) return "aiManagement";
+  return null;
+}
+
 export function removeAutomatedFinancialRecords(state) {
   const corpMap = state?.corp && typeof state.corp === "object" && !Array.isArray(state.corp)
     ? state.corp : {};
-  const removed = { npcMarket: 0, aiManagement: 0, total: 0 };
+  const removed = {
+    npcMarket: 0, aiManagement: 0, total: 0,
+    npcPerformanceHistory: 0, aiPerformanceHistory: 0, performanceHistoryTotal: 0
+  };
   for (const [symbol, corp] of Object.entries(corpMap)) {
     if (symbol === ECONOMY_META_KEY || !corp || typeof corp !== "object" || Array.isArray(corp)) continue;
-    if (!Array.isArray(corp.fin) || corp.fin.length === 0) continue;
-    const kept = [];
-    for (const record of corp.fin) {
-      if (record?.source === "npc-market") {
-        removed.npcMarket += 1;
-        removed.total += 1;
-      } else if (record?.source === "ai-management") {
-        removed.aiManagement += 1;
-        removed.total += 1;
-      } else {
-        kept.push(record);
+    if (Array.isArray(corp.fin) && corp.fin.length) {
+      const kept = [];
+      for (const record of corp.fin) {
+        const type = automatedFinancialRecordType(record);
+        if (type === "npcMarket") {
+          removed.npcMarket += 1;
+          removed.total += 1;
+        } else if (type === "aiManagement") {
+          removed.aiManagement += 1;
+          removed.total += 1;
+        } else {
+          kept.push(record);
+        }
       }
+      if (kept.length !== corp.fin.length) corp.fin = kept;
     }
-    if (kept.length !== corp.fin.length) corp.fin = kept;
+
+    const business = corp.business && typeof corp.business === "object" && !Array.isArray(corp.business)
+      ? corp.business : null;
+    if (business) {
+      const history = Array.isArray(business.performanceHistory) ? business.performanceHistory : [];
+      removed.npcPerformanceHistory += history.length;
+      removed.performanceHistoryTotal += history.length;
+      business.performanceHistory = [];
+      business.performanceHistoryCleared = true;
+    }
+
+    const ai = corp.aiManagement && typeof corp.aiManagement === "object" && !Array.isArray(corp.aiManagement)
+      ? corp.aiManagement : null;
+    if (ai) {
+      const history = Array.isArray(ai.performanceHistory) ? ai.performanceHistory : [];
+      removed.aiPerformanceHistory += history.length;
+      removed.performanceHistoryTotal += history.length;
+      ai.performanceHistory = [];
+      ai.performanceHistoryCleared = true;
+    }
   }
   return removed;
 }
@@ -517,16 +550,20 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
     let metadata = state.corp[ECONOMY_META_KEY] && typeof state.corp[ECONOMY_META_KEY] === "object"
       ? state.corp[ECONOMY_META_KEY] : {};
 
-    // One-time production cleanup: remove only records known to have been generated
-    // automatically. Manually entered/legacy untagged financial statements are preserved.
-    let financialCleanup = { npcMarket: 0, aiManagement: 0, total: 0, alreadyDone: true };
-    if (!metadata.automatedFinancialCleanupAt) {
+    // One-time V2 cleanup: remove old generated statement rows and historical
+    // NPC/AI performance series while keeping latest company state and manual statements.
+    let financialCleanup = {
+      npcMarket: 0, aiManagement: 0, total: 0,
+      npcPerformanceHistory: 0, aiPerformanceHistory: 0, performanceHistoryTotal: 0,
+      alreadyDone: true
+    };
+    if (!metadata.automatedFinancialCleanupV2At) {
       financialCleanup = removeAutomatedFinancialRecords(state);
       financialCleanup.alreadyDone = false;
       metadata = {
         ...metadata,
-        automatedFinancialCleanupAt: now,
-        automatedFinancialCleanupRemoved: { ...financialCleanup }
+        automatedFinancialCleanupV2At: now,
+        automatedFinancialCleanupV2Removed: { ...financialCleanup }
       };
       state.corp[ECONOMY_META_KEY] = metadata;
       const cleanupSaved = await db.prepare(
@@ -538,11 +575,14 @@ export async function handleKuroMarketScheduledEconomy(env, options = {}) {
       sharedVersion += 1;
       sharedConfigVersion += 1;
     } else {
-      const previous = metadata.automatedFinancialCleanupRemoved || {};
+      const previous = metadata.automatedFinancialCleanupV2Removed || {};
       financialCleanup = {
         npcMarket: num(previous.npcMarket),
         aiManagement: num(previous.aiManagement),
         total: num(previous.total),
+        npcPerformanceHistory: num(previous.npcPerformanceHistory),
+        aiPerformanceHistory: num(previous.aiPerformanceHistory),
+        performanceHistoryTotal: num(previous.performanceHistoryTotal),
         alreadyDone: true
       };
     }
