@@ -1663,9 +1663,14 @@ function createCompanyEarningsStatement(corp, body, symbol, now = new Date().toI
     const months = { "1month": 1, "3months": 3, "6months": 6, "1year": 12 }[type];
     return months ? shiftMonths(end, months) : null;
   };
-  const revenue = Number(body?.revenue);
-  const operatingProfit = Number(body?.operatingProfit);
-  const netProfit = Number(body?.netProfit);
+  const readAmount = key => {
+    const raw = body?.[key];
+    if (raw === null || raw === undefined || String(raw).trim() === "") return NaN;
+    return Number(raw);
+  };
+  const revenue = readAmount("revenue");
+  const operatingProfit = readAmount("operatingProfit");
+  const netProfit = readAmount("netProfit");
   const startDate = parseDate(periodStart);
   const endDate = parseDate(periodEnd);
   const jstToday = new Date(new Date(now).getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
