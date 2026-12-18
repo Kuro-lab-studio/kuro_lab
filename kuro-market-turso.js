@@ -26,7 +26,6 @@ async function runTursoPipeline(url, token, requests) {
 }
 let cachedPublicSnapshot = null;
 let cachedPublicSnapshotAt = 0;
-let publicSnapshotInflight = null;
 
 function hranaCellText(value) {
   if (typeof value === "string") return value;
@@ -49,37 +48,33 @@ export async function readKuroMarketPublicSnapshot(env, options = {}) {
   if (!force && cachedPublicSnapshot && now - cachedPublicSnapshotAt < 2000) {
     return cachedPublicSnapshot;
   }
-  if (!force && publicSnapshotInflight) return publicSnapshotInflight;
 
-  publicSnapshotInflight = (async () => {
-    const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
-    const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
-    if (!url || !token) throw new Error("Turso private connection is unavailable");
-    const results = await runTursoPipeline(url, token, [{
-      type: "execute",
-      stmt: {
-        sql: "SELECT payload FROM market_public_snapshot WHERE id = 1 LIMIT 1",
-        want_rows: true
-      }
-    }]);
-    const executed = results.find(item => item?.type === "ok" && item.response?.type === "execute");
-    const serialized = hranaCellText(executed?.response?.result?.rows?.[0]?.[0]);
-    if (!serialized) return null;
-    const snapshot = JSON.parse(serialized);
-    if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) return null;
-    // Concurrent forced reads may complete out of order; retain the newest revision.
-    if (!cachedPublicSnapshot || Number(snapshot.version || 0) >= Number(cachedPublicSnapshot.version || 0)) {
-      cachedPublicSnapshot = snapshot;
-      cachedPublicSnapshotAt = Date.now();
+  // Do not keep or share an in-flight Promise at module scope. Workers may reuse
+  // an isolate across requests, but a Promise created by one request cannot be
+  // awaited by a later request after its originating request has ended.
+  // Cache only the resolved snapshot value; concurrent cache misses perform
+  // independent, request-scoped reads.
+  const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
+  const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
+  if (!url || !token) throw new Error("Turso private connection is unavailable");
+  const results = await runTursoPipeline(url, token, [{
+    type: "execute",
+    stmt: {
+      sql: "SELECT payload FROM market_public_snapshot WHERE id = 1 LIMIT 1",
+      want_rows: true
     }
-    return cachedPublicSnapshot;
-  })();
-
-  try {
-    return await publicSnapshotInflight;
-  } finally {
-    publicSnapshotInflight = null;
+  }]);
+  const executed = results.find(item => item?.type === "ok" && item.response?.type === "execute");
+  const serialized = hranaCellText(executed?.response?.result?.rows?.[0]?.[0]);
+  if (!serialized) return null;
+  const snapshot = JSON.parse(serialized);
+  if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) return null;
+  // Concurrent reads may complete out of order; retain the newest revision.
+  if (!cachedPublicSnapshot || Number(snapshot.version || 0) >= Number(cachedPublicSnapshot.version || 0)) {
+    cachedPublicSnapshot = snapshot;
+    cachedPublicSnapshotAt = Date.now();
   }
+  return cachedPublicSnapshot;
 }
 export async function publishKuroMarketPublicSnapshot(env) {
   const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
