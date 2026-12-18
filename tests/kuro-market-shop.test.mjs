@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Script } from "node:vm";
+import { applyCompanyShopSale } from "../kuro-market-shop.js";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
@@ -35,4 +36,93 @@ test("shop checkout guards inventory and both account balances in one transactio
   assert.ok(api.includes("accountUpdate(db,sellerNext"));
   assert.ok(api.includes("INSERT INTO market_shop_sales"));
   assert.ok(api.includes("自分の商品は購入できません"));
+});
+
+
+test("shop page is buyer-facing and does not expose product registration or deletion", () => {
+  const html = read("market/shop.html");
+  assert.ok(html.includes('id="products"'));
+  assert.ok(html.includes('id="sales"'));
+  assert.ok(html.includes("window.buyCompanyProduct"));
+  assert.ok(html.includes('action:"buy_company"'));
+  assert.ok(!html.includes('id="productForm"'));
+  assert.ok(!html.includes('id="listingPanel"'));
+  assert.ok(!html.includes('id="mine"'));
+  assert.ok(!html.includes("商品を出品する"));
+  assert.ok(!html.includes("自分の出品"));
+  assert.ok(!html.includes("window.removeProduct"));
+  assert.ok(!html.includes("window.editProduct"));
+});
+
+test("buying a company product credits the company and increments sales totals", () => {
+  const state = {
+    cos: [{ s: "AB", n: "Example Company" }],
+    corp: {
+      AB: {
+        cash: 250,
+        log: [],
+        business: {
+          totalRevenue: 100,
+          offers: [{
+            id: "offer-1",
+            name: "Example Product",
+            price: 12.5,
+            active: true,
+            lifetimeSales: 2,
+            aiMetricsReview: { status: "completed", source: "workers_ai" }
+          }]
+        }
+      }
+    }
+  };
+
+  const sale = applyCompanyShopSale(state, "AB", "offer-1", 3, "2026-12-18T00:00:00.000Z");
+
+  assert.deepEqual(sale, {
+    symbol: "AB",
+    companyName: "Example Company",
+    productId: "offer-1",
+    productName: "Example Product",
+    unitPrice: 12.5,
+    quantity: 3,
+    total: 37.5
+  });
+  assert.equal(state.corp.AB.cash, 287.5);
+  assert.equal(state.corp.AB.business.totalRevenue, 137.5);
+  assert.equal(state.corp.AB.business.shopSales, 3);
+  assert.equal(state.corp.AB.business.shopRevenue, 37.5);
+  assert.equal(state.corp.AB.business.offers[0].lifetimeSales, 5);
+  assert.match(state.corp.AB.log[0].a, /Example Product/);
+});
+
+test("company checkout rejects AI-pending and stopped offers", () => {
+  const createState = () => ({
+    cos: [{ s: "AB", n: "Example Company" }],
+    corp: {
+      AB: {
+        cash: 10,
+        business: { offers: [{
+          id: "offer-1", name: "Example Product", price: 5, active: true,
+          aiMetricsReview: { status: "pending", source: "queue" }
+        }] }
+      }
+    }
+  });
+
+  assert.throws(() => applyCompanyShopSale(createState(), "AB", "offer-1", 1), /AI審査中/);
+  const inactive = createState();
+  inactive.corp.AB.business.offers[0].active = false;
+  inactive.corp.AB.business.offers[0].aiMetricsReview = { status: "completed" };
+  assert.throws(() => applyCompanyShopSale(inactive, "AB", "offer-1", 1), /販売停止中/);
+});
+
+test("company purchases reserve supply and atomically update buyer and company state", () => {
+  const api = read("kuro-market-shop.js");
+  assert.ok(api.includes("market_shop_company_supply"));
+  assert.ok(api.includes("sold_quantity=market_shop_company_supply.sold_quantity+excluded.sold_quantity"));
+  assert.ok(api.includes("UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1"));
+  assert.ok(api.includes("WHERE id=1 AND version=? AND config_version=?"));
+  assert.ok(api.includes("accountUpdate(db,buyerNext"));
+  assert.ok(api.includes("INSERT INTO market_shop_company_sales"));
+  assert.ok(api.includes("market_shop_tx_guard"));
 });
