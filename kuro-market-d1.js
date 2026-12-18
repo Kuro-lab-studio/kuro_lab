@@ -1911,25 +1911,31 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
     throw Object.assign(new Error("画像保存サービスの設定が完了していません（CloudinaryのCloud Nameと署名キー、またはUpload Presetが必要です）。"), { status: 503 });
   }
 
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(cloudName)) {
+    throw Object.assign(new Error("CloudinaryのCloud Name設定が正しくありません。"), { status: 503 });
+  }
   const folder = "kuro-market/company-sites/" + symbol;
+  const publicId = folder + "/company-" + symbol.toLowerCase() + "-" + asset;
   const tags = "kuro_market_company_site";
   const context = "app=kuro-market|asset=company-site-" + asset + "|symbol=" + symbol;
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-" + asset + "." + imageTypes.get(contentType));
+  form.append("public_id", publicId);
+  form.append("tags", tags);
   if (useSignedUpload) {
     const timestamp = Math.floor(Date.now() / 1000);
     const signature = await cloudinarySha1Hex(
-      "context=" + context + "&folder=" + folder + "&tags=" + tags + "&timestamp=" + timestamp + apiSecret
+      "context=" + context + "&public_id=" + publicId + "&tags=" + tags + "&timestamp=" + timestamp + apiSecret
     );
     form.append("api_key", apiKey);
     form.append("timestamp", String(timestamp));
     form.append("signature", signature);
+    form.append("context", context);
   } else {
+    // Unsigned presets may lock folder/context parameters. Match the existing
+    // market-news upload contract: upload_preset + public_id + tags only.
     form.append("upload_preset", uploadPreset);
   }
-  form.append("folder", folder);
-  form.append("tags", tags);
-  form.append("context", context);
 
   let response;
   try {
