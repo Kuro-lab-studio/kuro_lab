@@ -5905,7 +5905,12 @@ export default {
     }
 
     if (url.pathname === "/api/kuro-market/shop") {
-      return await handleKuroMarketShopRequest(request, env);
+      const response = await handleKuroMarketShopRequest(request, env);
+      if (request.method === "POST" && response.ok) {
+        const result = await response.clone().json().catch(() => null);
+        if (result?.companySale === true) queueKuroMarketPublicSnapshot(ctx, env);
+      }
+      return response;
     }
 
     if (url.pathname === "/api/kuro-market/company-auth") {
