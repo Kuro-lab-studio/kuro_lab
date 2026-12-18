@@ -79,6 +79,16 @@ test("new companies create the founder employee privately in the same guarded tr
   assert.doesNotMatch(worker.slice(listStart, listEnd), /workOwnerUserId/);
 });
 
+test("employee search includes the signed-in account", () => {
+  const start = worker.indexOf('if (body.action === "employee_search")');
+  const end = worker.indexOf('if (body.action === "employee_invite")', start);
+  assert.ok(start >= 0 && end > start);
+  const source = worker.slice(start, end);
+  assert.match(source, /const users = \(result\?\.results \|\| \[\]\)\.map\(row=>\(\{/);
+  assert.doesNotMatch(source, /filter\(row=>String\(row\.id\)!==String\(auth\.user\.id\)\)/);
+  assert.match(source, /username: String\(row\.username/);
+});
+
 test("company owner can register as an employee even when other staff already exist", () => {
   const start = worker.indexOf('if (body.action === "employee_self_register")');
   const end = worker.indexOf('if (body.action === "employee_search")', start);
