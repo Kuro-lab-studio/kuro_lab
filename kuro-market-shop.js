@@ -55,6 +55,18 @@ async function ensureSchema(db) {
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_shop_sales_buyer ON market_shop_sales(buyer_user_id,created_at DESC)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_shop_sales_seller ON market_shop_sales(seller_user_id,created_at DESC)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS market_shop_tx_guard (ok INTEGER NOT NULL CHECK(ok=1))").run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS market_shop_company_sales (
+    id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL,
+    product_id TEXT NOT NULL, product_name TEXT NOT NULL, buyer_user_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0), unit_price REAL NOT NULL,
+    total REAL NOT NULL, created_at TEXT NOT NULL
+  )`).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_market_shop_company_sales_buyer ON market_shop_company_sales(buyer_user_id,created_at DESC)").run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS market_shop_company_supply (
+    company_symbol TEXT NOT NULL, product_id TEXT NOT NULL, cycle_start TEXT NOT NULL,
+    sold_quantity INTEGER NOT NULL DEFAULT 0 CHECK(sold_quantity >= 0),
+    PRIMARY KEY(company_symbol,product_id,cycle_start)
+  )`).run();
 }
 function accountModel(row) {
   return {
@@ -96,14 +108,81 @@ function sellerName(user) {
   const meta = user?.user_metadata || {};
   return text(meta.username || meta.user_name || meta.display_name || user?.email?.split("@")[0] || "KUROユーザー", 40);
 }
-async function listProducts(db, userId) {
+async function listProducts(db) {
   const result = await db.prepare(
     "SELECT id,seller_user_id,seller_name,name,description,category,price,stock,image_url,created_at,updated_at FROM market_shop_products WHERE status='active' ORDER BY created_at DESC LIMIT 200"
   ).all();
-  const mine = userId ? await db.prepare(
-    "SELECT id,seller_user_id,seller_name,name,description,category,price,stock,image_url,status,created_at,updated_at FROM market_shop_products WHERE seller_user_id=? ORDER BY updated_at DESC LIMIT 100"
-  ).bind(userId).all() : { results: [] };
-  return { products: result.results || [], mine: mine.results || [] };
+  return { products: result.results || [] };
+}
+
+const SHOP_CYCLE_MS = 15 * 60 * 1000;
+function companyOfferSupply(offer, nowMs, shopSold = 0) {
+  const approvedUnlimited = offer?.supplyReview?.approved === true;
+  const reviewPending = offer?.aiMetricsReview?.status === "pending" ||
+    offer?.aiMetricsReview?.source === "queue";
+  const cycleMs = Math.floor(nowMs / SHOP_CYCLE_MS) * SHOP_CYCLE_MS;
+  const capacityPerHour = Math.max(0, Math.floor(Number(
+    offer?.capacityPerHour ?? (offer?.capacity !== undefined ? Number(offer.capacity) * 4 : 4000)
+  ) || 0));
+  const remainder = Math.min(0.999999, Math.max(0, Number(offer?.supplyRemainder) || 0));
+  const cycleCapacity = approvedUnlimited
+    ? Number.MAX_SAFE_INTEGER
+    : Math.floor(capacityPerHour / 4 + remainder);
+  const lastProcessed = Date.parse(String(offer?.lastProcessedAt || ""));
+  const npcSales = Number.isFinite(lastProcessed) && lastProcessed >= cycleMs
+    ? Math.max(0, Math.floor(Number(offer?.lastSales) || 0)) : 0;
+  const usedByShop = Math.max(0, Math.floor(Number(shopSold) || 0));
+  const remaining = Math.max(0, cycleCapacity - npcSales - usedByShop);
+  return {
+    cycleMs, cycleCapacity, npcSales, usedByShop, remaining,
+    reviewPending, approvedUnlimited
+  };
+}
+
+export function applyCompanyShopSale(state, symbol, offerId, quantity, timestamp = new Date().toISOString()) {
+  const company = (Array.isArray(state?.cos) ? state.cos : [])
+    .find(item => String(item?.s || "").toUpperCase() === String(symbol || "").toUpperCase());
+  const corp = state?.corp?.[symbol];
+  const offer = (Array.isArray(corp?.business?.offers) ? corp.business.offers : [])
+    .find(item => String(item?.id || "") === String(offerId || ""));
+  const count = Math.floor(Number(quantity));
+  if (!company || !corp || !offer) {
+    throw Object.assign(new Error("企業商品が見つかりません。"), { status: 404 });
+  }
+  if (offer.active === false) {
+    throw Object.assign(new Error("この商品は現在販売停止中です。"), { status: 409 });
+  }
+  if (offer.aiMetricsReview?.status === "pending" || offer.aiMetricsReview?.source === "queue") {
+    throw Object.assign(new Error("この商品はAI審査中です。審査完了後に購入できます。"), { status: 409 });
+  }
+  const unitPrice = Number(offer.price);
+  if (!Number.isSafeInteger(count) || count < 1 || count > 10000 ||
+      !Number.isFinite(unitPrice) || unitPrice <= 0 || unitPrice > 1e9) {
+    throw Object.assign(new Error("購入数量または商品価格が正しくありません。"), { status: 400 });
+  }
+  const total = Math.round(unitPrice * count * 1e8) / 1e8;
+  if (!Number.isFinite(total) || total <= 0 || total > 1e12) {
+    throw Object.assign(new Error("購入金額が正しくありません。"), { status: 400 });
+  }
+  corp.cash = Math.round(((Number(corp.cash) || 0) + total) * 1e8) / 1e8;
+  offer.lifetimeSales = Math.max(0, Math.floor(Number(offer.lifetimeSales) || 0)) + count;
+  const business = corp.business && typeof corp.business === "object"
+    ? corp.business : (corp.business = { offers: [] });
+  business.totalRevenue = Math.round(((Number(business.totalRevenue) || 0) + total) * 1e8) / 1e8;
+  business.shopSales = Math.max(0, Math.floor(Number(business.shopSales) || 0)) + count;
+  business.shopRevenue = Math.round(((Number(business.shopRevenue) || 0) + total) * 1e8) / 1e8;
+  const log = Array.isArray(corp.log) ? corp.log : (corp.log = []);
+  log.unshift({
+    t: timestamp,
+    a: "ショップ販売：" + String(offer.name || "企業商品") + " × " +
+      count.toLocaleString("ja-JP") + " ／ 売上 " + total.toLocaleString("ja-JP") + " KCO"
+  });
+  corp.log = log.slice(0, 200);
+  return {
+    symbol: String(company.s), companyName: String(company.n || company.s),
+    productId: String(offer.id), productName: String(offer.name || "企業商品"),
+    unitPrice, quantity: count, total
+  };
 }
 export async function handleKuroMarketShopRequest(request, env) {
   if (!["GET","POST"].includes(request.method)) return json({ error:"method_not_allowed" },405);
@@ -114,24 +193,46 @@ export async function handleKuroMarketShopRequest(request, env) {
     if (request.method === "GET") {
       let auth = null;
       if (request.headers.get("Authorization")) auth = await authenticate(request);
-      const data = await listProducts(db, auth?.user?.id || null);
+      const data = await listProducts(db);
       const shared = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1 LIMIT 1").first();
       const state = parse(shared?.state_json, {}), companies = Array.isArray(state.cos) ? state.cos : [];
+      const nowMs = Date.now(), cycleStart = new Date(Math.floor(nowMs / SHOP_CYCLE_MS) * SHOP_CYCLE_MS).toISOString();
+      const supplyRows = await db.prepare(
+        "SELECT company_symbol,product_id,sold_quantity FROM market_shop_company_supply WHERE cycle_start=?"
+      ).bind(cycleStart).all();
+      const supplyUsed = new Map((supplyRows.results || []).map(row => [
+        String(row.company_symbol) + "|" + String(row.product_id), Number(row.sold_quantity) || 0
+      ]));
       const companyProducts = companies.flatMap(company => {
         const offers = state.corp?.[company.s]?.business?.offers;
-        return (Array.isArray(offers) ? offers : []).filter(offer => offer && offer.active !== false).slice(0,100).map(offer => ({
-          id: String(offer.id || company.s + "-" + (offer.name || "")), companySymbol:String(company.s),
-          companyName:String(company.n || company.s), name:text(offer.name || "企業商品",100),
-          description:text(offer.description || offer.summary || "",500), details:text(offer.details || "",5000),
-          price:Number(offer.price)||0, category:String(offer.segment || offer.model || "other"),
-          images:(Array.isArray(offer.images)?offer.images:[]).filter(url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(String(url||""))).slice(0,8),
-          image_url:text(offer.imageUrl || offer.image_url || (Array.isArray(offer.images)?offer.images[0]:"") || "",2000)
-        })).filter(item => item.price > 0);
+        return (Array.isArray(offers) ? offers : []).filter(offer => offer && offer.active !== false).slice(0,100).map(offer => {
+          const id = String(offer.id || company.s + "-" + (offer.name || ""));
+          const availability = companyOfferSupply(offer, nowMs, supplyUsed.get(String(company.s) + "|" + id) || 0);
+          return {
+            id, companySymbol:String(company.s), companyName:String(company.n || company.s),
+            name:text(offer.name || "企業商品",100),
+            description:text(offer.description || offer.summary || "",500), details:text(offer.details || "",5000),
+            price:Number(offer.price)||0, category:String(offer.segment || offer.model || "other"),
+            model:String(offer.model || "goods"),
+            images:(Array.isArray(offer.images)?offer.images:[]).filter(url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(String(url||""))).slice(0,8),
+            image_url:text(offer.imageUrl || offer.image_url || (Array.isArray(offer.images)?offer.images[0]:"") || "",2000),
+            canPurchase:!availability.reviewPending && availability.remaining > 0,
+            purchaseStatus:availability.reviewPending ? "AI審査中" :
+              availability.remaining > 0 ? "販売中" : "今期の供給上限に達しています",
+            availableQuantity:availability.approvedUnlimited ? null : availability.remaining
+          };
+        }).filter(item => item.price > 0);
       });
-      const sales = auth ? await db.prepare(
-        "SELECT id,product_id,(SELECT name FROM market_shop_products WHERE id=market_shop_sales.product_id) AS product_name,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at FROM market_shop_sales WHERE buyer_user_id=? OR seller_user_id=? ORDER BY created_at DESC LIMIT 100"
+      const userSales = auth ? await db.prepare(
+        "SELECT id,product_id,(SELECT name FROM market_shop_products WHERE id=market_shop_sales.product_id) AS product_name,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at,'user' AS sale_type FROM market_shop_sales WHERE buyer_user_id=? OR seller_user_id=? ORDER BY created_at DESC LIMIT 100"
       ).bind(auth.user.id,auth.user.id).all() : { results: [] };
-      return json({ok:true,...data,companyProducts,sales:sales.results||[],userId:auth?.user?.id||null});
+      const companySales = auth ? await db.prepare(
+        "SELECT id,product_id,product_name,company_name,buyer_user_id,NULL AS seller_user_id,quantity,unit_price,total,created_at,'company' AS sale_type FROM market_shop_company_sales WHERE buyer_user_id=? ORDER BY created_at DESC LIMIT 100"
+      ).bind(auth.user.id).all() : { results: [] };
+      const sales = [...(userSales.results || []), ...(companySales.results || [])]
+        .sort((a,b) => Date.parse(String(b.created_at || "")) - Date.parse(String(a.created_at || "")))
+        .slice(0,100);
+      return json({ok:true,...data,companyProducts,sales,userId:auth?.user?.id||null});
     }
     const auth = await authenticate(request);
     const body = await request.json().catch(()=>({}));
@@ -171,6 +272,98 @@ export async function handleKuroMarketShopRequest(request, env) {
         .bind(new Date().toISOString(),id,auth.user.id).run();
       if (!Number(result.meta?.changes||0)) throw Object.assign(new Error("商品が見つからないか、削除する権限がありません。"),{status:404});
       return json({ok:true});
+    }
+    if (action === "buy_company") {
+      const symbol = text(body.companySymbol, 12).toUpperCase();
+      const id = text(body.id, 80);
+      const quantity = Math.floor(Number(body.quantity));
+      if (!/^[A-Z0-9_-]{1,12}$/.test(symbol) || !id ||
+          !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) {
+        throw Object.assign(new Error("購入数量または企業商品を確認してください。"), { status: 400 });
+      }
+      const sharedRow = await db.prepare(
+        "SELECT state_json,version,config_version FROM market_shared_state WHERE id=1 LIMIT 1"
+      ).first();
+      if (!sharedRow) throw Object.assign(new Error("企業商品データを読み込めません。"), { status: 503 });
+      const state = parse(sharedRow.state_json, {});
+      const company = (Array.isArray(state.cos) ? state.cos : []).find(item => String(item?.s || "").toUpperCase() === symbol);
+      const offer = (Array.isArray(state.corp?.[symbol]?.business?.offers)
+        ? state.corp[symbol].business.offers : []).find(item => String(item?.id || "") === id);
+      if (!company || !offer) throw Object.assign(new Error("企業商品が見つかりません。"), { status: 404 });
+      if (offer.active === false) throw Object.assign(new Error("この商品は現在販売停止中です。"), { status: 409 });
+      if (offer.aiMetricsReview?.status === "pending" || offer.aiMetricsReview?.source === "queue") {
+        throw Object.assign(new Error("この商品はAI審査中です。審査完了後に購入できます。"), { status: 409 });
+      }
+      const nowMs = Date.now(), cycleMs = Math.floor(nowMs / SHOP_CYCLE_MS) * SHOP_CYCLE_MS;
+      const cycleStart = new Date(cycleMs).toISOString();
+      const supplyRow = await db.prepare(
+        "SELECT sold_quantity FROM market_shop_company_supply WHERE company_symbol=? AND product_id=? AND cycle_start=? LIMIT 1"
+      ).bind(symbol,id,cycleStart).first();
+      const availability = companyOfferSupply(offer,nowMs,Number(supplyRow?.sold_quantity)||0);
+      if (quantity > availability.remaining) {
+        const message = availability.remaining > 0
+          ? "この商品は今期あと " + availability.remaining.toLocaleString("ja-JP") + " 件まで購入できます。"
+          : availability.reviewPending ? "この商品はAI審査中です。" : "この商品の今期の供給上限に達しました。";
+        throw Object.assign(new Error(message), { status: 409 });
+      }
+      const sale = applyCompanyShopSale(state,symbol,id,quantity,new Date(nowMs).toISOString());
+      const buyerRow = await ensureAccount(db,auth.user.id);
+      const buyer = accountModel(buyerRow);
+      if (buyer.cash + 1e-8 < sale.total) {
+        throw Object.assign(new Error("KCO残高が不足しています。"), { status: 400 });
+      }
+      buyer.cash = Math.round((buyer.cash-sale.total)*1e8)/1e8;
+      buyer.hist.push({
+        t:new Date(nowMs).toISOString(), side:"buy", tradeType:"company_shop",
+        n:sale.productName, q:quantity, p:sale.unitPrice, fee:0,
+        companySymbol:symbol, companyName:sale.companyName
+      });
+      buyer.hist = buyer.hist.slice(-500);
+      const buyerNext = {
+        ...buyerRow, cash:buyer.cash, history_json:JSON.stringify(buyer.hist),
+        version:Number(buyerRow.version)||1, updated_at:new Date(nowMs).toISOString()
+      };
+      const saleId = crypto.randomUUID();
+      const shopCapacity = Math.max(0,availability.cycleCapacity-availability.npcSales);
+      const statements = [
+        db.prepare(
+          "INSERT INTO market_shop_company_supply(company_symbol,product_id,cycle_start,sold_quantity) VALUES(?,?,?,?) " +
+          "ON CONFLICT(company_symbol,product_id,cycle_start) DO UPDATE SET " +
+          "sold_quantity=market_shop_company_supply.sold_quantity+excluded.sold_quantity " +
+          "WHERE market_shop_company_supply.sold_quantity+excluded.sold_quantity<=?"
+        ).bind(symbol,id,cycleStart,quantity,shopCapacity),
+        db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
+        db.prepare("DELETE FROM market_shop_tx_guard"),
+        await accountUpdate(db,buyerNext,Number(buyerRow.version)||1),
+        db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
+        db.prepare("DELETE FROM market_shop_tx_guard"),
+        db.prepare(
+          "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=NULL " +
+          "WHERE id=1 AND version=? AND config_version=?"
+        ).bind(JSON.stringify(state),new Date(nowMs).toISOString(),Number(sharedRow.version)||1,Number(sharedRow.config_version)||1),
+        db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
+        db.prepare("DELETE FROM market_shop_tx_guard"),
+        db.prepare(
+          "INSERT INTO market_shop_company_sales(id,company_symbol,company_name,product_id,product_name,buyer_user_id,quantity,unit_price,total,created_at) " +
+          "VALUES(?,?,?,?,?,?,?,?,?,?)"
+        ).bind(saleId,symbol,sale.companyName,id,sale.productName,auth.user.id,quantity,sale.unitPrice,sale.total,new Date(nowMs).toISOString()),
+        db.prepare("INSERT INTO market_shop_tx_guard(ok) VALUES(changes())"),
+        db.prepare("DELETE FROM market_shop_tx_guard")
+      ];
+      try {
+        await db.batch(statements);
+      } catch (error) {
+        const message = String(error?.message || error);
+        if (/constraint failed|market_shop_tx_guard|SQLITE_CONSTRAINT/i.test(message)) {
+          throw Object.assign(new Error("購入処理中に在庫・残高・企業情報が更新されました。商品情報を再読み込みしてお試しください。"), { status: 409 });
+        }
+        throw error;
+      }
+      return json({
+        ok:true, saleId, total:sale.total, quantity,
+        productName:sale.productName, companyName:sale.companyName,
+        account:{cash:buyer.cash}
+      });
     }
     if (action === "buy") {
       const id = text(body.id,80), quantity = Math.floor(Number(body.quantity));
