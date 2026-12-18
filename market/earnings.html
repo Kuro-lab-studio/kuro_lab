@@ -101,14 +101,16 @@ function isAutomatedFinancialRecord(record){
 function getSnapshot(company){
  const corp=getCorp(company),business=corp.business&&typeof corp.business==="object"?corp.business:{},ai=corp.aiManagement&&typeof corp.aiManagement==="object"?corp.aiManagement:{};
  const records=(Array.isArray(corp.fin)?corp.fin:[]).filter(record=>!isAutomatedFinancialRecord(record));
- const last=records[0]||null,offers=Array.isArray(business.offers)?business.offers:[];
+ const verifiedRecords=records.filter(record=>record?.verified===true&&record?.source==="verified-ledger");
+ const declaredRecords=records.filter(record=>!(record?.verified===true&&record?.source==="verified-ledger"));
+ const last=verifiedRecords[0]||null,offers=Array.isArray(business.offers)?business.offers:[];
  const hasBusinessCycle=Number(business.cycleCount)>0||!!business.lastCycleAt;
  const hasAi=ai.initialized===true;
  const operatingHistory=Array.isArray(business.performanceHistory)&&business.performanceHistory.length
   ?business.performanceHistory:business.performanceHistoryCleared===true?[]:business.lastCycleAt?[{at:business.lastCycleAt,revenue:business.lastRevenue,expenses:business.lastExpenses,profit:business.lastProfit,sales:business.lastSales,newCustomers:business.lastNewCustomers,activeCustomers:business.activeCustomers}]:[];
  const aiHistory=Array.isArray(ai.performanceHistory)&&ai.performanceHistory.length
   ?ai.performanceHistory:ai.performanceHistoryCleared===true?[]:ai.lastDecisionAt?[{at:ai.lastDecisionAt,revenue:ai.lastRevenue,expenses:ai.lastExpenses,profit:ai.lastProfit}]:[];
- let source=last?(last.verified===true?"検証済み決算":"企業申告（未検証）"):"決算記録",revenue=last?num(last.rev):null,expenses=last?num(last.expenses):null,profit=last?num(last.net??last.op):null,sales=last?num(last.sales):null,customers=last?num(last.customers):null,updatedAt=last?.createdAt||null;
+ let source=last?"検証済み決算":(declaredRecords.length?"企業申告（未検証）":"決算記録"),revenue=last?num(last.rev):null,expenses=last?num(last.expenses):null,profit=last?num(last.net??last.op):null,sales=last?num(last.sales):null,customers=last?num(last.customers):null,updatedAt=last?.createdAt||declaredRecords[0]?.createdAt||null;
  if(hasBusinessCycle){
   source="NPC市場の営業実績";
   revenue=num(business.lastRevenue);expenses=num(business.lastExpenses);profit=num(business.lastProfit);sales=num(business.lastSales);customers=num(business.activeCustomers);updatedAt=business.lastCycleAt||updatedAt;
@@ -117,9 +119,9 @@ function getSnapshot(company){
   revenue=num(ai.lastRevenue);expenses=num(ai.lastExpenses);profit=num(ai.lastProfit);updatedAt=ai.lastDecisionAt||updatedAt;
  }
  if(!updatedAt&&last?.q)updatedAt=last.q;
- const savedRevenue=records.reduce((sum,row)=>sum+(num(row?.rev)||0),0);
+ const savedRevenue=verifiedRecords.reduce((sum,row)=>sum+(num(row?.rev)||0),0);
  const hasRecord=records.length>0||hasBusinessCycle||hasAi||offers.some(item=>!!item?.lastProcessedAt||Number(item?.lifetimeSales||0)>0||Number(item?.customers||0)>0);
- return {corp,business,ai,records,last,offers,source,revenue,expenses,profit,sales,customers,updatedAt,savedRevenue,hasRecord,operatingHistory,aiHistory};
+ return {corp,business,ai,records,verifiedRecords,declaredRecords,last,offers,source,revenue,expenses,profit,sales,customers,updatedAt,savedRevenue,hasRecord,operatingHistory,aiHistory};
 }
 function companyStatus(snapshot){
  if(snapshot.ai.initialized===true)return '<span class="tag '+(snapshot.ai.status==="営業中"?"live":"warn")+'">'+esc(snapshot.ai.status||"AI経営")+'</span>';
@@ -240,7 +242,7 @@ function renderHistory(records){
 function renderDetail(){
  const company=companies.find(item=>item.s===selectedSymbol);
  if(!company){$("detail").innerHTML='<div class="empty">企業を選択すると営業・売上の詳細を表示します。</div>';return;}
- const snap=getSnapshot(company),history=snap.records,recordCount=history.length;
+ const snap=getSnapshot(company),history=snap.records,verifiedHistory=snap.verifiedRecords,recordCount=history.length;
  const cash=num(snap.corp.cash),debt=num(snap.business.debt);
  const siteLink='<a class="company-site-link" href="/market/company-site.html?symbol='+encodeURIComponent(company.s)+'">企業公式サイト ↗</a>';
  const margin=snap.revenue!==null&&snap.revenue>0&&snap.profit!==null?(snap.profit/snap.revenue*100):null;
@@ -257,10 +259,10 @@ function renderDetail(){
    '<div class="kpi"><small>企業申告の保存数</small><strong>'+fmt(recordCount)+'</strong><em>未検証の申告履歴</em></div>'+
   '</div>'+
   '<section class="section"><h3>業績グラフ</h3><p class="section-note">決算・NPC営業・AI経営を別々の時系列として表示します。売上高と利益はそれぞれ独立した縦軸で描画し、異なる記録元の数値は混ぜません。</p>'+
-   (history.length?'<div class="trend-source"><div class="trend-source-head"><strong>企業申告・未検証</strong><span>企業が登録した参考情報。検証済み決算とは区別して表示</span></div>'+historyChart(history)+'</div>':'')+
+   (verifiedHistory.length?'<div class="trend-source"><div class="trend-source-head"><strong>検証済み決算</strong><span>検証済みの財務記録のみ表示</span></div>'+historyChart(verifiedHistory)+'</div>':'')+
    (snap.operatingHistory.length?'<div class="trend-source"><div class="trend-source-head"><strong>NPC市場の営業実績</strong><span>15分ごとの営業サイクル · 最大40件</span></div>'+operatingHistoryChart(snap.operatingHistory,true)+'</div>':'')+
    (snap.aiHistory.length?'<div class="trend-source"><div class="trend-source-head"><strong>AI経営の実績</strong><span>経営判断ごとの記録 · 最大40件</span></div>'+operatingHistoryChart(snap.aiHistory,false)+'</div>':'')+
-   (!history.length&&!snap.operatingHistory.length&&!snap.aiHistory.length?'<div class="trend-empty">グラフに表示できる業績記録はまだありません。決算登録または営業サイクルの記録後に表示されます。</div>':'')+
+   (!verifiedHistory.length&&!snap.operatingHistory.length&&!snap.aiHistory.length?'<div class="trend-empty">検証済み決算・営業実績・AI経営のグラフデータはまだありません。企業申告は履歴欄で確認できますが、業績グラフには使用しません。</div>':'')+
   '</section>'+
   '<section class="section"><h3>商品・サービス別の営業状況</h3><p class="section-note">商品やサービスごとの直近販売数、売上、累計販売数、顧客数です。</p>'+renderOffers(snap.offers)+'</section>'+
   '<section class="section"><h3>決算・業績履歴</h3><p class="section-note">保存されている最新20件を表示します。記録元を区別しています。</p>'+renderHistory(history)+'</section>';
