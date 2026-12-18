@@ -80,7 +80,7 @@ test("company management offers hiring, salary settings and payroll controls", (
 
 test("My Work page exposes offer acceptance, refusal, resignation and payroll history", () => {
   assert.match(market, /href="\/market\/work\.html"/);
-  for (const term of ["採用オファー", "在籍企業", "給与支給履歴", "data-action=\\"accept\\"", "data-action=\\"decline\\"", "data-action=\\"resign\\""]) {
+  for (const term of ["採用オファー", "在籍企業", "給与支給履歴", 'data-action="accept"', 'data-action="decline"', 'data-action="resign"']) {
     assert.ok(work.includes(term), "missing My Work feature " + term);
   }
 });
