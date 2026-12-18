@@ -13,6 +13,7 @@ const worker = readFileSync(new URL("../kuro-market-d1.js", import.meta.url), "u
 const marketDataSource = readFileSync(new URL("../market/market-data.js", import.meta.url), "utf8");
 const workerEntrySource = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
 const marketTursoSource = readFileSync(new URL("../kuro-market-turso.js", import.meta.url), "utf8");
+const earningsHtml = readFileSync(new URL("../market/earnings.html", import.meta.url), "utf8");
 
 function functionSource(source, name, nextName) {
   const start = source.indexOf(`function ${name}(`);
@@ -706,4 +707,16 @@ test("company earnings API only stores server-generated unverified declarations"
   assert.ok(action.includes('"company_earnings_registered"'));
   assert.ok(action.includes('verificationStatus: "unverified"'));
   assert.ok(action.includes('WHERE id=1 AND version=? AND config_version=?'));
+});
+
+test("public company performance rankings and charts exclude unverified company declarations", () => {
+  const snapshotStart = earningsHtml.indexOf("function getSnapshot(company)");
+  const snapshotEnd = earningsHtml.indexOf("function companyStatus(snapshot)", snapshotStart);
+  assert.ok(snapshotStart >= 0 && snapshotEnd > snapshotStart);
+  const snapshot = earningsHtml.slice(snapshotStart, snapshotEnd);
+  assert.match(snapshot, /verifiedRecords=records\.filter\(record=>record\?\.verified===true&&record\?\.source==="verified-ledger"\)/);
+  assert.match(snapshot, /const last=verifiedRecords\[0\]/);
+  assert.match(snapshot, /savedRevenue=verifiedRecords\.reduce/);
+  assert.match(earningsHtml, /historyChart\(verifiedHistory\)/);
+  assert.match(earningsHtml, /企業申告（未検証）/);
 });
