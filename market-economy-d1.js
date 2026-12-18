@@ -274,15 +274,15 @@ export function normalizeBusinessOffer(value, index = 0, companyInfo = {}) {
         };
   const supplyReview = reviewUnlimitedSupply(reviewInput, companyInfo);
   // Product presentation data must survive NPC economy normalization and cycles.
+  const isCloudinaryImage = url => /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(url);
   const productImages = (Array.isArray(value.images) ? value.images : [])
     .map(url => String(url || "").trim())
-    .filter(url => /^https:\/\/res\\.cloudinary\\.com\\/[A-Za-z0-9_-]+\\/image\\/upload\\//.test(url))
+    .filter(isCloudinaryImage)
     .slice(0, 8);
   const rawImageUrl = String(value.imageUrl || value.image_url || productImages[0] || "").trim();
-  const imageUrl = /^https:\/\/res\\.cloudinary\\.com\\/[A-Za-z0-9_-]+\\/image\\/upload\\//.test(rawImageUrl)
-    ? rawImageUrl.slice(0, 2000) : "";
-  const description = String(value.description ?? value.summary ?? "").replace(/\\u0000/g, "").slice(0, 500);
-  const details = String(value.details ?? "").replace(/\\u0000/g, "").slice(0, 5000);
+  const imageUrl = isCloudinaryImage(rawImageUrl) ? rawImageUrl.slice(0, 2000) : "";
+  const description = String(value.description ?? value.summary ?? "").replace(/\u0000/g, "").slice(0, 500);
+  const details = String(value.details ?? "").replace(/\u0000/g, "").slice(0, 5000);
   return {
     id, name, model, segment, price: money(price),
     description, details, images: productImages, imageUrl,
