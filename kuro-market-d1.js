@@ -1630,6 +1630,47 @@ function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new 
     previousShares, issuedShares, primaryAvailableShares
   };
 }
+function createCompanyEarningsStatement(corp, body, symbol, now = new Date().toISOString()) {
+  const period = String(body?.period ?? body?.q ?? "").trim().slice(0, 50);
+  const readAmount = key => {
+    const raw = body?.[key];
+    if (raw === null || raw === undefined || String(raw).trim() === "") return NaN;
+    return Number(raw);
+  };
+  const revenue = readAmount("revenue");
+  const operatingProfit = readAmount("operatingProfit");
+  const netProfit = readAmount("netProfit");
+  if (!period || ![revenue, operatingProfit, netProfit].every(Number.isFinite) ||
+      revenue < 0 || Math.abs(operatingProfit) > 1e15 || Math.abs(netProfit) > 1e15 ||
+      revenue > 1e15) {
+    throw Object.assign(new Error("決算期・売上高・営業利益・純利益を確認してください。"), { status: 400 });
+  }
+  const existing = Array.isArray(corp.fin) ? corp.fin : [];
+  if (existing.length >= 40) {
+    throw Object.assign(new Error("決算履歴は40件まで保存できます。既存記録は削除できないため、これ以上登録できません。"), { status: 409 });
+  }
+  const record = {
+    id: crypto.randomUUID(),
+    q: period,
+    rev: revenue,
+    op: operatingProfit,
+    net: netProfit,
+    source: "company-declaration",
+    verificationStatus: "unverified",
+    verified: false,
+    createdAt: now,
+    registeredAt: now,
+    companySymbol: String(symbol)
+  };
+  corp.fin = [record, ...existing];
+  corp.log = Array.isArray(corp.log) ? corp.log : [];
+  corp.log.unshift({
+    t: new Date(now).toLocaleString("ja-JP"),
+    a: "決算を企業申告として登録（未検証）：" + period
+  });
+  corp.log = corp.log.slice(0, 200);
+  return record;
+}
 function mergeCompanyScopedState(submitted, current, symbol) {
   const next = JSON.parse(JSON.stringify(current));
   const submittedCompany = submitted.cos.find(item => item.s === symbol);
@@ -1651,6 +1692,10 @@ function mergeCompanyScopedState(submitted, current, symbol) {
     if (Object.prototype.hasOwnProperty.call(currentCorp, key)) submittedCorp[key] = currentCorp[key];
     else delete submittedCorp[key];
   }
+  // Financial statements are append-only and may only be registered through the
+  // dedicated server action. Generic company saves cannot add, edit, or remove them.
+  submittedCorp.fin = Array.isArray(currentCorp.fin)
+    ? JSON.parse(JSON.stringify(currentCorp.fin)) : [];
   const currentBusiness = currentCorp.business && typeof currentCorp.business === "object"
     ? currentCorp.business : {};
   const submittedBusiness = submittedCorp.business && typeof submittedCorp.business === "object"
@@ -1742,6 +1787,9 @@ function validateCompanyState(next, current, symbol) {
     throw Object.assign(new Error("新株の発行価格または募集数量が正しくありません。"), { status: 400 });
   }
   const previousCorp = current.corp?.[symbol] || {};
+  if (!equalValue(previousCorp.fin ?? [], corp.fin ?? [])) {
+    throw Object.assign(new Error("決算履歴は専用の登録処理でのみ追加できます。編集・削除はできません。"), { status: 403 });
+  }
   for (const key of ["cash", "treasury"]) {
     if (!equalValue(previousCorp[key] ?? null, corp[key] ?? null)) {
       throw Object.assign(new Error("会社資金・自己株式は取引処理でのみ変更できます。"), { status: 403 });
@@ -2096,6 +2144,31 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const current = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   const company = current.cos.find(item => item.s === symbol);
   if (!company) throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
+  if (body.action === "earnings_register") {
+    const corp = current.corp?.[symbol];
+    if (!corp || typeof corp !== "object" || Array.isArray(corp)) {
+      throw Object.assign(new Error("会社の財務データが見つかりません。"), { status: 404 });
+    }
+    const record = createCompanyEarningsStatement(corp, body, symbol);
+    const now = record.createdAt;
+    const update = await db.prepare(
+      "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+    ).bind(JSON.stringify(current), now, auth.user.id,
+      Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)).run();
+    if (Number(update?.meta?.changes || 0) !== 1) {
+      throw Object.assign(new Error("決算登録中に会社データが更新されました。最新情報を読み込んで再登録してください。"), { status: 409 });
+    }
+    await adminAudit(db, auth.user.id, "company_earnings_registered", auth.user.id, {
+      symbol, recordId: record.id, period: record.q,
+      revenue: record.rev, operatingProfit: record.op, netProfit: record.net,
+      verificationStatus: "unverified"
+    });
+    return json({
+      ok: true, record,
+      ...sharedStateForClient(await getSharedRow(db)),
+      source: "cloudflare-d1"
+    }, 200, origin);
+  }
   if (body.action === "buyback") {
     const requestedQuantity = Math.floor(Number(body.quantity));
     const maximumPrice = Number(body.price);
