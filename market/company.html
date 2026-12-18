@@ -424,6 +424,9 @@ business(){const k=K(),b=k.business||{offers:[]},offers=Array.isArray(b.offers)?
   field('商品・サービス名','<input id="bo_name" maxlength="48" placeholder="例：KURO天然水 / KUROクラウド">')+
   field('収益モデル','<select id="bo_model"><option value="goods">商品販売（個数ごと）</option><option value="subscription">サブスク（月額契約）</option><option value="service">都度サービス（利用ごと）</option><option value="booking">予約・宿泊（予約ごと）</option><option value="advertising">広告契約（継続契約）</option></select>')+
   field('業種','<select id="bo_segment">'+options+'</select>')+
+  field('商品紹介文（ショップ一覧に表示）','<textarea id="bo_description" maxlength="500" rows="3" placeholder="商品の特徴を短く紹介します（500文字以内）"></textarea>')+
+  field('商品詳細・仕様','<textarea id="bo_details" maxlength="5000" rows="6" placeholder="仕様、内容、利用方法、注意事項などを入力できます。改行も保持されます。"></textarea>')+
+  field('商品画像（最大8枚・各8MB以下）','<input id="bo_images" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple onchange="selectBusinessOfferImages(this)"><div id="bo_image_status" class="note" aria-live="polite">メイン画像を先頭に並べてください。画像はCloudinaryに保存されます。</div><div id="bo_image_preview" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"></div>')+
   field('販売価格・月額料金 (KCO)','<input id="bo_price" type="number" min="0.01" step="0.01" placeholder="企業が自由に設定">')+
   field('1サイクル固定費 (KCO)','<input id="bo_fixed_cost" type="number" min="0" step="0.01" value="0">')+
   field('1時間あたり供給上限（個・件・契約）','<input id="bo_capacity" type="number" min="0" step="1" value="4000">')+
@@ -625,32 +628,74 @@ function readBusinessNumber(id,min,max,integer=false){
  if(raw===''||!Number.isFinite(value)||value<min||value>max||(integer&&!Number.isSafeInteger(value)))return null;
  return value;
 }
+let pendingBusinessOfferImages=[];
+let pendingBusinessOfferId='';
+function renderBusinessOfferImagePreview(){
+ const root=$('bo_image_preview');if(!root)return;
+ root.innerHTML=pendingBusinessOfferImages.map((url,index)=>'<div style="width:88px;position:relative"><img src="'+esc(url)+'" alt="商品画像 '+(index+1)+'" style="width:88px;height:88px;object-fit:cover;border:1px solid var(--line);border-radius:4px"><button type="button" class="btn sm r" style="width:100%;margin-top:4px" onclick="removePendingBusinessOfferImage('+index+')">削除</button>'+(index===0?'<small style="display:block;text-align:center">メイン画像</small>':'')+'</div>').join('');
+}
+function removePendingBusinessOfferImage(index){
+ pendingBusinessOfferImages.splice(index,1);
+ renderBusinessOfferImagePreview();
+ const status=$('bo_image_status');if(status)status.textContent='画像 '+pendingBusinessOfferImages.length+'/8 枚';
+}
+async function selectBusinessOfferImages(input){
+ if(!need()){if(input)input.value='';return;}
+ const files=Array.from(input?.files||[]);if(input)input.value='';
+ if(!files.length)return;
+ if(pendingBusinessOfferImages.length+files.length>8)return toast('商品画像は合計8枚までです',1);
+ const allowed=['image/jpeg','image/png','image/webp','image/avif'];
+ for(const file of files){
+  if(!allowed.includes(String(file.type||'').toLowerCase()))return toast('JPEG・PNG・WebP・AVIF画像を選択してください',1);
+  if(file.size>8*1024*1024)return toast('商品画像は1枚8MB以下にしてください',1);
+ }
+ if(!pendingBusinessOfferId)pendingBusinessOfferId=crypto.randomUUID().replace(/-/g,'');
+ const status=$('bo_image_status');if(status)status.textContent='画像をアップロードしています…';
+ try{
+  for(const file of files){
+   const mediaId=crypto.randomUUID().replace(/-/g,'');
+   const result=await window.kuroMarketCompanySiteImageUpload(file,'product',pendingBusinessOfferId+'-'+mediaId);
+   const imageUrl=String(result?.url||'');
+   if(!/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl))throw new Error('画像URLを確認できませんでした。');
+   pendingBusinessOfferImages.push(imageUrl);renderBusinessOfferImagePreview();
+   if(status)status.textContent='画像 '+pendingBusinessOfferImages.length+'/8 枚をアップロードしました';
+  }
+ }catch(error){
+  if(status)status.textContent='アップロードに失敗しました。画像を選び直してください。';
+  toast(error?.message||'商品画像をアップロードできませんでした',1);
+ }
+}
 function addBusinessOffer(){
  if(!need())return;
- const name=txt('bo_name'),model=val('bo_model'),segment=val('bo_segment');
- const price=readBusinessNumber('bo_price',0.01,1e9),
-  fixedCost=readBusinessNumber('bo_fixed_cost',0,1e12),
-  capacityPerHour=readBusinessNumber('bo_capacity',0,1e9,true),
-  capacity=Math.floor((capacityPerHour||0)/4),
+ const name=txt('bo_name'),model=val('bo_model'),segment=val('bo_segment'),
+  description=txt('bo_description').trim(),details=txt('bo_details').trim();
+ const price=readBusinessNumber('bo_price',0.01,1e9),fixedCost=readBusinessNumber('bo_fixed_cost',0,1e12),
+  capacityPerHour=readBusinessNumber('bo_capacity',0,1e9,true),capacity=Math.floor((capacityPerHour||0)/4),
   unlimitedRequested=!!document.getElementById('bo_unlimited')?.checked;
- if(!name||name.length>48||![price,fixedCost,capacityPerHour].every(x=>x!==null))
-  return toast('商品名・価格・固定費・供給上限を確認してください',1);
+ if(!name||name.length>48||description.length>500||details.length>5000||![price,fixedCost,capacityPerHour].every(x=>x!==null))
+  return toast('商品名・紹介文・詳細・価格・固定費・供給上限を確認してください',1);
  if(!['goods','subscription','service','booking','advertising'].includes(model))return toast('収益モデルを確認してください',1);
+ const offerId=pendingBusinessOfferId||crypto.randomUUID().replace(/-/g,'');
+ const images=pendingBusinessOfferImages.slice(0,8);
  go({title:'商品・サービスを登録します',ok:'登録する',lines:[
   name,({goods:'商品販売',subscription:'サブスクリプション',service:'都度サービス',booking:'予約・宿泊',advertising:'広告契約'})[model],
   '価格：'+f(price)+' KCO ／ 固定費：'+f(fixedCost)+' KCO',
+  '紹介文：'+(description?'入力あり':'なし')+' ／ 詳細：'+(details?'入力あり':'なし'),'商品画像：'+images.length+'枚',
   '供給上限：'+f(capacityPerHour,0)+' 個・件・契約 / 時間（15分サイクルは4分の1）',
   '無制限供給：'+(unlimitedRequested?'AI審査を申請（不承認時は時間上限を適用）':'申請なし'),
   '原価・品質：商品AIが登録順に判定（完了まで市場販売を保留） ／ 解約率：NPC市場が自動判定'
- ]},()=>mut((s,corp)=>{
-  const portfolio=corp.business&&typeof corp.business==='object'?corp.business:(corp.business={offers:[]});
-  portfolio.offers=Array.isArray(portfolio.offers)?portfolio.offers:[];
-  if(portfolio.offers.length>=250)return{e:'商品・サービスは250件まで登録できます'};
-  portfolio.offers.push({id:crypto.randomUUID().replace(/-/g,''),name,model,segment,price,unitCost:0,fixedCost,capacity,capacityPerHour,unlimitedRequested,
-   aiMetricsReview:{version:1,status:'pending',source:'queue',reason:'AI原価・品質判定キューに登録されました。登録順に判定します。'},
-   quality:3,churnPct:0,active:true,customers:0,lifetimeSales:0,lastSales:0,lastRevenue:0,lastExpenses:0,lastProfit:0,lastProcessedAt:''});
-  return{m:'商品・サービスを登録：'+name};
- }));
+ ]},async()=>{
+  const saved=await mut((s,corp)=>{
+   const portfolio=corp.business&&typeof corp.business==='object'?corp.business:(corp.business={offers:[]});
+   portfolio.offers=Array.isArray(portfolio.offers)?portfolio.offers:[];
+   if(portfolio.offers.length>=250)return{e:'商品・サービスは250件まで登録できます'};
+   portfolio.offers.push({id:offerId,name,model,segment,price,description,details,images,imageUrl:images[0]||'',unitCost:0,fixedCost,capacity,capacityPerHour,unlimitedRequested,
+    aiMetricsReview:{version:1,status:'pending',source:'queue',reason:'AI原価・品質判定キューに登録されました。登録順に判定します。'},
+    quality:3,churnPct:0,active:true,customers:0,lifetimeSales:0,lastSales:0,lastRevenue:0,lastExpenses:0,lastProfit:0,lastProcessedAt:''});
+   return{m:'商品・サービスを登録：'+name};
+  });
+  if(saved){pendingBusinessOfferImages=[];pendingBusinessOfferId='';}
+ });
 }
 function saveBusinessOffer(id){
  if(!need())return;
@@ -812,12 +857,13 @@ render();
   if(!token)throw new Error("KUROLABのログイン有効期限が切れました。");
   return token;
  }
- window.kuroMarketCompanySiteImageUpload=async function(file,assetType="top"){
-  const asset=assetType==="icon"?"icon":"top";
+ window.kuroMarketCompanySiteImageUpload=async function(file,assetType="top",mediaId=""){
+  const asset=["icon","product"].includes(assetType)?assetType:"top";
   const token=await getCompanyAccessToken(),symbol=String(SYM||"").toUpperCase();
+  if(asset==="product"&&!/^[A-Za-z0-9_-]{8,100}$/.test(String(mediaId||"")))throw new Error("商品画像IDが正しくありません。");
   const companyToken=symbol?sessionStorage.getItem("kuro_market_company_session_"+symbol)||"":"";
   if(!symbol||!companyToken)throw new Error("会社ログインの有効期限が切れています。再ログインしてください。");
-  const response=await fetch("/api/kuro-market/company-site-image?symbol="+encodeURIComponent(symbol)+"&asset="+asset,{
+  const response=await fetch("/api/kuro-market/company-site-image?symbol="+encodeURIComponent(symbol)+"&asset="+asset+(asset==="product"?"&media="+encodeURIComponent(mediaId):""),{
    method:"POST",credentials:"same-origin",cache:"no-store",
    headers:{Authorization:"Bearer "+token,"X-KURO-Company-Session":companyToken,"Content-Type":file.type||"application/octet-stream",Accept:"application/json"},
    body:file
