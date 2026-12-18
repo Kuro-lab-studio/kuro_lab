@@ -91,9 +91,15 @@ const dateText=value=>{if(!value)return"—";const d=new Date(value);return Numb
 const tone=value=>num(value)>0?"positive":num(value)<0?"negative":"";
 let companies=[],selectedSymbol="",marketState=null,lastLoadedAt=null;
 function getCorp(company){const raw=marketState?.corp?.[company.s];return raw&&typeof raw==="object"?raw:{};}
+function isAutomatedFinancialRecord(record){
+ const source=String(record?.source||"");
+ const label=String(record?.q??record?.title??"").trim();
+ return source==="npc-market"||source==="ai-management"||
+  label.startsWith("NPC市場決算")||label.startsWith("AI経営シミュレーション");
+}
 function getSnapshot(company){
  const corp=getCorp(company),business=corp.business&&typeof corp.business==="object"?corp.business:{},ai=corp.aiManagement&&typeof corp.aiManagement==="object"?corp.aiManagement:{};
- const records=Array.isArray(corp.fin)?corp.fin:[];
+ const records=(Array.isArray(corp.fin)?corp.fin:[]).filter(record=>!isAutomatedFinancialRecord(record));
  const last=records[0]||null,offers=Array.isArray(business.offers)?business.offers:[];
  const hasBusinessCycle=Number(business.cycleCount)>0||!!business.lastCycleAt;
  const hasAi=ai.initialized===true;
