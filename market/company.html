@@ -176,6 +176,7 @@ function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.c
  if(!k)k=s.corp[sym]={info:{legal:c.n+' 株式会社',ceo:'',founded:'',hq:'',biz:'',emp:0,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:0,fin:[],ir:[],log:[]};
  k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.site.iconImageUrl=String(k.site.iconImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
 let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1;
+let myEmploymentBySymbol=new Map();
 let companyWorkData={viewerUserId:'',employees:[],invites:[],payroll:[]},companyWorkSearchResults=[],companyWorkQuery='';
 const authed=()=>window.companyAdminVerified===true&&window.companySessionVerified===true&&window.companySessionSymbol===SYM&&sessionStorage.getItem(SKO)==='1'&&!!S&&S.cos.some(c=>c.s===SYM);
 const cur=()=>S.cos.find(c=>c.s===SYM),K=()=>ens(S,SYM);
@@ -243,6 +244,7 @@ async function reload(){
  try{
   if(SYM&&window.loadCompanyMarketState)await window.loadCompanyMarketState(SYM);
   else if(window.loadPublicMarketState)await window.loadPublicMarketState();
+  if(window.loadMyCompanyEmployment)await window.loadMyCompanyEmployment();
   render();toast('共通サーバーの最新データに更新しました');
  }catch(error){toast(error?.message||'再読み込みに失敗しました',1)}
 }
@@ -304,9 +306,19 @@ function updLanding(){if(!$('lk')||!S)return;
  const kp=(t,v,un,sub)=>`<div class="card kpi body"><small>${t}</small><div class="big num">${v}<span class="unit">${un}</span></div><small>${sub}</small></div>`;
  $('lk').innerHTML=kp('KURO平均株価',f(ap),'KCO',ap===null?'実際の約定データはありません':`実際に約定した銘柄 ${traded.length}社 ／ 前日比 ${sg(ap-ao)}（${sg(ac)}%）`)+kp('上場企業数',L.length,'社',`上昇 ${u} ／ 下落 ${dn} ／ 変わらず ${Math.max(0,traded.length-u-dn)}（約定済み銘柄のみ）`)+kp('時価総額合計',capCompanies.length?f(cap/1e6,1):'—','百万KCO','株価・発行済株式数が設定された企業のみ')+kp('あなたのKCO残高',f(S.cash,0),'KCO','会社設立の出資に使えます');
  $('lr').innerHTML=Object.keys(GR).map(r=>`<button aria-pressed="${r===lrg}" onclick="setLr('${r}')">${r}</button>`).join('');
- $('lt').innerHTML=trow(L.map(c=>{const k=S.corp[c.s],ceo=k&&k.info&&k.info.ceo,change=pct(c),hasQuote=Number(c.p)>0;return`<tr><td class="l"><b>${esc(c.n)}</b><small style="display:block;color:var(--sub)">${esc(c.s)} ・ ${esc(c.sec)}</small></td><td class="num">${f(c.p)}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${hasQuote&&Number(c.sh)>0?f(c.p*c.sh/1e6,1):'—'}</td><td class="l">${ceo?esc(ceo):'<span style="color:var(--sub)">-</span>'}</td><td><button class="btn sm" onclick="openLogin('${esc(c.s)}')">${sessionStorage.getItem(COMPANY_SESSION_PREFIX+c.s)?'すぐ開く':'開く'}</button>${sessionStorage.getItem(COMPANY_SESSION_PREFIX+c.s)?'<small class="ok" style="display:block">ログイン済み</small>':''}</td></tr>`}).join(''),6,'上場している企業がありません。下のフォームから会社を設立できます。');
+ $('lt').innerHTML=trow(L.map(c=>{const k=S.corp[c.s],ceo=k&&k.info&&k.info.ceo,change=pct(c),hasQuote=Number(c.p)>0,employment=myEmploymentBySymbol.get(String(c.s||'').toUpperCase());return`<tr><td class="l"><div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap"><b>${esc(c.n)}</b>${employment?'<span class="pill on">雇用中</span>':''}</div><small style="display:block;color:var(--sub)">${esc(c.s)} ・ ${esc(c.sec)}${employment?' ・ '+esc(employment.role||'社員')+'として在籍':''}</small></td><td class="num">${f(c.p)}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${hasQuote&&Number(c.sh)>0?f(c.p*c.sh/1e6,1):'—'}</td><td class="l">${ceo?esc(ceo):'<span style="color:var(--sub)">-</span>'}</td><td><div class="employment-actions">${employment?'<a class="btn sm o" href="/market/work.html" title="雇用情報は会社パスワード不要で確認できます">マイワーク（ノーパス）</a>':''}<button class="btn sm" onclick="openLogin('${esc(c.s)}')">${sessionStorage.getItem(COMPANY_SESSION_PREFIX+c.s)?'すぐ開く':'開く'}</button>${sessionStorage.getItem(COMPANY_SESSION_PREFIX+c.s)?'<small class="ok" style="display:block">ログイン済み</small>':''}</div></td></tr>`}).join(''),6,'上場している企業がありません。下のフォームから会社を設立できます。');
  const nb=$('nf_bal');if(nb)nb.textContent=f(S.cash);
  LS.d=idxSeries(lrg);paintLanding()}
+function setMyEmploymentRows(rows){
+ const next=new Map();
+ for(const row of (Array.isArray(rows)?rows:[])){
+  const symbol=String(row?.company_symbol||'').trim().toUpperCase();
+  if(!symbol||row?.status!=='active')continue;
+  next.set(symbol,{role:String(row.role||'社員').slice(0,30),companyName:String(row.company_name||'').slice(0,80)});
+ }
+ myEmploymentBySymbol=next;
+ if(!authed()&&S&&$('lk'))updLanding();
+}
 function initLanding(){const cv=$('lcv');if(cv){cv.onpointermove=e=>{LS.hov=e.clientX-cv.getBoundingClientRect().left;paintLanding()};cv.onpointerleave=()=>{LS.hov=null;paintLanding()}}updLanding()}
 addEventListener('resize',()=>paintLanding());
 /* ===== ログイン ===== */
@@ -327,7 +339,7 @@ async function logout(){const sym=SYM,token=sessionStorage.getItem(COMPANY_SESSI
 function lockView(){if(!S)return'<div class="lock"><div class="card body">市場データがまだありません。先に <a href="/market/">マーケットトップ</a> を開いてから更新してください。</div></div>';
  return`<div id="lk" class="grid g4"></div>
  <div class="card mt"><h2>KURO平均株価チャート<span class="tabs" id="lr"></span></h2><div class="body"><canvas id="lcv" aria-label="KURO平均株価チャート"></canvas><div class="hint">カーソルを重ねると各時点の平均株価を表示します</div></div></div>
- <div class="card mt"><h2>上場企業一覧<span class="hint">企業を選ぶと、その会社の管理画面が開きます</span></h2><div class="scroll"><table><thead><tr><th class="l">企業</th><th>株価 (KCO)</th><th>前日比</th><th>時価総額 (百万)</th><th class="l">代表者</th><th></th></tr></thead><tbody id="lt"></tbody></table></div></div>
+ <div class="card mt"><h2>上場企業一覧<span class="hint">雇用中の企業には表示が付きます。雇用情報は会社パスワード不要で確認できます。</span></h2><div class="scroll"><table><thead><tr><th class="l">企業</th><th>株価 (KCO)</th><th>前日比</th><th>時価総額 (百万)</th><th class="l">代表者</th><th></th></tr></thead><tbody id="lt"></tbody></table></div></div>
  <details class="card mt" id="fd"><summary class="dt">＋ 新しく会社を設立する<span class="hint"> ※ 設立すると市場に新規上場されます</span></summary><div class="body"><div class="frm">${field('企業名','<input id="nf_n" maxlength="40" placeholder="例：KURO AIR">')}${field('コード（英数字2〜6）','<input id="nf_c" maxlength="6" placeholder="例：KRAR" style="text-transform:uppercase">')}${field('業種',window.KuroMarketIndustryOptions.select('nf_s','その他'))}${field('代表者（創業者）','<input id="nf_ceo" maxlength="40">')}${field('初値 (KCO)','<input id="nf_p" type="number" min="0.01" step="0.01">')}${field('初期発行済株式数（0株でも設立可能）','<input id="nf_h" type="number" min="0" step="1" value="0">')}${field('創業者の出資額 (KCO)','<input id="nf_cap" type="number" min="0" step="0.01" placeholder="0＝出資しない">')}${field('会社ログインパスワード（10文字以上）','<input id="nf_cpw" type="password" minlength="10" maxlength="128" autocomplete="new-password">')}${field('会社ログインパスワード（確認）','<input id="nf_cpw2" type="password" minlength="10" maxlength="128" autocomplete="new-password">')}</div>
  <p class="note">会社ログイン用パスワードは、KUROLAB共通アカウントでログインした後に必要になります。管理者であっても会社パスワードを知らなければ会社管理に入れません。<br>出資額はあなたのKCO残高（現在 <b class="num" id="nf_bal">-</b> KCO）から支払われ、そのまま会社資金になります。出資額 ÷ 初値 の株数があなたの持株になります（取得単価は初値）。残りの株式は市場に流通する分として扱われます。</p>
  <button class="btn mt" onclick="foundCo()">確認へ進む</button></div></details>`}
@@ -1274,7 +1286,7 @@ function render(){const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav
 /* 市場画面が価格を保存するたびに、入力欄のない画面だけ自動更新 */
 addEventListener('storage',e=>{if(e.key!=='kuro_market_v2')return;if(authed()){if(tab==='dash'||tab==='holders'||tab==='log'){S=rd();render()}}else{S=rd();if(S&&$('lk'))updLanding();else render()}});
 render();
-window.KuroCompanyAdminBridge={getState:()=>S,setState:value=>{S=value},getSymbol:()=>SYM,setSymbol:value=>{SYM=String(value||"")},setSharedVersion:value=>{marketSharedVersion=Number(value)||1},SKS,SKO,render,login,toast,setEdit:value=>{edit=!!value},clearEditTimer:()=>clearInterval(editTimer)};
+window.KuroCompanyAdminBridge={getState:()=>S,setState:value=>{S=value},getSymbol:()=>SYM,setSymbol:value=>{SYM=String(value||"")},setSharedVersion:value=>{marketSharedVersion=Number(value)||1},setMyEmploymentRows,SKS,SKO,render,login,toast,setEdit:value=>{edit=!!value},clearEditTimer:()=>clearInterval(editTimer)};
 </script>
 
 <script>
@@ -1294,6 +1306,14 @@ window.KuroCompanyAdminBridge={getState:()=>S,setState:value=>{S=value},getSymbo
   if(!token)throw new Error("KUROLABのログイン有効期限が切れました。");
   return token;
  }
+ window.loadMyCompanyEmployment=async function(){
+  const token=await getCompanyAccessToken();
+  const response=await fetch("/api/kuro-market/work",{method:"GET",headers:{Authorization:"Bearer "+token,Accept:"application/json"},credentials:"same-origin",cache:"no-store"});
+  const result=await response.json().catch(()=>null);
+  if(!response.ok)throw new Error(result?.error||"雇用情報を取得できませんでした。");
+  bridge.setMyEmploymentRows(Array.isArray(result?.employees)?result.employees:[]);
+  return result;
+ };
  window.kuroMarketCompanySiteImageUpload=async function(file,assetType="top",mediaId=""){
   const asset=["icon","product","product-video"].includes(assetType)?assetType:"top";
   const token=await getCompanyAccessToken(),symbol=String(bridge.getSymbol()||"").toUpperCase();
@@ -1340,7 +1360,7 @@ window.KuroCompanyAdminBridge={getState:()=>S,setState:value=>{S=value},getSymbo
  async function renderCommonAccount(user){const nameNode=document.getElementById("commonAccountName"),wrap=document.getElementById("commonAccountAvatarWrap"),image=document.getElementById("commonAccountAvatar"),fallback=document.getElementById("commonAccountFallback");let profile={},cosmetics={};try{const results=await Promise.all([authDb.from("profiles").select("username,display_name,avatar_url").eq("id",user.id).maybeSingle(),typeof window.kuroLoadPublicStoreCosmetics==="function"?window.kuroLoadPublicStoreCosmetics(user.id).then(data=>({data,error:null}),error=>({data:{},error})):Promise.resolve({data:{},error:null})]);if(!results[0].error)profile=results[0].data||{};cosmetics=results[1].data||{};}catch(error){console.warn("KURO account avatar load failed",error);}const avatarItem=cosmetics.avatar&&typeof cosmetics.avatar==="object"?cosmetics.avatar:{},frameItem=cosmetics.frame&&typeof cosmetics.frame==="object"?cosmetics.frame:{},avatarUrl=safeAssetUrl(avatarItem.imageUrl||profile.avatar_url||""),icon=String(avatarItem.icon||"");nameNode.textContent=profile.display_name||profile.username||user.user_metadata?.display_name||user.user_metadata?.username||"KUROアカウント";document.getElementById("commonAccountLink").title=(profile.username?"@"+profile.username+" · ":"")+"KUROLAB共通アカウント";if(avatarUrl){image.src=avatarUrl;image.hidden=false;fallback.hidden=true;image.onerror=()=>{image.hidden=true;fallback.hidden=false;fallback.textContent=icon||"👤";};}else{image.removeAttribute("src");image.hidden=true;fallback.hidden=false;fallback.textContent=icon||"👤";}const frameUrl=safeAssetUrl(frameItem.imageUrl||"");if(frameUrl){wrap.classList.add("has-frame");wrap.style.setProperty("--common-avatar-frame",'url("'+frameUrl.replace(/["\\]/g,"\\$&")+'")');}else{wrap.classList.remove("has-frame");wrap.style.removeProperty("--common-avatar-frame");}}
  const COMPANY_ADMIN_ROLE_LABELS={support:"サポート",moderator:"モデレーター",admin:"管理者",owner:"オーナー"};
   function showLogin(message=""){window.companyAdminVerified=false;window.companySessionVerified=false;window.companySessionSymbol="";bridge.setState(null);bridge.setSharedVersion(1);companyApp.hidden=true;loginView.hidden=false;loginError.textContent=message||"この画面はKUROADMINで設定されたサポート・モデレーター・管理者・オーナーのいずれかの権限が必要です。";}
- async function showCompanyApp(user,role){loginView.hidden=true;companyApp.hidden=false;window.companyAdminVerified=true;window.companySessionVerified=false;window.companySessionSymbol="";const roleLabel=COMPANY_ADMIN_ROLE_LABELS[role]||"管理者";document.getElementById("companyAdminRoleBadge").textContent="企業管理 · "+roleLabel;bridge.setSymbol("");sessionStorage.removeItem(bridge.SKS);sessionStorage.removeItem(bridge.SKO);await window.loadPublicMarketState();bridge.render();renderCommonAccount(user);}
+ async function showCompanyApp(user,role){loginView.hidden=true;companyApp.hidden=false;window.companyAdminVerified=true;window.companySessionVerified=false;window.companySessionSymbol="";const roleLabel=COMPANY_ADMIN_ROLE_LABELS[role]||"管理者";document.getElementById("companyAdminRoleBadge").textContent="企業管理 · "+roleLabel;bridge.setSymbol("");sessionStorage.removeItem(bridge.SKS);sessionStorage.removeItem(bridge.SKO);await window.loadPublicMarketState();bridge.render();renderCommonAccount(user);try{await window.loadMyCompanyEmployment()}catch(error){console.warn("KURO MARKET employment status could not be loaded",error?.message||error);}}
  async function adminCheck(user){const {data,error}=await authDb.auth.getSession();if(error)throw error;const token=data.session?.access_token;if(!token)throw new Error("KUROLABのログイン状態を確認できません。");const response=await fetch("/api/kurogame-admin/admin-check",{method:"GET",headers:{Authorization:"Bearer "+token,Accept:"application/json"},credentials:"same-origin",cache:"no-store"}),result=await response.json().catch(()=>null);if(!response.ok)throw new Error(result?.error||"KUROADMINの管理者権限を確認できませんでした。");const role=String(result?.role||"").trim().toLowerCase();if(result?.isAdmin!==true||result.userId!==user.id||!Object.prototype.hasOwnProperty.call(COMPANY_ADMIN_ROLE_LABELS,role))throw new Error("企業管理画面はKUROADMINのサポート・モデレーター・管理者・オーナー権限が必要です。");return role;}
  window.kuroCompanyAuthAction=async function(action,payload={}){if(!window.companyAdminVerified||!authDb)throw new Error("先にKUROLAB共通アカウントでログインしてください。");const {data,error}=await authDb.auth.getSession();if(error)throw error;const token=data.session?.access_token;if(!token)throw new Error("KUROLABのログイン有効期限が切れました。");const response=await fetch("/api/kuro-market/company-auth",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify({action,...payload})}),result=await response.json().catch(()=>null);if(!response.ok){const err=new Error(result?.error||"会社認証に失敗しました。");err.code=result?.code;err.retryAfterSeconds=result?.retryAfterSeconds;throw err;}return result||{};};
  function closeCompanyGate(){const overlay=document.getElementById("companyGateOverlay"),form=document.getElementById("companyGateForm");if(overlay)overlay.hidden=true;if(form)form.innerHTML="";gateSymbol="";}
