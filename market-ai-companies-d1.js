@@ -4,6 +4,7 @@ import {
 } from "./kuro-market-d1.js";
 
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+import { appendMarketPerformanceHistory } from "./market-performance-history.js";
 
 const ORIGINS = new Set(["https://kurolab.cc.cd", "https://www.kurolab.cc.cd", "https://admin.kurolab.cc.cd"]);
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -418,7 +419,10 @@ async function runCompany(env, db, symbol, options = {}) {
       lastRevenue: cycle.revenue, lastExpenses: cycle.expenses, lastProfit: cycle.netProfit,
       lastBudgetKco: cycle.budgetKco, lastCash: finalCash,
       lastStockPrice: nextPrice, lastStockChangePct: Math.round(actualPriceChange * 100) / 100,
-      lastDecisionAt: now
+      lastDecisionAt: now,
+      performanceHistory: appendMarketPerformanceHistory(corp.aiManagement?.performanceHistory, {
+        at: now, revenue: cycle.revenue, expenses: cycle.expenses, profit: cycle.netProfit
+      })
     };
     const marketPriceChange = {
       before: previousPrice, after: nextPrice,
