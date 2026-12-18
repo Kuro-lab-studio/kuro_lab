@@ -2318,7 +2318,6 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const offerId = crypto.randomUUID();
     state.cos.push({ s: symbol, n: name, sec: sector, p: null, o: null, op: null, h: null, l: null, vol: 0, sh: shares });
     state.corp[symbol] = {
-      workOwnerUserId: auth.user.id,
       info: { legal: name + " 株式会社", ceo: founder, founded: new Date().toISOString().slice(0, 10), hq: "", biz: "", emp: 1, url: "" },
       policy: { vision: "", mid: "", div: "none", payout: 0, ret: "" },
       cash: used, treasury: 0, auth: Math.max(shares * 4, 1000000), fin: [], ir: [],
@@ -2335,9 +2334,13 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const sharedUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
     ).bind(JSON.stringify(state), now, auth.user.id, Number(shared.config_version || 1));
+    await ensureCompanyWorkSchema(db);
     const nextAccountRow = marketAccountRowFromModel(userRow, auth.user.id, account, now);
     const accountUpdate = await marketAccountPrepareUpdate(db, nextAccountRow, Number(userRow.version));
-    await guardedBatch(db, [sharedUpdate, accountUpdate]);
+    const founderEmployee = db.prepare(
+      "INSERT INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?)"
+    ).bind(crypto.randomUUID(),symbol,name,auth.user.id,"代表取締役",now,companyNextPayAt("monthly",Date.now()),now);
+    await guardedBatch(db, [sharedUpdate, accountUpdate, founderEmployee]);
     await adminAudit(db, auth.user.id, "company_founded", auth.user.id, { symbol, name, shares, price, contribution: used });
     const accountAfter = await marketAccountGet(db, auth.user.id);
     return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), account: safeAccountForClient(accountAfter), source: "cloudflare-d1" }, 200, origin);
@@ -2360,12 +2363,6 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
 
   if (body.action === "employees_list") {
     await ensureCompanyWorkSchema(db);
-    const ownerId = String(current.corp?.[symbol]?.workOwnerUserId || "");
-    if (ownerId && UUID_RE.test(ownerId)) {
-      await db.prepare(
-        "INSERT OR IGNORE INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?)"
-      ).bind(crypto.randomUUID(),symbol,String(company.n || symbol),ownerId,"代表取締役",new Date().toISOString(),companyNextPayAt("monthly",Date.now()),new Date().toISOString()).run();
-    }
     return json({ ok:true, viewerUserId:auth.user.id, ...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB), source:"cloudflare-turso" },200,origin);
   }
   if (body.action === "employee_self_register") {
