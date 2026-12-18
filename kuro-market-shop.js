@@ -66,15 +66,27 @@ function accountModel(row) {
     version: Number(row?.version) || 1
   };
 }
+async function accountGet(db,userId) {
+  if (db?.marketAccounts?.get) return db.marketAccounts.get(userId);
+  return db.prepare("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").bind(userId).first();
+}
+async function accountInsert(db,row) {
+  if (db?.marketAccounts?.prepareInsert) return db.marketAccounts.prepareInsert(row);
+  return db.prepare("INSERT OR IGNORE INTO market_user_accounts(user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(row.user_id,row.cash,row.holdings_json,row.wallets_json,row.orders_json,row.history_json,row.fx_history_json,row.version,row.created_at,row.updated_at);
+}
+async function accountUpdate(db,row,version) {
+  if (db?.marketAccounts?.prepareUpdate) return db.marketAccounts.prepareUpdate(row,version);
+  return db.prepare("UPDATE market_user_accounts SET cash=?,history_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=?").bind(row.cash,row.history_json,row.updated_at,row.user_id,version);
+}
 async function ensureAccount(db, userId) {
-  let row = await db.marketAccounts.get(userId);
+  let row = await accountGet(db,userId);
   if (!row) {
     const now = new Date().toISOString();
-    await db.batch([await db.marketAccounts.prepareInsert({
+    await db.batch([await accountInsert(db,{
       user_id:userId,cash:10000,holdings_json:"{}",wallets_json:"{}",orders_json:"[]",
       history_json:"[]",fx_history_json:"[]",version:1,created_at:now,updated_at:now
     })]);
-    row = await db.marketAccounts.get(userId);
+    row = await accountGet(db,userId);
   }
   if (!row) throw Object.assign(new Error("購入者のKCO口座を準備できませんでした。"), { status: 503 });
   return row;
@@ -102,10 +114,21 @@ export async function handleKuroMarketShopRequest(request, env) {
       let auth = null;
       if (request.headers.get("Authorization")) auth = await authenticate(request);
       const data = await listProducts(db, auth?.user?.id || null);
+      const shared = await db.prepare("SELECT state_json FROM market_shared_state WHERE id=1 LIMIT 1").first();
+      const state = parse(shared?.state_json, {}), companies = Array.isArray(state.cos) ? state.cos : [];
+      const companyProducts = companies.flatMap(company => {
+        const offers = state.corp?.[company.s]?.business?.offers;
+        return (Array.isArray(offers) ? offers : []).filter(offer => offer && offer.active !== false).slice(0,100).map(offer => ({
+          id: String(offer.id || company.s + "-" + (offer.name || "")), companySymbol:String(company.s),
+          companyName:String(company.n || company.s), name:text(offer.name || "企業商品",100),
+          description:text(offer.description || offer.summary || "",500), price:Number(offer.price)||0,
+          category:String(offer.segment || offer.model || "other"), image_url:text(offer.imageUrl || offer.image_url || "",2000)
+        })).filter(item => item.price > 0);
+      });
       const sales = auth ? await db.prepare(
         "SELECT id,product_id,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at FROM market_shop_sales WHERE buyer_user_id=? OR seller_user_id=? ORDER BY created_at DESC LIMIT 100"
       ).bind(auth.user.id,auth.user.id).all() : { results: [] };
-      return json({ok:true,...data,sales:sales.results||[],userId:auth?.user?.id||null});
+      return json({ok:true,...data,companyProducts,sales:sales.results||[],userId:auth?.user?.id||null});
     }
     const auth = await authenticate(request);
     const body = await request.json().catch(()=>({}));
@@ -171,8 +194,8 @@ export async function handleKuroMarketShopRequest(request, env) {
       const buyerNext = {...buyerRow,cash:buyer.cash,history_json:JSON.stringify(buyer.hist),version:Number(buyerRow.version)||1,updated_at:now};
       const sellerNext = {...sellerRow,cash:seller.cash,history_json:JSON.stringify(seller.hist),version:Number(sellerRow.version)||1,updated_at:now};
       const statements = [
-        await db.marketAccounts.prepareUpdate(buyerNext,Number(buyerRow.version)||1),
-        await db.marketAccounts.prepareUpdate(sellerNext,Number(sellerRow.version)||1),
+        await accountUpdate(db,buyerNext,Number(buyerRow.version)||1),
+        await accountUpdate(db,sellerNext,Number(sellerRow.version)||1),
         db.prepare("UPDATE market_shop_products SET stock=stock-?,updated_at=? WHERE id=? AND status='active' AND stock>=?").bind(quantity,now,id,quantity),
         db.prepare("INSERT INTO market_shop_sales(id,product_id,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(saleId,id,auth.user.id,product.seller_user_id,quantity,Number(product.price),total,now)
       ];
