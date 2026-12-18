@@ -501,7 +501,7 @@ fin(){const c=cur(),k=K(),st=stats(c,k);
  <div class="card kpi body"><small>1株利益 (EPS)</small><div class="big num">${st.eps!=null?f(st.eps,3):'-'}<span class="unit">KCO</span></div><small>流通株式数 ${f(st.free,0)}株で計算</small></div>
  <div class="card kpi body"><small>株価収益率 (PER)</small><div class="big num">${st.per?f(st.per,1):'-'}<span class="unit">倍</span></div><small>赤字・未登録のときは表示なし</small></div>
  <div class="card kpi body"><small>会社資金</small><div class="big num">${f(k.cash,0)}<span class="unit">KCO</span></div><small>増資や配当で増減します</small></div></div>
- ${k.aiManagement&&k.aiManagement.initialized?'<p class="note mt">AI社長が定期経営判断を行うと、売上・営業損益が「AI経営シミュレーション」として決算履歴へ自動記録されます。これらはKURO MARKET内のシミュレーション値で、現実の企業実績ではありません。</p>':''}
+ ${k.aiManagement&&k.aiManagement.initialized?'<p class="note mt">AI社長の売上・営業損益はAI経営シミュレーション欄と経営判断履歴で確認できます。正式な決算履歴には自動追加されません。</p>':''}
  <div class="card mt"><h2>決算を登録</h2><div class="body"><div class="frm">${field('期','<input id="f_l" maxlength="30" placeholder="例：2026年第4四半期">')}${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}</div>
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="f_p" checked>市場のニュースにも掲載する</label><button class="btn mt" onclick="addFin()">確認へ進む</button></div></div>
  <div class="card mt"><h2>決算履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th></th></tr></thead><tbody>${trow(st.all.map((x,i)=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><button class="btn sm r" onclick="delFin(${i})">削除</button></td></tr>`).join(''),6,'決算はまだ登録されていません')}</tbody></table></div></div>`},
@@ -825,7 +825,7 @@ function addFin(){const lb=txt('f_l'),rev=inp('f_r'),op=inp('f_o'),net=inp('f_n'
  if(!lb||![rev,op,net].every(isFinite)||rev<0)return toast('期・売上・営業利益・純利益を入力してください',1);
  go({title:'決算を登録します',ok:'登録する',lines:[lb,`売上 ${f(rev)} ／ 営業利益 ${f(op)} ／ 純利益 ${f(net)} KCO`,...(pub?['市場のニュースにも掲載します。']:[])]},
   ()=>mut((s,k,c)=>{k.fin.unshift({q:lb,rev,op,net,source:'manual',createdAt:new Date().toISOString()});k.fin=k.fin.slice(0,40);if(pub){s.news.unshift(['本日',`${c.n}、${lb}決算：売上${f(rev,0)}・純利益${f(net,0)} KCO`]);s.news=s.news.slice(0,20)}return{m:`決算を登録：${lb}`}}))}
-function delFin(i){const x=K().fin[i];if(!x)return;go({title:'決算を削除します',danger:1,ok:'削除する',lines:[`${x.q}（売上 ${f(x.rev)} ／ 純利益 ${f(x.net)}）`]},()=>mut((s,k)=>{const y=k.fin.splice(i,1)[0];return{m:'決算を削除：'+(y?y.q:'')}}))}
+function delFin(i){const visible=officialFinancialStatements(K()),x=visible[i];if(!x)return;go({title:'決算を削除します',danger:1,ok:'削除する',lines:[`${x.q}（売上 ${f(x.rev)} ／ 純利益 ${f(x.net)}）`]},()=>mut((s,k)=>{const index=k.fin.indexOf(x);const y=index>=0?k.fin.splice(index,1)[0]:null;return{m:'決算を削除：'+(y?y.q:'')}}))}
 function postIr(){const t=txt('n_t'),b=txt('n_b'),pub=$('n_p').checked;if(!t)return toast('見出しを入力してください',1);
  go({title:'IRを発表します',ok:'発表する',lines:[t,...(b?[b]:[]),...(pub?['市場のニュースにも掲載します。']:[])]},
   ()=>mut((s,k,c)=>{k.ir.unshift({t:new Date().toLocaleString('ja-JP'),title:t,body:b});k.ir=k.ir.slice(0,50);if(pub){s.news.unshift(['本日',`${c.n}：${t}`]);s.news=s.news.slice(0,20)}return{m:'IRを発表：'+t}}))}
