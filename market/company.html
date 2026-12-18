@@ -947,7 +947,7 @@ function render(){const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav
  $('view').innerHTML=views[tab]();
  if(!edit)$('view').querySelectorAll('input:not([data-company-auth-control]),select,textarea,button:not([data-company-auth-control])').forEach(e=>{e.disabled=true})}
 /* 市場画面が価格を保存するたびに、入力欄のない画面だけ自動更新 */
-addEventListener('storage',e=>{if(e.key!==KEY)return;if(authed()){if(tab==='dash'||tab==='holders'||tab==='log'){S=rd();render()}}else{S=rd();if(S&&$('lk'))updLanding();else render()}});
+addEventListener('storage',e=>{if(e.key!=='kuro_market_v2')return;if(authed()){if(tab==='dash'||tab==='holders'||tab==='log'){S=rd();render()}}else{S=rd();if(S&&$('lk'))updLanding();else render()}});
 render();
 </script>
 
