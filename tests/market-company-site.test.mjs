@@ -21,13 +21,17 @@ test("company official website inline scripts are valid JavaScript", () => {
   }
 });
 
-test("company console exposes only the optional top image setting", () => {
+test("company console exposes optional company icon and top image settings", () => {
   const html = read("market/company.html");
   assert.match(html, /\['site',\s*'公式サイト'\]/);
   assert.match(html, /siteTopImageFile/);
   assert.match(html, /uploadCompanySiteTopImage/);
   assert.match(html, /removeCompanySiteTopImage/);
-  assert.match(html, /k\.site=\{heroImageUrl:imageUrl,updatedAt:new Date\(\)\.toISOString\(\)\}/);
+  assert.match(html, /siteCompanyIconFile/);
+  assert.match(html, /uploadCompanySiteIcon/);
+  assert.match(html, /removeCompanySiteIcon/);
+  assert.ok(html.includes("iconImageUrl:imageUrl"));
+  assert.ok(html.includes("...(k.site||{})"));
   assert.doesNotMatch(html, /site_published|site_show_company|site_show_policy|site_show_business|site_show_ir|site_show_market|site_show_performance|saveCompanySiteSettings/);
   assert.match(html, /kuroMarketCompanySiteImageUpload/);
 });
@@ -42,6 +46,9 @@ test("public company pages automatically reflect registered company information"
   assert.match(html, /corp\.fin/);
   assert.match(html, /corp\.ir/);
   assert.match(html, /heroImageUrl/);
+  assert.match(html, /iconImageUrl/);
+  assert.match(html, /company-link-icon/);
+  assert.match(html, /company-identity-icon/);
   assert.match(html, /KuroMarketPublicData\.load\(\{force:true\}\)/);
 });
 
@@ -53,6 +60,8 @@ test("company top image upload is persistent and protected by company session", 
   assert.ok(api.includes('const folder = "kuro-market/company-sites/" + symbol'));
   assert.ok(api.includes('url.pathname === "/api/kuro-market/company-site-image"'));
   assert.match(api, /site\.heroImageUrl/);
+  assert.match(api, /site\.iconImageUrl/);
+  assert.ok(api.includes('const asset = String(url.searchParams.get("asset") || "top")'));
   assert.match(api, /CLOUDINARY_API_KEY/);
   assert.match(api, /CLOUDINARY_API_SECRET/);
   assert.match(api, /cloudinarySha1Hex/);
