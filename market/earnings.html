@@ -63,7 +63,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
 <section class="stats panel" aria-label="企業業績の概要">
  <div class="stat"><small>上場企業</small><div class="value" id="stat-companies">—</div><div class="subnote">市場に登録された企業数</div></div>
  <div class="stat"><small>業績記録あり</small><div class="value" id="stat-recorded">—</div><div class="subnote">決算または営業実績が保存済み</div></div>
- <div class="stat"><small>保存済み決算売上合計</small><div class="value" id="stat-revenue">—</div><div class="subnote">取得できた直近40件以内の記録合計</div></div>
+ <div class="stat"><small>検証済み決算売上合計</small><div class="value" id="stat-revenue">—</div><div class="subnote">検証済みの決算記録のみ合算</div></div>
  <div class="stat"><small>更新企業</small><div class="value" id="stat-updated">—</div><div class="subnote">直近24時間に業績記録を更新</div></div>
 </section>
 <div class="toolbar panel">
@@ -76,7 +76,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
  <section class="panel"><div class="panel-head"><span>上場企業一覧</span><span class="tag">保存済みデータ</span></div><div class="company-list" id="companies"><div class="empty">企業データを読み込んでいます…</div></div></section>
  <section class="panel detail" id="detail"><div class="empty">企業を選択すると営業・売上の詳細を表示します。</div></section>
 </div>
-<div class="note"><strong>数値について</strong><br>売上・費用・販売数・顧客数は企業ごとに保存された実績値です。まだ記録されていない項目は「—」で表示します。企業が登録した決算、AI経営記録、NPC市場での営業実績は区別して表示します。保存済み期間の合計は全期間の累計とは限りません。</div>
+<div class="note"><strong>数値について</strong><br>直近売上・利益の一覧、集計、業績グラフには、検証済み決算またはシステム記録のみを使用します。企業が手入力した決算は「企業申告・未検証」として履歴に残しますが、ランキング・合計・EPS・PERには反映しません。AI経営記録とNPC市場の営業実績も区別して表示します。</div>
 </main>
 <footer>KURO MARKET · COMPANY PERFORMANCE <span id="source-note">／ Turso public market snapshot</span></footer>
 <script src="/market/market-data.js?v=20261213-turso-public-read"></script>
@@ -126,7 +126,8 @@ function getSnapshot(company){
 function companyStatus(snapshot){
  if(snapshot.ai.initialized===true)return '<span class="tag '+(snapshot.ai.status==="営業中"?"live":"warn")+'">'+esc(snapshot.ai.status||"AI経営")+'</span>';
  if(snapshot.business.lastCycleAt)return '<span class="tag live">営業実績あり</span>';
- return '<span class="tag">業績記録</span>';
+ if(snapshot.declaredRecords.length)return '<span class="tag warn">未検証申告のみ</span>';
+ return '<span class="tag">業績記録なし</span>';
 }
 function sortedCompanies(){
  const q=$("search").value.trim().toLowerCase(),mode=$("sort").value;
