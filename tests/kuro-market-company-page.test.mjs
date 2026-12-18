@@ -149,7 +149,8 @@ test("company saves merge only own company data and preserve market-wide setting
       AB: {
         cash: 500, treasury: 20, auth: 5000,
         info: { emp: 5 }, policy: { vision: "old" },
-        business: { totalRevenue: 900, shopRevenue: 300, shopSales: 12, offers: [] }
+        business: { totalRevenue: 900, shopRevenue: 300, shopSales: 12, offers: [] },
+        fin: [{ id: "existing-statement", q: "2026 Q1", rev: 100, op: 20, net: 10, source: "company-declaration", verified: false }]
       },
       CD: { info: { emp: 9 } }
     },
@@ -174,6 +175,7 @@ test("company saves merge only own company data and preserve market-wide setting
   submitted.corp.AB.treasury = 999;
   submitted.corp.AB.business.shopRevenue = 999999999;
   submitted.corp.AB.business.shopSales = 999999;
+  submitted.corp.AB.fin = [{ id: "forged", q: "2026 Q2", rev: 999999999, op: 999999999, net: 999999999, source: "manual", verified: true }];
   submitted.corp.CD.info.emp = 999;
   const merged = sandbox.mergeCompanyScopedState(submitted, current, "AB");
   assert.equal(merged.cos[0].n, "New");
@@ -186,6 +188,7 @@ test("company saves merge only own company data and preserve market-wide setting
   assert.equal(merged.corp.AB.treasury, 20, "company console cannot forge treasury shares");
   assert.equal(merged.corp.AB.business.shopRevenue, 300, "company console cannot forge shop revenue");
   assert.equal(merged.corp.AB.business.shopSales, 12, "company console cannot forge shop sales count");
+  assert.deepEqual(JSON.parse(JSON.stringify(merged.corp.AB.fin)), JSON.parse(JSON.stringify(current.corp.AB.fin)), "company console cannot alter the append-only earnings history");
   assert.equal(merged.corp.CD.info.emp, 9);
   assert.equal(JSON.stringify(merged.fx), JSON.stringify(current.fx));
   assert.equal(JSON.stringify(merged.news), JSON.stringify(current.news));
@@ -215,6 +218,79 @@ test("company state validation rejects direct cash and treasury balance changes"
     next.corp.AB[key] = value;
     assert.throws(() => sandbox.validateCompanyState(next, current, "AB"), /会社資金・自己株式/);
   }
+});
+
+test("company state validation rejects editing or deleting a registered earnings statement", () => {
+  const source = workerFunction("validateCompanyState", "handleKuroMarketCompanyRequest");
+  const sandbox = {
+    equalValue: (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null)
+  };
+  vm.runInNewContext(`${source}; this.validateCompanyState = validateCompanyState;`, sandbox);
+  const current = {
+    cos: [{ s: "AB", n: "Company", sec: "Technology", sh: 1000 }],
+    corp: { AB: {
+      cash: 500, treasury: 0, auth: 5000,
+      info: { emp: 5 }, policy: { payout: 0 },
+      fin: [{ id: "s1", q: "2026 Q1", rev: 100, op: 20, net: 10, source: "company-declaration", verified: false }],
+      ir: [], log: [], business: { offers: [] }
+    } },
+    fx: [], news: [], newsArticles: [], newsSettings: {}, notice: null,
+    halt: false, peg: { c: "USD", n: 1 }, fxUpdatedAt: 0
+  };
+  for (const mutate of [
+    next => { next.corp.AB.fin[0].rev = 999999; },
+    next => { next.corp.AB.fin = []; },
+    next => { next.corp.AB.fin.push({ q: "fake", rev: 1e12, verified: true }); }
+  ]) {
+    const next = structuredClone(current);
+    mutate(next);
+    assert.throws(() => sandbox.validateCompanyState(next, current, "AB"), /決算履歴/);
+  }
+});
+
+test("company earnings statements are server-created, explicitly unverified, and append-only", () => {
+  const start = worker.indexOf("function createCompanyEarningsStatement(");
+  const end = worker.indexOf("function mergeCompanyScopedState(", start + 1);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const source = worker.slice(start, end);
+  const sandbox = { crypto: { randomUUID: () => "server-generated-id" } };
+  vm.runInNewContext(`${source}; this.createCompanyEarningsStatement = createCompanyEarningsStatement;`, sandbox);
+  const corp = { fin: [{ id: "old", q: "2026 Q1" }], log: [] };
+  const record = sandbox.createCompanyEarningsStatement(corp, {
+    period: "2026年第2四半期", revenue: 1200, operatingProfit: 180, netProfit: 90,
+    source: "verified-ledger", verified: true
+  }, "AB", "2026-12-18T00:00:00.000Z");
+  assert.equal(record.id, "server-generated-id");
+  assert.equal(record.rev, 1200);
+  assert.equal(record.op, 180);
+  assert.equal(record.net, 90);
+  assert.equal(record.source, "company-declaration");
+  assert.equal(record.verified, false);
+  assert.equal(record.verificationStatus, "unverified");
+  assert.equal(corp.fin.length, 2);
+  assert.equal(corp.fin[0].id, "server-generated-id");
+  assert.equal(corp.fin[1].id, "old");
+  assert.throws(() => sandbox.createCompanyEarningsStatement(corp, {
+    period: "invalid", revenue: -1, operatingProfit: 0, netProfit: 0
+  }, "AB"), /決算期/);
+  const fullCorp = { fin: Array.from({ length: 40 }, (_, i) => ({ id: String(i) })) };
+  assert.throws(() => sandbox.createCompanyEarningsStatement(fullCorp, {
+    period: "2026 Q3", revenue: 1, operatingProfit: 1, netProfit: 1
+  }, "AB"), /40件/);
+});
+
+test("company earnings registration uses the dedicated API and does not publish or delete financial records", () => {
+  const start = html.indexOf("function addFin()");
+  const end = html.indexOf("function postIr()", start + 1);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const source = html.slice(start, end);
+  assert.match(source, /action:'earnings_register'/);
+  assert.doesNotMatch(source, /k\.fin\.(?:unshift|splice)|s\.news\.unshift/);
+  assert.doesNotMatch(html, /function delFin\(/);
+  assert.match(html, /verified===true&&x\?\.source==='verified-ledger'/);
+  assert.match(html, /企業申告・未検証/);
 });
 
 test("market page inline JavaScript parses and lists issued shares and market capitalization", () => {
@@ -622,4 +698,12 @@ test("company admin avatar and frame previews use the active public Storage rela
   assert.ok(html.includes('"/api/kurogame-public/storage-relay?resource="'));
   assert.equal(html.includes('"/api/kuro-storage-relay?resource="'), false,
     "the retired /api/kuro-storage-relay route must not be used by the company admin page");
+});
+
+test("company earnings API only stores server-generated unverified declarations", () => {
+  const action = worker.slice(worker.indexOf('if (body.action === "earnings_register")'), worker.indexOf('if (body.action === "buyback")'));
+  assert.ok(action.includes("createCompanyEarningsStatement(corp, body, symbol)"));
+  assert.ok(action.includes('"company_earnings_registered"'));
+  assert.ok(action.includes('verificationStatus: "unverified"'));
+  assert.ok(action.includes('WHERE id=1 AND version=? AND config_version=?'));
 });
