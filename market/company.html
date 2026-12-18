@@ -382,12 +382,16 @@ function isAutomatedFinancialRecord(record){
  return source==='npc-market'||source==='ai-management'||
   label.startsWith('NPC市場決算')||label.startsWith('AI経営シミュレーション');
 }
-function officialFinancialStatements(k){
+function companyDeclaredFinancialStatements(k){
  const rows=Array.isArray(k?.fin)?k.fin:[];
  return rows.filter(x=>!isAutomatedFinancialRecord(x));
 }
-function stats(c,k){const free=Number(c.sh)>0?Math.max(0,Number(c.sh)-Number(k.treasury||0)):null,all=officialFinancialStatements(k),f4=all.slice(0,4),ttm=f4.length?f4.reduce((t,x)=>t+(Number(x.net)||0),0):null,eps=ttm!=null&&free>0?ttm/free:null;
- return{free,f4,all,ttm,eps,per:eps>0&&Number(c.p)>0?Number(c.p)/eps:null,bps:null}}
+function officialFinancialStatements(k){
+ const rows=Array.isArray(k?.fin)?k.fin:[];
+ return rows.filter(x=>x?.verified===true&&x?.source==='verified-ledger');
+}
+function stats(c,k){const free=Number(c.sh)>0?Math.max(0,Number(c.sh)-Number(k.treasury||0)):null,all=companyDeclaredFinancialStatements(k),official=officialFinancialStatements(k),f4=official.slice(0,4),ttm=f4.length?f4.reduce((t,x)=>t+(Number(x.net)||0),0):null,eps=ttm!=null&&free>0?ttm/free:null;
+ return{free,f4,all,official,ttm,eps,per:eps>0&&Number(c.p)>0?Number(c.p)/eps:null,bps:null}}
 /* ===== 画面 ===== */
 const views={
 dash(){const c=cur(),k=K(),st=stats(c,k),l=st.all[0],h=S.hold[SYM],ai=k.aiManagement&&k.aiManagement.initialized?k.aiManagement:null;
@@ -402,7 +406,7 @@ dash(){const c=cur(),k=K(),st=stats(c,k),l=st.all[0],h=S.hold[SYM],ai=k.aiManage
  kp('株価評価変化',sg(ai.lastStockChangePct),'%','直近の業績連動評価')+
  '</div><p class="note">AI社長の方針：'+esc(ai.lastActionLabel||'—')+' ／ 最終判断：'+esc(ai.lastDecisionAt?new Date(ai.lastDecisionAt).toLocaleString('ja-JP'):'—')+'。この数値はKURO MARKET内のAI経営シミュレーションであり、現実の企業実績ではありません。</p></div></div>':''}
  <div class="grid g2 mt"><div class="card"><h2>株式の概況</h2>${kv([['発行可能株式総数',(Number(k.auth)>0?f(k.auth,0):'—')+' 株'],['発行済株式数',(Number(c.sh)>0?f(c.sh,0):'—')+' 株'],['自己株式',(Number(c.sh)>0?f(k.treasury,0):'—')+' 株'],['流通株式数',f(st.free,0)+' 株'],['最新の株主（ユーザー）',h?f(h.q,0)+' 株（'+f(h.q/c.sh*100,2)+'%）':'保有なし']])}</div>
- <div class="card"><h2>業績と株価指標<span class="hint">${l?esc(l.q):'決算は未登録です'}</span></h2>${l?kv([['売上',f(l.rev)+' KCO'],['営業利益',f(l.op)+' KCO'],['純利益',f(l.net)+' KCO'],['直近'+st.f4.length+'期の1株利益(EPS)',st.eps!=null?f(st.eps,3)+' KCO':'-'],['株価収益率(PER)',st.per?f(st.per,1)+' 倍':'-']]):'<div class="body" style="color:var(--sub)">「財務・決算」から決算を登録すると表示されます。</div>'}</div></div>
+ <div class="card"><h2>業績と株価指標<span class="hint">${l?esc(l.q):'決算は未登録です'}</span></h2>${l?kv([['売上（企業申告）',f(l.rev)+' KCO'],['営業利益（企業申告）',f(l.op)+' KCO'],['純利益（企業申告）',f(l.net)+' KCO'],['検証済み決算によるEPS',st.eps!=null?f(st.eps,3)+' KCO':'—'],['検証済み決算によるPER',st.per?f(st.per,1)+' 倍':'—']])+'<p class="note">企業申告額は未検証の参考情報です。EPS・PERには検証済み決算のみを使用します。</p>':'<div class="body" style="color:var(--sub)">企業申告は未登録です。検証済み決算もまだありません。</div>'}</div></div>
  <div class="grid g2 mt"><div class="card"><h2>経営方針</h2><div class="body">${k.policy.vision?`<div class="txt">${esc(k.policy.vision)}</div>`:'<span style="color:var(--sub)">未設定です</span>'}<p class="note">配当方針：${esc(DIVP[k.policy.div]||'-')}${k.policy.div==='perf'?'（配当性向の目標 '+f(k.policy.payout,0)+'%）':''}</p></div></div>
  <div class="card"><h2>直近の経営操作</h2><div class="scroll"><table><tbody>${trow(k.log.slice(0,5).map(x=>`<tr><td class="l w"><small style="color:var(--sub)">${esc(x.t)}</small><br>${esc(x.a)}</td></tr>`).join(''),1,'操作履歴はまだありません')}</tbody></table></div></div></div>`},
 business(){const k=K(),b=k.business||{offers:[]},offers=Array.isArray(b.offers)?b.offers:[],sumRevenue=Number(b.lastRevenue||0),sumProfit=Number(b.lastProfit||0);
@@ -524,8 +528,9 @@ fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
  <p class="note">企業ショップ売上は購入者が支払った商品代金の全額です。累計売上合計にも含まれており、二重計上はしません。増資・借入・株式取引などの資金移動は売上に含みません。ここに表示する累計売上は、手入力の正式な決算履歴とは別のシステム集計です。</p>
  </div></div>
  <div class="card mt"><h2>決算を登録</h2><div class="body"><div class="frm">${field('期','<input id="f_l" maxlength="30" placeholder="例：2026年第4四半期">')}${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}</div>
- <label class="chk" style="margin-top:12px"><input type="checkbox" id="f_p" checked>市場のニュースにも掲載する</label><button class="btn mt" onclick="addFin()">確認へ進む</button></div></div>
- <div class="card mt"><h2>決算履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th></th></tr></thead><tbody>${trow(st.all.map((x,i)=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><button class="btn sm r" onclick="delFin(${i})">削除</button></td></tr>`).join(''),6,'決算はまだ登録されていません')}</tbody></table></div></div>`},
+ <p class="note">ここに登録する数値は企業による申告で、外部資料や取引記録との照合前です。市場ニュースへの自動掲載やEPS・PERへの反映は行いません。同じ決算期を再登録した場合は新しい申告が最新となり、過去の申告も履歴として残ります。</p>
+ <button class="btn mt" onclick="addFin()">企業申告として登録</button></div></div>
+ <div class="card mt"><h2>決算申告履歴</h2><div class="scroll"><table><thead><tr><th>期</th><th>売上</th><th>営業利益</th><th>純利益</th><th>営業利益率</th><th>区分</th></tr></thead><tbody>${trow(st.all.map(x=>`<tr><td>${esc(x.q)}</td><td class="num">${f(x.rev)}</td><td class="num ${cls(x.op)}">${f(x.op)}</td><td class="num ${cls(x.net)}">${f(x.net)}</td><td class="num">${x.rev>0?f(x.op/x.rev*100,1)+'%':'-'}</td><td><span class="tag">企業申告・未検証</span></td></tr>`).join(''),6,'決算申告はまだありません')}</tbody></table></div></div>`},
 holders(){const c=cur(),k=K(),h=S.hold[SYM],u=h?h.q:0,tr=k.treasury,ot=Math.max(0,c.sh-u-tr),P=x=>Number(c.sh)>0?x/c.sh*100:null;
  if(!(Number(c.sh)>0))return'<div class="card body">発行済株式数は未設定です。初値と発行済株式数が登録されると、株主構成を表示します。</div>';
  return`<div class="card"><h2>株主構成<span class="hint">発行済 ${f(c.sh,0)}株</span></h2><div class="body"><div class="stack" role="img" aria-label="株主構成"><i style="width:${P(u)}%;background:var(--gold)"></i><i style="width:${P(tr)}%;background:var(--sub)"></i><i style="width:${P(ot)}%;background:var(--down);opacity:.55"></i></div>
@@ -965,11 +970,27 @@ function chgAuth(){const c=cur(),k=K(),v=inp('a_v'),u=val('a_u');if(!isFinite(v)
  go({title:'発行可能株式総数を変更します（定款変更）',danger:1,ok:'変更する',lines:[`${f(k.auth,0)} → ${f(n,0)} 株`,`発行済株式数 ${f(c.sh,0)}株に対する上限の余裕：${f(n-c.sh,0)}株`]},
   ()=>mut((s,kk,cc)=>{const nn=u==='%'?Math.round(kk.auth*(1+v/100)):kk.auth+Math.trunc(v);if(nn<cc.sh)return{e:'発行済株式数を下回る変更はできません'};const b=kk.auth;kk.auth=nn;return{m:`発行可能株式総数を変更：${f(b,0)} → ${f(nn,0)} 株`}}))}
 /* ===== 操作：財務・IR ===== */
-function addFin(){const lb=txt('f_l'),rev=inp('f_r'),op=inp('f_o'),net=inp('f_n'),pub=$('f_p').checked;
- if(!lb||![rev,op,net].every(isFinite)||rev<0)return toast('期・売上・営業利益・純利益を入力してください',1);
- go({title:'決算を登録します',ok:'登録する',lines:[lb,`売上 ${f(rev)} ／ 営業利益 ${f(op)} ／ 純利益 ${f(net)} KCO`,...(pub?['市場のニュースにも掲載します。']:[])]},
-  ()=>mut((s,k,c)=>{k.fin.unshift({q:lb,rev,op,net,source:'manual',createdAt:new Date().toISOString()});k.fin=k.fin.slice(0,40);if(pub){s.news.unshift(['本日',`${c.n}、${lb}決算：売上${f(rev,0)}・純利益${f(net,0)} KCO`]);s.news=s.news.slice(0,20)}return{m:`決算を登録：${lb}`}}))}
-function delFin(i){const visible=officialFinancialStatements(K()),x=visible[i];if(!x)return;go({title:'決算を削除します',danger:1,ok:'削除する',lines:[`${x.q}（売上 ${f(x.rev)} ／ 純利益 ${f(x.net)}）`]},()=>mut((s,k)=>{const index=k.fin.indexOf(x);const y=index>=0?k.fin.splice(index,1)[0]:null;return{m:'決算を削除：'+(y?y.q:'')}}))}
+function addFin(){
+ const period=txt('f_l'),revenue=inp('f_r'),operatingProfit=inp('f_o'),netProfit=inp('f_n');
+ if(!period||![revenue,operatingProfit,netProfit].every(Number.isFinite)||revenue<0)return toast('期・売上・営業利益・純利益を入力してください',1);
+ go({title:'企業申告として決算を登録します',ok:'登録する',lines:[
+  period,`売上 ${f(revenue)} ／ 営業利益 ${f(operatingProfit)} ／ 純利益 ${f(netProfit)} KCO`,
+  'この数値は企業申告・未検証として記録され、EPS・PERには反映されません。',
+  '登録後の編集・削除はできません。同じ期を再登録すると訂正履歴として追加されます。'
+ ]},async()=>{
+  try{
+   const result=await window.kuroMarketCompanyApi('POST',{
+    action:'earnings_register',symbol:SYM,period,revenue,operatingProfit,netProfit,
+    configVersion:marketSharedVersion
+   });
+   marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
+   const account=S?{cash:S.cash,hold:S.hold,wal:S.wal,ord:S.ord,hist:S.hist,fxh:S.fxh}:{};
+   S={...(result.state||{}),...account};
+   $('f_l').value='';$('f_r').value='';$('f_o').value='';$('f_n').value='';
+   render();toast('企業申告として登録しました（未検証）');
+  }catch(error){toast(error?.message||'決算の登録に失敗しました',1)}
+ });
+}
 function postIr(){const t=txt('n_t'),b=txt('n_b'),pub=$('n_p').checked;if(!t)return toast('見出しを入力してください',1);
  go({title:'IRを発表します',ok:'発表する',lines:[t,...(b?[b]:[]),...(pub?['市場のニュースにも掲載します。']:[])]},
   ()=>mut((s,k,c)=>{k.ir.unshift({t:new Date().toLocaleString('ja-JP'),title:t,body:b});k.ir=k.ir.slice(0,50);if(pub){s.news.unshift(['本日',`${c.n}：${t}`]);s.news=s.news.slice(0,20)}return{m:'IRを発表：'+t}}))}
