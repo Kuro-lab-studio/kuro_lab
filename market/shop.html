@@ -28,6 +28,7 @@ main{max-width:1180px;margin:auto;padding:24px 18px 60px}.intro{display:flex;jus
 .product-detail-copy{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;font-size:13px}
 .product-detail-copy p{margin:0 0 13px}.product-detail-price{font-size:21px;font-weight:700;margin:10px 0}.product-detail-buy{margin-top:10px;width:100%;padding:11px}.company-site-link{display:block;margin-top:9px;color:var(--sub);font-size:10px;text-decoration:none}.company-site-link:hover{text-decoration:underline}
 @media(max-width:650px){.product-detail-content{grid-template-columns:1fr}.product-detail-gallery img:first-child{height:220px}}
+.product-detail-media{display:grid;gap:12px;align-content:start}.product-detail-videos{display:grid;gap:10px}.product-detail-videos video{display:block;width:100%;max-height:300px;background:#111;border-radius:4px;object-fit:contain}
 </style>
 </head>
 <body>
@@ -89,8 +90,12 @@ window.showCompanyProduct=(symbol,id)=>{
  const validUrl=url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(String(url||""));
  const images=(Array.isArray(p.images)?p.images:[]).filter(validUrl).slice(0,8);
  if(!images.length&&validUrl(p.image_url))images.push(p.image_url);
+ const validVideoUrl=url=>/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/video\/upload\//.test(String(url||""));
+ const videos=(Array.isArray(p.videos)?p.videos:[]).filter(validVideoUrl).slice(0,3);
  const backdrop=document.createElement("div");backdrop.className="product-detail-backdrop";
- const gallery=images.length?'<div class="product-detail-gallery">'+images.map((url,index)=>'<img src="'+esc(url)+'" alt="'+esc(p.name)+' '+(index+1)+'" loading="lazy">').join("")+'</div>':'<div class="empty">商品画像は登録されていません。</div>';
+ const imageGallery=images.length?'<div class="product-detail-gallery">'+images.map((url,index)=>'<img src="'+esc(url)+'" alt="'+esc(p.name)+' '+(index+1)+'" loading="lazy">').join("")+'</div>':'';
+ const videoGallery=videos.length?'<div class="product-detail-videos">'+videos.map((url,index)=>'<video src="'+esc(url)+'" controls playsinline preload="metadata" aria-label="'+esc(p.name)+' 動画 '+(index+1)+'"></video>').join("")+'</div>':'';
+ const gallery=images.length||videos.length?'<div class="product-detail-media">'+imageGallery+videoGallery+'</div>':'<div class="empty">商品画像・動画は登録されていません。</div>';
  const supply=p.availableQuantity===null?"供給数：制限なし":"今期の供給残り "+Number(p.availableQuantity||0).toLocaleString("ja-JP")+" 件";
  const purchaseLabel=!userId?"ログインして購入":p.canPurchase?"購入する":(p.purchaseStatus||"購入できません");
  backdrop.innerHTML='<section class="product-detail-dialog" role="dialog" aria-modal="true" aria-label="'+esc(p.name)+'の商品詳細"><div class="product-detail-head"><h2>'+esc(p.name)+'</h2><button class="product-detail-close" type="button">閉じる</button></div><div class="product-detail-content">'+gallery+'<div class="product-detail-copy"><small>'+esc(p.companyName)+' / '+esc(p.companySymbol)+'</small><div class="product-detail-price">'+money(p.price)+' KCO</div><p class="stock">'+esc(supply)+'</p>'+(p.description?'<p>'+esc(p.description)+'</p>':'')+(p.details?'<p>'+esc(p.details)+'</p>':'<p>詳細情報は企業公式サイトをご確認ください。</p>')+'<p><a href="/market/company-site.html?symbol='+encodeURIComponent(p.companySymbol)+'">企業公式サイトを見る ↗</a></p><button class="primary product-detail-buy" type="button" '+(userId&&p.canPurchase?"":"disabled")+'>'+esc(purchaseLabel)+'</button></div></div></section>';
