@@ -176,9 +176,10 @@ function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.c
  if(!k)k=s.corp[sym]={info:{legal:c.n+' 株式会社',ceo:'',founded:'',hq:'',biz:'',emp:0,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:0,fin:[],ir:[],log:[]};
  k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.site.iconImageUrl=String(k.site.iconImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
 let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1;
+let companyWorkData={viewerUserId:'',employees:[],invites:[],payroll:[]},companyWorkSearchResults=[],companyWorkQuery='';
 const authed=()=>window.companyAdminVerified===true&&window.companySessionVerified===true&&window.companySessionSymbol===SYM&&sessionStorage.getItem(SKO)==='1'&&!!S&&S.cos.some(c=>c.s===SYM);
 const cur=()=>S.cos.find(c=>c.s===SYM),K=()=>ens(S,SYM);
-const TABS=[['dash','概要'],['business','事業経営'],['info','会社情報'],['policy','経営方針'],['site','公式サイト'],['shares','株式管理'],['buyback','自社株買い'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
+const TABS=[['dash','概要'],['business','事業経営'],['employees','人事・給与'],['info','会社情報'],['policy','経営方針'],['site','公式サイト'],['shares','株式管理'],['buyback','自社株買い'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
 function toast(m,err){const t=$('toast');t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
 /* ===== 経営操作モード・確認ダイアログ ===== */
 let edit=false,editEnd=0,editTimer=null;const EDIT_MS=10*60*1000;
@@ -558,6 +559,34 @@ ir(){const k=K();
  return`<div class="card"><h2>IRを発表する<span class="hint">投資家向けのお知らせです</span></h2><div class="body"><div class="frm">${field('見出し','<input id="n_t" maxlength="80" placeholder="例：新工場の建設を決定">','full')}${field('本文','<textarea id="n_b" maxlength="500"></textarea>','full')}</div>
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="n_p" checked>市場のニュースにも掲載する</label><button class="btn mt" onclick="postIr()">確認へ進む</button></div></div>
  <div class="card mt"><h2>発表履歴</h2><div class="scroll"><table><tbody>${trow(k.ir.map((x,i)=>`<tr><td class="l w"><small style="color:var(--sub)">${esc(x.t)}</small><br><b>${esc(x.title)}</b>${x.body?`<div class="txt">${esc(x.body)}</div>`:''}</td><td style="vertical-align:top"><button class="btn sm r" onclick="delIr(${i})">削除</button></td></tr>`).join(''),2,'発表はまだありません')}</tbody></table></div></div>`},
+employees(){
+ const d=companyWorkData||{employees:[],invites:[],payroll:[]};
+ const active=(d.employees||[]).filter(x=>x.status==="active");
+ const monthly=active.reduce((sum,x)=>sum+Number(x.salary||0)*(x.pay_frequency==="weekly"?52/12:1),0);
+ const profileName=x=>String(x.displayName||x.username||"KUROユーザー");
+ const payday=x=>Number(x.next_pay_at)>0?new Date(Number(x.next_pay_at)).toLocaleString("ja-JP"):"—";
+ const employeeRows=active.length?active.map(x=>'<tr><td class="l"><b>'+esc(profileName(x))+'</b><small style="display:block;color:var(--sub)">'+esc(x.username?"@"+x.username:x.user_id)+'</small></td><td><input id="ew_role_'+esc(x.id)+'" maxlength="30" value="'+esc(x.role||"一般社員")+'" aria-label="役職"></td><td><input id="ew_salary_'+esc(x.id)+'" type="number" min="0" max="1000000000" step="0.01" value="'+Number(x.salary||0)+'" aria-label="給与"></td><td><select id="ew_freq_'+esc(x.id)+'" aria-label="支給周期"><option value="monthly" '+(x.pay_frequency!=="weekly"?"selected":"")+'>毎月</option><option value="weekly" '+(x.pay_frequency==="weekly"?"selected":"")+'>毎週</option></select></td><td>'+esc(payday(x))+'</td><td><div class="tabs"><button class="btn sm" onclick="updateCompanyEmployee(\''+esc(x.id)+'\')">変更を保存</button><button class="btn sm g" onclick="payCompanyEmployee(\''+esc(x.id)+'\')">今すぐ支給</button><button class="btn sm r" onclick="terminateCompanyEmployee(\''+esc(x.id)+'\')">退職処理</button></div></td></tr>').join(""):'<tr><td class="empty" colspan="6">社員はまだ登録されていません。</td></tr>';
+ const inviteRows=(d.invites||[]).length?(d.invites||[]).map(x=>'<tr><td class="l">'+esc(profileName(x))+'<small style="display:block;color:var(--sub)">'+esc(x.username?"@"+x.username:x.user_id)+'</small></td><td>'+esc(x.role)+'</td><td class="num">'+f(x.salary,2)+' KCO</td><td>'+(x.pay_frequency==="weekly"?"毎週":"毎月")+'</td><td>'+esc(new Date(x.created_at).toLocaleString("ja-JP"))+'</td><td><button class="btn sm r" onclick="cancelCompanyInvite(\''+esc(x.id)+'\')">取消</button></td></tr>').join(""):'<tr><td colspan="6" class="empty">保留中の採用オファーはありません。</td></tr>';
+ const payrollRows=(d.payroll||[]).length?(d.payroll||[]).map(x=>'<tr><td class="l">'+esc(new Date(x.paid_at).toLocaleString("ja-JP"))+'</td><td class="l">'+esc(x.displayName||x.username||x.user_id)+'</td><td class="l">'+esc(x.role)+'</td><td class="num">'+f(x.amount,2)+' KCO</td></tr>').join(""):'<tr><td colspan="4" class="empty">給与支給履歴はありません。</td></tr>';
+ const canSelf=!(active.length)&&Boolean(d.viewerUserId);
+ const searchRows=companyWorkSearchResults.length?companyWorkSearchResults.map(x=>'<div class="frm" style="grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)"><div class="l"><b>'+esc(x.displayName||x.username||"KUROユーザー")+'</b><small style="display:block;color:var(--sub)">'+esc(x.username?"@"+x.username:"")+'</small></div><button class="btn sm g" onclick="inviteCompanyEmployee(\''+esc(x.id)+'\')">このユーザーにオファー</button></div>').join(""):'<p class="note">ユーザー名または表示名の先頭2文字以上で検索できます。</p>';
+ return '<div class="grid g4">'+
+ '<div class="card kpi body"><small>在籍社員</small><div class="big num">'+active.length+'<span class="unit">人</span></div><small>承認済みの社員</small></div>'+
+ '<div class="card kpi body"><small>月換算の人件費</small><div class="big num">'+f(monthly,2)+'<span class="unit">KCO</span></div><small>毎週支給分は年52週で換算</small></div>'+
+ '<div class="card kpi body"><small>会社資金</small><div class="big num">'+f(K().cash,2)+'<span class="unit">KCO</span></div><small>給与はここから支払われます</small></div>'+
+ '<div class="card kpi body"><small>次回の給与支給</small><div class="big" style="font-size:17px">'+esc(active.length?new Date(Math.min(...active.map(x=>Number(x.next_pay_at)||Number.MAX_SAFE_INTEGER))).toLocaleDateString("ja-JP"):"—")+'</div><small>社員ごとに自動計算</small></div></div>'+
+ '<div class="card mt"><h2>社員を採用する <span class="hint">相手の承認後に在籍開始</span></h2><div class="body">'+
+ '<div class="frm">'+
+ '<div class="full"><label>KUROLABユーザー検索</label><div style="display:flex;gap:8px"><input id="ew_query" value="'+esc(companyWorkQuery)+'" maxlength="40" placeholder="ユーザー名・表示名の先頭2文字以上" onkeydown="if(event.key===\'Enter\')searchCompanyWorkUsers()"><button class="btn" onclick="searchCompanyWorkUsers()">検索</button></div></div>'+
+ '<div><label>採用後の役職</label><input id="ew_invite_role" maxlength="30" value="一般社員"></div>'+
+ '<div><label>提示する給与（KCO）</label><input id="ew_invite_salary" type="number" min="0" max="1000000000" step="0.01" value="0"></div>'+
+ '<div><label>支給周期</label><select id="ew_invite_frequency"><option value="monthly">毎月</option><option value="weekly">毎週</option></select></div></div>'+
+ '<div class="mt">'+searchRows+'</div><p class="note">オファーは相手が「マイワーク」で承認するまで社員として登録されません。給与は会社資金から自動支給されます。</p></div></div>'+
+ (canSelf?'<div class="card mt"><h2>代表者の登録</h2><div class="body"><p class="note" style="margin-top:0">既存企業で代表者の社員情報がまだ登録されていません。自分を代表者として登録し、自分への給与を設定できます。</p><button class="btn" onclick="selfRegisterCompanyEmployee()">自分を代表取締役として登録</button></div></div>':'')+
+ '<div class="card mt"><h2>社員一覧 <span class="hint">給与変更・即時支給・退職処理</span></h2><div class="scroll"><table><thead><tr><th class="l">社員</th><th>役職</th><th>給与（KCO）</th><th>周期</th><th>次回支給</th><th>操作</th></tr></thead><tbody>'+employeeRows+'</tbody></table></div><div class="body"><button class="btn g" onclick="runCompanyPayroll()">全社員の給与を今すぐ支給</button><p class="note">通常の給与は毎週・毎月の次回支給日に自動処理されます。即時支給を実行した場合は、その日を基準に次回支給日を再計算します。会社資金不足の社員は支給されません。</p></div></div>'+
+ '<div class="card mt"><h2>採用オファー</h2><div class="scroll"><table><thead><tr><th class="l">応募先</th><th>役職</th><th>提示給与</th><th>周期</th><th>送信日時</th><th>操作</th></tr></thead><tbody>'+inviteRows+'</tbody></table></div></div>'+
+ '<div class="card mt"><h2>給与支給履歴 <span class="hint">直近40件</span></h2><div class="scroll"><table><thead><tr><th class="l">支給日時</th><th class="l">社員</th><th class="l">役職</th><th>支給額</th></tr></thead><tbody>'+payrollRows+'</tbody></table></div></div>';
+},
 security(){return`<div class="card"><h2>会社ログインパスワード</h2><div class="body">
 <p class="note" style="margin:0 0 14px">この会社にログイン済みの場合のみ変更できます。変更には現在の会社パスワードが必要です。KUROLAB共通アカウントの管理者権限だけでは変更できません。</p>
 <form id="companyPasswordChangeForm" onsubmit="return changeCompanyPassword(event)"><div class="frm">
@@ -1142,7 +1171,86 @@ function postIr(){const t=txt('n_t'),b=txt('n_b'),pub=$('n_p').checked;if(!t)ret
   ()=>mut((s,k,c)=>{k.ir.unshift({t:new Date().toLocaleString('ja-JP'),title:t,body:b});k.ir=k.ir.slice(0,50);if(pub){s.news.unshift(['本日',`${c.n}：${t}`]);s.news=s.news.slice(0,20)}return{m:'IRを発表：'+t}}))}
 function delIr(i){const x=K().ir[i];if(!x)return;go({title:'IRを削除します',ok:'削除する',lines:[x.title,'市場のニュースに掲載済みの分は、市場管理者が削除します。']},()=>mut((s,k)=>{const y=k.ir.splice(i,1)[0];return{m:'IRを削除：'+(y?y.title:'')}}))}
 /* ===== 描画 ===== */
-function setTab(t){tab=t;render();scrollTo(0,0)}
+
+function applyCompanyWorkEditLock(){
+ if(edit)return;
+ $('view').querySelectorAll('input:not([data-company-auth-control]),select,textarea,button:not([data-company-auth-control]):not(#f_register_btn)').forEach(e=>{e.disabled=true});
+}
+async function loadCompanyWorkData(){
+ if(!authed())return;
+ try{
+  const result=await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employees_list"});
+  companyWorkData={viewerUserId:result.viewerUserId||"",employees:result.employees||[],invites:result.invites||[],payroll:result.payroll||[]};
+  if(tab==="employees"){$("view").innerHTML=views.employees();applyCompanyWorkEditLock()}
+ }catch(error){toast(error?.message||"社員情報を読み込めませんでした",1)}
+}
+async function refreshCompanyWorkData(){
+ const result=await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employees_list"});
+ companyWorkData={viewerUserId:result.viewerUserId||companyWorkData.viewerUserId,employees:result.employees||[],invites:result.invites||[],payroll:result.payroll||[]};
+ if(tab==="employees"){$("view").innerHTML=views.employees();applyCompanyWorkEditLock()}
+}
+async function searchCompanyWorkUsers(){
+ if(!need())return;
+ companyWorkQuery=String($("ew_query")?.value||"").trim();
+ try{
+  const result=await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employee_search",query:companyWorkQuery});
+  companyWorkSearchResults=result.users||[];
+  $("view").innerHTML=views.employees();applyCompanyWorkEditLock();
+  if(!edit)toast("検索には経営操作モードが必要です",1);
+ }catch(error){toast(error?.message||"ユーザー検索に失敗しました",1)}
+}
+async function inviteCompanyEmployee(userId){
+ if(!need())return;
+ const role=String($("ew_invite_role")?.value||"一般社員").trim();
+ const salary=Number($("ew_invite_salary")?.value);
+ const payFrequency=String($("ew_invite_frequency")?.value||"monthly");
+ if(!Number.isFinite(salary)||salary<0)return toast("提示給与を確認してください",1);
+ try{
+  await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employee_invite",userId,role,salary,payFrequency});
+  toast("採用オファーを送信しました");await refreshCompanyWorkData();
+ }catch(error){toast(error?.message||"採用オファーを送信できませんでした",1)}
+}
+async function selfRegisterCompanyEmployee(){
+ if(!need())return;
+ if(!await ask({title:"自分を代表者として登録",lines:["このアカウントを代表取締役として社員登録します。","登録後は自分の給与を設定し、会社からKCOを受け取れます。"],ok:"登録する"}))return;
+ try{await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employee_self_register"});toast("代表者として登録しました");await refreshCompanyWorkData()}
+ catch(error){toast(error?.message||"代表者を登録できませんでした",1)}
+}
+async function updateCompanyEmployee(employeeId){
+ if(!need())return;
+ const role=String($("ew_role_"+employeeId)?.value||"一般社員").trim();
+ const salary=Number($("ew_salary_"+employeeId)?.value);
+ const payFrequency=String($("ew_freq_"+employeeId)?.value||"monthly");
+ if(!role||role.length>30||!Number.isFinite(salary)||salary<0)return toast("役職と給与を確認してください",1);
+ try{await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employee_update",employeeId,role,salary,payFrequency});toast("社員情報を更新しました");await refreshCompanyWorkData()}
+ catch(error){toast(error?.message||"社員情報を更新できませんでした",1)}
+}
+async function terminateCompanyEmployee(employeeId){
+ if(!need())return;
+ if(!await ask({title:"社員の退職処理",danger:true,word:"退職",lines:["この社員を在籍終了にします。","既に支給済みの給与履歴は残ります。"],ok:"退職処理する"}))return;
+ try{await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employee_terminate",employeeId});toast("退職処理を行いました");await refreshCompanyWorkData()}
+ catch(error){toast(error?.message||"退職処理に失敗しました",1)}
+}
+async function payCompanyEmployee(employeeId){
+ if(!need())return;
+ if(!await ask({title:"給与を今すぐ支給",lines:["選択した社員に、設定済みの給与を1回支給します。","会社資金が不足している場合は支給されません。"],ok:"支給する"}))return;
+ try{const result=await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"payroll_run",employeeId});toast(result.paid?"給与を支給しました":"支給対象がありません");await refreshCompanyWorkData()}
+ catch(error){toast(error?.message||"給与を支給できませんでした",1)}
+}
+async function runCompanyPayroll(){
+ if(!need())return;
+ if(!await ask({title:"全社員の給与を今すぐ支給",danger:true,word:"支給",lines:["給与が0 KCOの社員を除き、在籍中の社員全員に設定額を1回支給します。","会社資金が不足している社員は未払いとして残ります。"],ok:"一括支給する"}))return;
+ try{const result=await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"payroll_run"});toast(result.paid+"人に給与を支給しました");await refreshCompanyWorkData()}
+ catch(error){toast(error?.message||"一括支給に失敗しました",1)}
+}
+async function cancelCompanyInvite(inviteId){
+ if(!need())return;
+ if(!await ask({title:"採用オファーを取り消す",lines:["相手が承認する前のオファーを取り消します。"],ok:"取り消す"}))return;
+ try{await window.kuroMarketCompanyApi("POST",{symbol:SYM,action:"employee_cancel_invite",inviteId});toast("オファーを取り消しました");await refreshCompanyWorkData()}
+ catch(error){toast(error?.message||"オファーを取り消せませんでした",1)}
+}
+
+function setTab(t){tab=t;render();scrollTo(0,0);if(t==="employees"){companyWorkSearchResults=[];companyWorkQuery="";void loadCompanyWorkData()}}
 function render(){const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav').hidden=!ok;$('companyBuybackShortcut').hidden=!ok;$('companyBuybackShortcut').setAttribute('aria-current',tab==='buyback'?'page':'false');const bn=$('bn');
  if(!ok){$('hl').innerHTML='';bn.hidden=true;$('who').textContent='';$('view').innerHTML=lockView();if(S)initLanding();return}
  const c=cur();$('who').textContent=c.n+'（'+c.s+'）';
@@ -1152,7 +1260,7 @@ function render(){const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav
  const iv=$('iv');iv.className='hb int'+(edit?' on':'');iv.textContent=edit?'操作中 '+mmss()+' ・終了':'経営操作';
  $('view').innerHTML=views[tab]();
  if(tab==='fin')loadFinPreview();
- if(!edit)$('view').querySelectorAll('input:not([data-company-auth-control]),select,textarea,button:not([data-company-auth-control]):not(#f_register_btn)').forEach(e=>{e.disabled=true})}
+ applyCompanyWorkEditLock();}
 /* 市場画面が価格を保存するたびに、入力欄のない画面だけ自動更新 */
 addEventListener('storage',e=>{if(e.key!=='kuro_market_v2')return;if(authed()){if(tab==='dash'||tab==='holders'||tab==='log'){S=rd();render()}}else{S=rd();if(S&&$('lk'))updLanding();else render()}});
 render();
