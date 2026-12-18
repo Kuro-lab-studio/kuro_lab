@@ -52,9 +52,14 @@ test("company hiring actions require company authentication and limit employee s
   for (const action of ["employee_search", "employee_invite", "employee_update", "employee_terminate", "employee_cancel_invite", "payroll_run"]) {
     assert.ok(source.includes('body.action === "' + action + '"'), "missing company action " + action);
   }
-  assert.match(source, /SELECT id,company_symbol,company_name,role,salary,pay_frequency,status,created_at FROM market_company_work_invites WHERE user_id=\? AND status='pending'/);
-  assert.match(source, /WHERE id=\? AND user_id=\? AND status='pending'/);
-  assert.match(source, /WHERE id=\? AND user_id=\? AND status='active'/);
+  const workStart = worker.indexOf("export async function handleKuroMarketWorkRequest");
+  const workEnd = worker.indexOf("const MARKET_NEWS_MODEL", workStart);
+  assert.ok(workStart >= 0 && workEnd > workStart);
+  const workSource = worker.slice(workStart, workEnd);
+  assert.match(workSource, /WHERE user_id=\? AND status='active'/);
+  assert.match(workSource, /WHERE user_id=\? AND status='pending'/);
+  assert.match(workSource, /WHERE id=\? AND user_id=\? AND status='pending'/);
+  assert.match(workSource, /WHERE id=\? AND user_id=\? AND status='active'/);
 });
 
 test("Worker exposes the employee API and runs automatic salary payments", () => {
