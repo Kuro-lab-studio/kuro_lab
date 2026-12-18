@@ -1895,20 +1895,26 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   const url = new URL(request.url);
   const asset = String(url.searchParams.get("asset") || "top").trim().toLowerCase();
   const mediaId = String(url.searchParams.get("media") || "").trim();
-  if (!["top", "icon", "product"].includes(asset) ||
-      (asset === "product" && !/^[A-Za-z0-9_-]{8,100}$/.test(mediaId))) {
-    throw Object.assign(new Error("画像の種類または商品画像IDが正しくありません。"), { status: 400 });
+  const productAsset = ["product", "product-video"].includes(asset);
+  const videoAsset = asset === "product-video";
+  if (!["top", "icon", "product", "product-video"].includes(asset) ||
+      (productAsset && !/^[A-Za-z0-9_-]{8,100}$/.test(mediaId))) {
+    throw Object.assign(new Error("メディアの種類または商品メディアIDが正しくありません。"), { status: 400 });
   }
   const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-  const imageTypes = new Map([
-    ["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"], ["image/avif", "avif"]
-  ]);
-  if (!imageTypes.has(contentType)) throw Object.assign(new Error("TOP画像はJPEG・PNG・WebP・AVIFに対応しています。"), { status: 415 });
+  const mediaTypes = videoAsset
+    ? new Map([["video/mp4", "mp4"], ["video/webm", "webm"]])
+    : new Map([["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"], ["image/avif", "avif"]]);
+  if (!mediaTypes.has(contentType)) {
+    throw Object.assign(new Error(videoAsset ? "商品動画はMP4・WebMに対応しています。" : "画像はJPEG・PNG・WebP・AVIFに対応しています。"), { status: 415 });
+  }
+  const maxBytes = videoAsset ? 25 * 1024 * 1024 : 8 * 1024 * 1024;
+  const sizeLabel = videoAsset ? "商品動画は25MB以下にしてください。" : "画像は8MB以下にしてください。";
   const length = Number(request.headers.get("Content-Length") || 0);
-  if (length > 8 * 1024 * 1024) throw Object.assign(new Error("TOP画像は8MB以下にしてください。"), { status: 413 });
+  if (length > maxBytes) throw Object.assign(new Error(sizeLabel), { status: 413 });
   const bytes = await request.arrayBuffer();
-  if (!bytes.byteLength) throw Object.assign(new Error("画像ファイルが空です。"), { status: 400 });
-  if (bytes.byteLength > 8 * 1024 * 1024) throw Object.assign(new Error("TOP画像は8MB以下にしてください。"), { status: 413 });
+  if (!bytes.byteLength) throw Object.assign(new Error("アップロードファイルが空です。"), { status: 400 });
+  if (bytes.byteLength > maxBytes) throw Object.assign(new Error(sizeLabel), { status: 413 });
 
   const symbol = String(url.searchParams.get("symbol") || "").trim().toUpperCase();
   if (!/^[A-Z0-9]{2,6}$/.test(symbol)) throw Object.assign(new Error("企業コードが正しくありません。"), { status: 400 });
@@ -1930,12 +1936,15 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(cloudName)) {
     throw Object.assign(new Error("CloudinaryのCloud Name設定が正しくありません。"), { status: 503 });
   }
-  const folder = asset === "product" ? "kuro-market/company-products/" + symbol : "kuro-market/company-sites/" + symbol;
-  const publicId = asset === "product" ? folder + "/product-" + mediaId.toLowerCase() : folder + "/company-" + symbol.toLowerCase() + "-" + asset;
-  const tags = asset === "product" ? "kuro_market_company_product" : "kuro_market_company_site";
-  const context = "app=kuro-market|asset=company-" + asset + "|symbol=" + symbol + (asset === "product" ? "|media=" + mediaId : "");
+  const resourceType = videoAsset ? "video" : "image";
+  const folder = productAsset ? "kuro-market/company-products/" + symbol : "kuro-market/company-sites/" + symbol;
+  const publicId = productAsset
+    ? folder + "/product-" + (videoAsset ? "video-" : "") + mediaId.toLowerCase()
+    : folder + "/company-" + symbol.toLowerCase() + "-" + asset;
+  const tags = productAsset ? "kuro_market_company_product" : "kuro_market_company_site";
+  const context = "app=kuro-market|asset=company-" + asset + "|symbol=" + symbol + (productAsset ? "|media=" + mediaId : "");
   const form = new FormData();
-  form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-" + asset + "." + imageTypes.get(contentType));
+  form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-" + asset + "." + mediaTypes.get(contentType));
   form.append("public_id", publicId);
   form.append("tags", tags);
   if (useSignedUpload) {
@@ -1955,19 +1964,22 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
 
   let response;
   try {
-    response = await fetch("https://api.cloudinary.com/v1_1/" + encodeURIComponent(cloudName) + "/image/upload", {
-      method: "POST", body: form, signal: AbortSignal.timeout(30000)
+    response = await fetch("https://api.cloudinary.com/v1_1/" + encodeURIComponent(cloudName) + "/" + resourceType + "/upload", {
+      method: "POST", body: form, signal: AbortSignal.timeout(videoAsset ? 90000 : 30000)
     });
   } catch (error) {
     const reason = String(error?.message || error || "network_error").replace(/\s+/g, " ").slice(0, 160);
-    console.error("[KURO MARKET] Cloudinary company-site upload connection failed", reason);
-    throw Object.assign(new Error("Cloudinary画像保存サービスに接続できませんでした。" + (reason ? " (" + reason + ")" : "")), { status: 502 });
+    console.error("[KURO MARKET] Cloudinary company media upload connection failed", reason);
+    throw Object.assign(new Error("Cloudinaryメディア保存サービスに接続できませんでした。" + (reason ? " (" + reason + ")" : "")), { status: 502 });
   }
 
   const result = await response.json().catch(() => null);
   const imageUrl = String(result?.secure_url || "");
-  if (!response.ok || !/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl)) {
-    const providerError = String(result?.error?.message || result?.message || "Cloudinaryから有効な画像URLが返されませんでした。")
+  const validMediaUrl = videoAsset
+    ? /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/video\/upload\//.test(imageUrl)
+    : /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl);
+  if (!response.ok || !validMediaUrl) {
+    const providerError = String(result?.error?.message || result?.message || "Cloudinaryから有効なメディアURLが返されませんでした。")
       .replace(/\s+/g, " ").slice(0, 220);
     console.error("[KURO MARKET] Cloudinary company-site upload rejected", {
       status: response.status,
@@ -1981,7 +1993,7 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
       );
     }
     throw Object.assign(
-      new Error("Cloudinaryへの画像保存に失敗しました（HTTP " + response.status + "）: " + providerError),
+      new Error("Cloudinaryへのメディア保存に失敗しました（HTTP " + response.status + "）: " + providerError),
       { status: 502 }
     );
   }
