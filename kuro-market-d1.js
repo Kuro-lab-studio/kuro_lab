@@ -1651,6 +1651,20 @@ function mergeCompanyScopedState(submitted, current, symbol) {
     if (Object.prototype.hasOwnProperty.call(currentCorp, key)) submittedCorp[key] = currentCorp[key];
     else delete submittedCorp[key];
   }
+  const currentBusiness = currentCorp.business && typeof currentCorp.business === "object"
+    ? currentCorp.business : {};
+  const submittedBusiness = submittedCorp.business && typeof submittedCorp.business === "object"
+    ? { ...submittedCorp.business } : {};
+  for (const key of [
+    "debt", "cycleCount", "lastCycleAt", "lastRevenue", "lastExpenses", "lastProfit",
+    "lastSales", "lastNewCustomers", "activeCustomers", "totalRevenue", "totalProfit",
+    "shopSales", "shopRevenue", "lastStockChangePct", "reputation", "totalExpenses",
+    "population", "lastProcessedAt"
+  ]) {
+    if (Object.prototype.hasOwnProperty.call(currentBusiness, key)) submittedBusiness[key] = currentBusiness[key];
+    else delete submittedBusiness[key];
+  }
+  submittedCorp.business = submittedBusiness;
   next.corp[symbol] = submittedCorp;
   next.priceHistory = current.priceHistory;
   return next;
