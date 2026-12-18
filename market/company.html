@@ -534,10 +534,10 @@ fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
  <div class="card mt"><h2>決算を登録</h2><div class="body">
  <div class="frm">
  ${field('対象期間','<select id="f_period_type" onchange="updateFinPeriodControls()"><option value="1day">直近1日</option><option value="1week" selected>直近1週間</option><option value="1month">直近1か月</option><option value="3months">直近3か月</option><option value="6months">直近6か月</option><option value="1year">直近1年間</option><option value="custom">期間を指定</option></select>')}
- ${field('期間開始日','<input id="f_start" type="date" value="${finStartFor('1week',today)}" readonly>')}
+ ${field('期間開始日','<input id="f_start" type="date" value="${finStartFor("1week",today)}" readonly>')}
  ${field('期間終了日／基準日','<input id="f_end" type="date" value="${today}" max="${today}" onchange="updateFinPeriodControls()">')}
  ${field('決算区分','<select id="f_kind" onchange="toggleFinCorrection()"><option value="regular">通常決算</option><option value="interim">中間決算</option><option value="summary">業績速報</option><option value="correction">訂正報告</option></select>')}
- ${field('訂正対象の決算','<select id="f_correction_record" onchange="syncFinCorrectionPeriod()">${correctionOptions||'<option value="">訂正可能な決算がありません</option>'}</select>','full').replace('<div class="full">','<div class="full" hidden>')}
+ ${field('訂正対象の決算','<select id="f_correction_record" onchange="syncFinCorrectionPeriod()">'+correctionOptions+'</select>','full').replace('<div class="full">','<div class="full" hidden>')}
  ${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}
  ${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}
  ${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}
