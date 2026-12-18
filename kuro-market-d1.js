@@ -1775,6 +1775,18 @@ function validateCompanyState(next, current, symbol) {
       throw Object.assign(new Error("商品・サービスの識別子が正しくありません。"), { status: 400 });
     }
     seenOfferIds.add(String(offer.id));
+    const description = offer.description === undefined ? "" : offer.description;
+    const details = offer.details === undefined ? "" : offer.details;
+    const imageUrl = offer.imageUrl === undefined ? "" : offer.imageUrl;
+    const images = offer.images === undefined ? [] : offer.images;
+    const validProductImage = value => typeof value === "string" && value.length <= 1200 &&
+      (value === "" || /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(value));
+    if (typeof description !== "string" || description.length > 500 ||
+        typeof details !== "string" || details.length > 5000 ||
+        !validProductImage(imageUrl) || !Array.isArray(images) || images.length > 8 ||
+        images.some(value => !validProductImage(value) || !value)) {
+      throw Object.assign(new Error("商品紹介文・詳細説明・画像の内容を確認してください（画像は最大8枚）。"), { status: 400 });
+    }
     const price = Number(offer.price), unitCost = Number(offer.unitCost), fixedCost = Number(offer.fixedCost);
     const capacity = Number(offer.capacity), quality = Number(offer.quality), churn = Number(offer.churnPct);
     const hasHourlyCapacity = offer.capacityPerHour !== undefined && offer.capacityPerHour !== null;
@@ -1882,7 +1894,11 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
   const url = new URL(request.url);
   const asset = String(url.searchParams.get("asset") || "top").trim().toLowerCase();
-  if (!["top", "icon"].includes(asset)) throw Object.assign(new Error("画像の種類が正しくありません。"), { status: 400 });
+  const mediaId = String(url.searchParams.get("media") || "").trim();
+  if (!["top", "icon", "product"].includes(asset) ||
+      (asset === "product" && !/^[A-Za-z0-9_-]{8,100}$/.test(mediaId))) {
+    throw Object.assign(new Error("画像の種類または商品画像IDが正しくありません。"), { status: 400 });
+  }
   const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   const imageTypes = new Map([
     ["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"], ["image/avif", "avif"]
@@ -1914,10 +1930,10 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(cloudName)) {
     throw Object.assign(new Error("CloudinaryのCloud Name設定が正しくありません。"), { status: 503 });
   }
-  const folder = "kuro-market/company-sites/" + symbol;
-  const publicId = folder + "/company-" + symbol.toLowerCase() + "-" + asset;
-  const tags = "kuro_market_company_site";
-  const context = "app=kuro-market|asset=company-site-" + asset + "|symbol=" + symbol;
+  const folder = asset === "product" ? "kuro-market/company-products/" + symbol : "kuro-market/company-sites/" + symbol;
+  const publicId = asset === "product" ? folder + "/product-" + mediaId.toLowerCase() : folder + "/company-" + symbol.toLowerCase() + "-" + asset;
+  const tags = asset === "product" ? "kuro_market_company_product" : "kuro_market_company_site";
+  const context = "app=kuro-market|asset=company-" + asset + "|symbol=" + symbol + (asset === "product" ? "|media=" + mediaId : "");
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: contentType }), "company-" + symbol.toLowerCase() + "-" + asset + "." + imageTypes.get(contentType));
   form.append("public_id", publicId);
