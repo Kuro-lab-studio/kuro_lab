@@ -741,7 +741,11 @@ test("company admin avatar and frame previews use the active public Storage rela
 
 test("company earnings API only stores server-generated unverified declarations", () => {
   const action = worker.slice(worker.indexOf('if (body.action === "earnings_register")'), worker.indexOf('if (body.action === "buyback")'));
-  assert.ok(action.includes("createCompanyEarningsStatement(corp, body, symbol)"));
+  assert.ok(action.includes("calculateCompanyEarningsFromLedger("));
+  assert.ok(action.includes("createCompanyEarningsStatement(corp, {"));
+  assert.ok(action.includes("revenue: preview.revenue"));
+  assert.ok(action.includes("operatingProfit: preview.operatingProfit"));
+  assert.ok(action.includes("netProfit: preview.netProfit"));
   assert.ok(action.includes('"company_earnings_registered"'));
   assert.ok(action.includes('verificationStatus: "unverified"'));
   assert.ok(action.includes('WHERE id=1 AND version=? AND config_version=?'));
