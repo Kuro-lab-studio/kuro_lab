@@ -127,7 +127,7 @@ export async function handleKuroMarketShopRequest(request, env) {
         })).filter(item => item.price > 0);
       });
       const sales = auth ? await db.prepare(
-        "SELECT id,product_id,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at FROM market_shop_sales WHERE buyer_user_id=? OR seller_user_id=? ORDER BY created_at DESC LIMIT 100"
+        "SELECT id,product_id,(SELECT name FROM market_shop_products WHERE id=market_shop_sales.product_id) AS product_name,buyer_user_id,seller_user_id,quantity,unit_price,total,created_at FROM market_shop_sales WHERE buyer_user_id=? OR seller_user_id=? ORDER BY created_at DESC LIMIT 100"
       ).bind(auth.user.id,auth.user.id).all() : { results: [] };
       return json({ok:true,...data,companyProducts,sales:sales.results||[],userId:auth?.user?.id||null});
     }
@@ -184,7 +184,7 @@ export async function handleKuroMarketShopRequest(request, env) {
       const buyerRow = await ensureAccount(db,auth.user.id);
       const sellerRow = await ensureAccount(db,product.seller_user_id);
       const buyer = accountModel(buyerRow), seller = accountModel(sellerRow);
-      const fee = Math.round(total * 0.001 * 100) / 100;
+      const fee = 0;
       if (buyer.cash + 1e-8 < total + fee) throw Object.assign(new Error("KCO残高が不足しています。"),{status:400});
       buyer.cash = Math.round((buyer.cash-total-fee)*100000000)/100000000;
       seller.cash = Math.round((seller.cash+total)*100000000)/100000000;
