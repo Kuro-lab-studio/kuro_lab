@@ -157,7 +157,12 @@ footer{border-top:1px solid var(--line);background:#fafbfc}
   const business=corp.business&&typeof corp.business==="object"?corp.business:{};
   const offers=Array.isArray(business.offers)?business.offers.filter(item=>item&&item.active!==false):[];
   const ir=Array.isArray(corp.ir)?corp.ir.slice(0,50):[];
-  const financial=Array.isArray(corp.fin)?corp.fin.slice(0,40):[];
+  const financial=(Array.isArray(corp.fin)?corp.fin:[]).filter(record=>{
+   const source=String(record?.source||"");
+   const label=String(record?.q??record?.title??"").trim();
+   return source!=="npc-market"&&source!=="ai-management"&&
+    !label.startsWith("NPC市場決算")&&!label.startsWith("AI経営シミュレーション");
+  }).slice(0,40);
   const title=String(info.legal||company.n||company.s).trim();
   const description=String(info.biz||"").trim();
   const heroImage=String(settings.heroImageUrl||"");
