@@ -273,8 +273,19 @@ export function normalizeBusinessOffer(value, index = 0, companyInfo = {}) {
           reason: "既存商品の登録値を維持しています。"
         };
   const supplyReview = reviewUnlimitedSupply(reviewInput, companyInfo);
+  // Product presentation data must survive NPC economy normalization and cycles.
+  const productImages = (Array.isArray(value.images) ? value.images : [])
+    .map(url => String(url || "").trim())
+    .filter(url => /^https:\/\/res\\.cloudinary\\.com\\/[A-Za-z0-9_-]+\\/image\\/upload\\//.test(url))
+    .slice(0, 8);
+  const rawImageUrl = String(value.imageUrl || value.image_url || productImages[0] || "").trim();
+  const imageUrl = /^https:\/\/res\\.cloudinary\\.com\\/[A-Za-z0-9_-]+\\/image\\/upload\\//.test(rawImageUrl)
+    ? rawImageUrl.slice(0, 2000) : "";
+  const description = String(value.description ?? value.summary ?? "").replace(/\\u0000/g, "").slice(0, 500);
+  const details = String(value.details ?? "").replace(/\\u0000/g, "").slice(0, 5000);
   return {
     id, name, model, segment, price: money(price),
+    description, details, images: productImages, imageUrl,
     unitCost,
     fixedCost: money(clamp(value.fixedCost, 0, 1e12)),
     capacity, capacityPerHour, supplyRemainder: clamp(value.supplyRemainder, 0, 0.999999),
