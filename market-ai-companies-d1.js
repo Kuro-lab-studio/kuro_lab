@@ -420,9 +420,17 @@ async function runCompany(env, db, symbol, options = {}) {
       lastBudgetKco: cycle.budgetKco, lastCash: finalCash,
       lastStockPrice: nextPrice, lastStockChangePct: Math.round(actualPriceChange * 100) / 100,
       lastDecisionAt: now,
-      performanceHistory: appendMarketPerformanceHistory(corp.aiManagement?.performanceHistory, {
-        at: now, revenue: cycle.revenue, expenses: cycle.expenses, profit: cycle.netProfit
-      })
+      performanceHistory: appendMarketPerformanceHistory(
+        Array.isArray(corp.aiManagement?.performanceHistory) && corp.aiManagement.performanceHistory.length
+          ? corp.aiManagement.performanceHistory
+          : corp.aiManagement?.lastDecisionAt ? [{
+              at: corp.aiManagement.lastDecisionAt,
+              revenue: corp.aiManagement.lastRevenue,
+              expenses: corp.aiManagement.lastExpenses,
+              profit: corp.aiManagement.lastProfit
+            }] : [],
+        { at: now, revenue: cycle.revenue, expenses: cycle.expenses, profit: cycle.netProfit }
+      )
     };
     const marketPriceChange = {
       before: previousPrice, after: nextPrice,
