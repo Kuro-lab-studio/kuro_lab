@@ -1935,16 +1935,16 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
       method: "POST", body: form, signal: AbortSignal.timeout(30000)
     });
   } catch (error) {
-    const reason = String(error?.message || error || "network_error").replace(/\\s+/g, " ").slice(0, 160);
+    const reason = String(error?.message || error || "network_error").replace(/\s+/g, " ").slice(0, 160);
     console.error("[KURO MARKET] Cloudinary company-site upload connection failed", reason);
     throw Object.assign(new Error("Cloudinary画像保存サービスに接続できませんでした。" + (reason ? " (" + reason + ")" : "")), { status: 502 });
   }
 
   const result = await response.json().catch(() => null);
   const imageUrl = String(result?.secure_url || "");
-  if (!response.ok || !/^https:\\/\\/res\\.cloudinary\\.com\\/[A-Za-z0-9_-]+\\/image\\/upload\\//.test(imageUrl)) {
+  if (!response.ok || !/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl)) {
     const providerError = String(result?.error?.message || result?.message || "Cloudinaryから有効な画像URLが返されませんでした。")
-      .replace(/\\s+/g, " ").slice(0, 220);
+      .replace(/\s+/g, " ").slice(0, 220);
     console.error("[KURO MARKET] Cloudinary company-site upload rejected", {
       status: response.status,
       signed: useSignedUpload,
