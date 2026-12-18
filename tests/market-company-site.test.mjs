@@ -57,7 +57,10 @@ test("company top image upload is persistent and protected by company session", 
   const worker = read("worker.js");
   assert.match(api, /handleKuroMarketCompanySiteImageRequest/);
   assert.match(api, /verifyCompanySession\(env, auth\.user, symbol/);
-  assert.ok(api.includes('const folder = "kuro-market/company-sites/" + symbol'));
+  assert.match(api, /const folder = asset === "product" \? "kuro-market\/company-products\/" \+ symbol : "kuro-market\/company-sites\/" \+ symbol/);
+  assert.match(api, /const publicId = asset === "product"/);
+  assert.match(api, /kuro_market_company_product/);
+  assert.match(api, /asset === "product" \? "\|media=" \+ mediaId : ""/);
   assert.ok(api.includes('url.pathname === "/api/kuro-market/company-site-image"'));
   assert.match(api, /site\.heroImageUrl/);
   assert.match(api, /site\.iconImageUrl/);
