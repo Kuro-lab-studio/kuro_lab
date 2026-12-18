@@ -89,6 +89,13 @@ test("employee search includes the signed-in account", () => {
   assert.match(source, /username: String\(row\.username/);
 });
 
+test("company employee search routes the signed-in user to representative registration", () => {
+  assert.match(company, /const isSelf=String\(x\.id\)===String\(d\.viewerUserId\|\|""\)/);
+  assert.match(company, /onclick="selfRegisterCompanyEmployee\(\)">自分を代表者として登録/);
+  assert.match(company, /onclick="inviteCompanyEmployee/);
+  assert.match(company, /already\?'<span class="note">在籍中<\/span>'/);
+});
+
 test("company owner can register as an employee even when other staff already exist", () => {
   const start = worker.indexOf('if (body.action === "employee_self_register")');
   const end = worker.indexOf('if (body.action === "employee_search")', start);
