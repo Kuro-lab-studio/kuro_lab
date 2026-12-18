@@ -1684,6 +1684,7 @@ async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart,
   const expectedShopRevenue=Math.max(0,Number(business.shopRevenue)||0);
   const expectedShopSales=Math.max(0,Number(business.shopSales)||0);
   const reasons=[];
+  let minimumPeriodStart=null;
   if(Math.abs(allShopRevenue-expectedShopRevenue)>0.0001||allShopSales!==expectedShopSales) {
     reasons.push("企業ショップの販売履歴と累計記録が一致していません");
   }
@@ -1705,7 +1706,15 @@ async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart,
     const currentCount=Math.max(0,Math.floor(Number(business.cycleCount)||0));
     if(!meta)reasons.push("NPC市場の自動集計履歴がまだ開始されていません");
     else {
-      if(startAt<String(meta.started_at||""))reasons.push("指定期間に自動集計履歴の開始前が含まれています");
+      const recordedAt=Date.parse(String(meta.started_at||""));
+      if(Number.isFinite(recordedAt)){
+        const jstBoundary=new Date(recordedAt+9*60*60*1000);
+        const isJstMidnight=jstBoundary.getUTCHours()===0&&jstBoundary.getUTCMinutes()===0&&
+          jstBoundary.getUTCSeconds()===0&&jstBoundary.getUTCMilliseconds()===0;
+        if(!isJstMidnight)jstBoundary.setUTCDate(jstBoundary.getUTCDate()+1);
+        minimumPeriodStart=jstBoundary.toISOString().slice(0,10);
+      }
+      if(startAt<String(meta.started_at||""))reasons.push("指定期間の開始日が営業履歴の記録開始前です（集計可能な最短開始日："+(minimumPeriodStart||"確認不可")+"）");
       if(expectedCount!==currentCount)reasons.push("NPC市場の営業履歴に不足があります");
       const expectedRevenue=(Number(meta.initial_revenue)||0)+(Number(all?.revenue)||0);
       const expectedExpenses=(Number(meta.initial_expenses)||0)+(Number(all?.expenses)||0);
@@ -1751,7 +1760,7 @@ async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart,
   const netProfit=operatingProfit;
   return {
     complete:reasons.length===0,reason:reasons.join("。"),
-    periodStart,periodEnd,startAt,endAt,source,
+    periodStart,periodEnd,startAt,endAt,minimumPeriodStart,source,
     revenue,expenses,operatingProfit,netProfit,
     cycleCount:operating.eventCount,shopSales:Number(shopPeriod?.quantity)||0,
     shopRevenue,accountingNote:"現行の企業ショップ決済では商品原価を別計上しないため、販売額を利益にも加算します。"
