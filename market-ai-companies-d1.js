@@ -423,14 +423,15 @@ async function runCompany(env, db, symbol, options = {}) {
       performanceHistory: appendMarketPerformanceHistory(
         Array.isArray(corp.aiManagement?.performanceHistory) && corp.aiManagement.performanceHistory.length
           ? corp.aiManagement.performanceHistory
-          : corp.aiManagement?.lastDecisionAt ? [{
+          : corp.aiManagement?.performanceHistoryCleared === true ? [] : corp.aiManagement?.lastDecisionAt ? [{
               at: corp.aiManagement.lastDecisionAt,
               revenue: corp.aiManagement.lastRevenue,
               expenses: corp.aiManagement.lastExpenses,
               profit: corp.aiManagement.lastProfit
             }] : [],
         { at: now, revenue: cycle.revenue, expenses: cycle.expenses, profit: cycle.netProfit }
-      )
+      ),
+      performanceHistoryCleared: corp.aiManagement?.performanceHistoryCleared === true
     };
     const marketPriceChange = {
       before: previousPrice, after: nextPrice,
