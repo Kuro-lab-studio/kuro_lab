@@ -1085,7 +1085,7 @@ async function loadFinPreview(){
    (preview.minimumPeriodStart?' ／ 集計可能な最短開始日 '+preview.minimumPeriodStart:'');
   status.textContent=(preview.complete?'自動集計完了。':'自動集計未完了：')+
    (preview.reason||detail)+(preview.complete?' '+detail:'');
-  button.disabled=preview.complete!==true || !edit;
+  button.disabled=preview.complete!==true;
  }catch(error){
   if(sequence!==finPreviewSequence)return;
   status.textContent=error?.message||'営業実績の集計に失敗しました。';
@@ -1093,6 +1093,8 @@ async function loadFinPreview(){
  }
 }
 function addFin(){
+ if(!authed())return toast('KUROLABと会社の両方にログインしてください',1);
+ if(!edit)return toast('右上の「経営操作」を開始すると決算を登録できます',1);
  const periodType=val('f_period_type'),periodKind=val('f_kind');
  const periodStart=val('f_start'),periodEnd=val('f_end'),preview=finPreviewState;
  const rows=companyDeclaredFinancialStatements(K());
@@ -1150,7 +1152,7 @@ function render(){const ok=authed();$('lo').hidden=!ok;$('iv').hidden=!ok;$('nav
  const iv=$('iv');iv.className='hb int'+(edit?' on':'');iv.textContent=edit?'操作中 '+mmss()+' ・終了':'経営操作';
  $('view').innerHTML=views[tab]();
  if(tab==='fin')loadFinPreview();
- if(!edit)$('view').querySelectorAll('input:not([data-company-auth-control]),select,textarea,button:not([data-company-auth-control])').forEach(e=>{e.disabled=true})}
+ if(!edit)$('view').querySelectorAll('input:not([data-company-auth-control]),select,textarea,button:not([data-company-auth-control]):not(#f_register_btn)').forEach(e=>{e.disabled=true})}
 /* 市場画面が価格を保存するたびに、入力欄のない画面だけ自動更新 */
 addEventListener('storage',e=>{if(e.key!=='kuro_market_v2')return;if(authed()){if(tab==='dash'||tab==='holders'||tab==='log'){S=rd();render()}}else{S=rd();if(S&&$('lk'))updLanding();else render()}});
 render();
