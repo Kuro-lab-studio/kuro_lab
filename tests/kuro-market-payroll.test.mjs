@@ -79,6 +79,16 @@ test("new companies create the founder employee privately in the same guarded tr
   assert.doesNotMatch(worker.slice(listStart, listEnd), /workOwnerUserId/);
 });
 
+test("company owner can register as an employee even when other staff already exist", () => {
+  const start = worker.indexOf('if (body.action === "employee_self_register")');
+  const end = worker.indexOf('if (body.action === "employee_search")', start);
+  assert.ok(start >= 0 && end > start);
+  const source = worker.slice(start, end);
+  assert.doesNotMatch(source, /社員が在籍している企業では/);
+  assert.match(source, /ON CONFLICT\(company_symbol,user_id\) DO UPDATE/);
+  assert.match(company, /const canSelf=Boolean\(d\.viewerUserId\)&&!active\.some\(x=>String\(x\.user_id\)===String\(d\.viewerUserId\)\)/);
+});
+
 test("Worker exposes the employee API and runs automatic salary payments", () => {
   assert.match(entry, /handleKuroMarketWorkRequest/);
   assert.match(entry, /url\.pathname === "\/api\/kuro-market\/work"/);
