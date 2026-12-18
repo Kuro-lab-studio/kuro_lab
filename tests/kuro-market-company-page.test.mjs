@@ -255,6 +255,18 @@ test("company share issue form calls the atomic market API", () => {
   assert.match(source, /会社への入金は購入成立時に反映/);
 });
 
+test("ordinary company saves do not scan every shareholder account", () => {
+  const start = worker.indexOf('if (body.action === "save") {');
+  const end = worker.indexOf('if (body.action === "split") {', start + 1);
+  assert.notEqual(start, -1, "company save route exists");
+  assert.notEqual(end, -1, "company split route follows save route");
+  const source = worker.slice(start, end);
+  assert.match(source, /if \(!equalValue\(previousShares, updatedShares\) && updatedShares < previousShares\) \{/);
+  assert.match(source, /const holdings = await marketAccountAll\(db\);/);
+  assert.ok(source.indexOf("const holdings = await marketAccountAll(db)") > source.indexOf("updatedShares < previousShares"),
+    "full shareholder data is loaded only when the issued-share count is reduced");
+});
+
 test("share issuance uses a version-guarded server update", () => {
   const start = worker.indexOf('if (body.action === "issue") {');
   const end = worker.indexOf('if (body.action === "save") {', start + 1);
