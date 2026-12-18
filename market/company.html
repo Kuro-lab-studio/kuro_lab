@@ -1085,7 +1085,7 @@ async function loadFinPreview(){
    (preview.minimumPeriodStart?' ／ 集計可能な最短開始日 '+preview.minimumPeriodStart:'');
   status.textContent=(preview.complete?'自動集計完了。':'自動集計未完了：')+
    (preview.reason||detail)+(preview.complete?' '+detail:'');
-  button.disabled=preview.complete!==true;
+  button.disabled=false;
  }catch(error){
   if(sequence!==finPreviewSequence)return;
   status.textContent=error?.message||'営業実績の集計に失敗しました。';
