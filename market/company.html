@@ -174,7 +174,7 @@ function rd(){return S?JSON.parse(JSON.stringify(S)):null}
 /* 企業ごとの経営データ。未登録の数値は推測で補わない。 */
 function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.corp[sym];
  if(!k)k=s.corp[sym]={info:{legal:c.n+' 株式会社',ceo:'',founded:'',hq:'',biz:'',emp:0,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:0,fin:[],ir:[],log:[]};
- k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
+ k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.site.iconImageUrl=String(k.site.iconImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
 let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1;
 const authed=()=>window.companyAdminVerified===true&&window.companySessionVerified===true&&window.companySessionSymbol===SYM&&sessionStorage.getItem(SKO)==='1'&&!!S&&S.cos.some(c=>c.s===SYM);
 const cur=()=>S.cos.find(c=>c.s===SYM),K=()=>ens(S,SYM);
@@ -431,9 +431,17 @@ business(){const k=K(),b=k.business||{offers:[]},offers=Array.isArray(b.offers)?
   '</div><p class="note">供給上限は1時間単位です。市場は15分ごとに処理するため、1サイクルでは4分の1相当を適用します。食品・製造品などは通常有限です。セキュリティソフトなどのデジタルライセンスはAI審査キューで登録順に審査します。審査中は通常の供給上限が適用されます。AI原価・品質、NPC解約率も自動判定です。</p><button class="btn mt" onclick="addBusinessOffer()">商品・サービスを登録</button></div></div>'+
   '<div class="card mt"><h2>事業一覧（'+offers.length+'件）</h2><div class="scroll"><table><thead><tr><th class="l">商品・サービス</th><th>価格</th><th>AI原価</th><th>AI品質</th><th>NPC解約率</th><th>固定費</th><th>供給上限 / 時間</th><th>無制限審査</th><th>前回販売 / 契約</th><th>前回売上 / 利益</th><th>状態</th><th>操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="12" class="empty">まだ事業がありません。最初の商品・サービスを登録してください。</td></tr>')+'</tbody></table></div><p class="note body">価格・固定費・1時間あたり供給上限・無制限申請は各行から変更できます。審査結果と市場結果（販売数・契約数・売上・利益）は市場エンジンが自動更新します。</p></div>';
 },
-site(){const c=cur(),image=K().site?.heroImageUrl||'',url='/market/company-site.html?symbol='+encodeURIComponent(c.s);
+site(){const c=cur(),image=K().site?.heroImageUrl||'',icon=K().site?.iconImageUrl||'',url='/market/company-site.html?symbol='+encodeURIComponent(c.s);
  return '<div class="card"><h2>企業公式サイト</h2><div class="body">'+
  '<p class="note" style="padding:0 0 14px">会社情報・経営方針・商品・IR・決算など、企業管理画面に入力した内容は公式サイトへ自動反映されます。サイト本文を別に入力したり、公開項目を選択したりする必要はありません。</p>'+
+ '<div class="full" style="margin-bottom:18px"><label>企業アイコン（会社一覧のボタンに表示）</label><div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">'+
+ '<div style="width:76px;height:76px;flex:0 0 76px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);display:grid;place-items:center">'+
+ '<img id="siteCompanyIconPreview" src="'+esc(icon)+'" alt="企業アイコンのプレビュー" style="display:'+(icon?'block':'none')+';width:100%;height:100%;object-fit:cover">'+
+ '<span id="siteCompanyIconEmpty" style="display:'+(icon?'none':'grid')+';place-items:center;color:var(--sub);font-size:25px">▦</span></div>'+
+ '<div style="display:grid;gap:8px;align-content:start"><input id="siteCompanyIconFile" type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden onchange="uploadCompanySiteIcon(this)">'+
+ '<button class="btn" type="button" onclick="$(\'siteCompanyIconFile\').click()">企業アイコンをアップロード</button>'+
+ '<button class="btn sm r" id="siteCompanyIconRemove" type="button" onclick="removeCompanySiteIcon()"'+(icon?'':' hidden')+'>企業アイコンを削除</button>'+
+ '<p class="note" style="max-width:300px">JPEG・PNG・WebP・AVIF、8MB以下。正方形の画像を推奨します。会社一覧のボタンと企業ホームページに自動反映されます。</p></div></div></div>'+
  '<div class="full"><label>トップ画像（任意）</label><div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">'+
  '<div style="width:min(100%,420px);aspect-ratio:16/7;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--bg);display:grid;place-items:center">'+
  '<img id="siteTopImagePreview" src="'+esc(image)+'" alt="企業公式サイトのトップ画像プレビュー" style="display:'+(image?'block':'none')+';width:100%;height:100%;object-fit:cover">'+
@@ -517,6 +525,28 @@ async function changeCompanyPassword(event){if(event)event.preventDefault();if(!
  catch(error){toast(error.message||'会社パスワードを変更できませんでした',1)}
  finally{if(button){button.disabled=false;button.textContent='会社パスワードを変更';}}
 }
+/* ===== 操作：企業公式サイトの会社アイコン ===== */
+async function uploadCompanySiteIcon(input){
+ if(!need()){if(input)input.value='';return;}
+ const file=input?.files?.[0];if(!file)return;
+ if(input)input.value='';
+ if(!['image/jpeg','image/png','image/webp','image/avif'].includes(String(file.type||'').toLowerCase()))return toast('JPEG・PNG・WebP・AVIF画像を選択してください',1);
+ if(file.size>8*1024*1024)return toast('企業アイコンは8MB以下にしてください',1);
+ const button=$('siteCompanyIconFile')?.parentElement?.querySelector('button');
+ if(button){button.disabled=true;button.textContent='アップロード中…'}
+ try{
+  const result=await window.kuroMarketCompanySiteImageUpload(file,'icon');
+  const imageUrl=String(result?.url||'');
+  if(!/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl))throw new Error('画像URLを確認できませんでした。');
+  const saved=await mut((s,k)=>{k.site={...(k.site||{}),iconImageUrl:imageUrl,updatedAt:new Date().toISOString()};return{m:'企業アイコンを保存しました'}});
+  if(saved){$('siteCompanyIconPreview').src=imageUrl;$('siteCompanyIconPreview').style.display='block';$('siteCompanyIconEmpty').style.display='none';$('siteCompanyIconRemove').hidden=false;}
+ }catch(error){toast(error?.message||'企業アイコンをアップロードできませんでした',1)}
+ finally{if(button){button.disabled=!edit;button.textContent='企業アイコンをアップロード'}}
+}
+async function removeCompanySiteIcon(){
+ if(!need())return;
+ await go({title:'企業アイコンを削除します',ok:'削除する',lines:['会社一覧のボタンと企業ホームページから企業アイコンを削除します。']},async()=>{const saved=await mut((s,k)=>{k.site={...(k.site||{}),iconImageUrl:'',updatedAt:new Date().toISOString()};return{m:'企業アイコンを削除しました'}});if(saved){$('siteCompanyIconPreview').removeAttribute('src');$('siteCompanyIconPreview').style.display='none';$('siteCompanyIconEmpty').style.display='grid';$('siteCompanyIconRemove').hidden=true;}});
+}
 /* ===== 操作：企業公式サイトのTOP画像 ===== */
 async function uploadCompanySiteTopImage(input){
  if(!need()){if(input)input.value='';return;}
@@ -530,14 +560,14 @@ async function uploadCompanySiteTopImage(input){
   const result=await window.kuroMarketCompanySiteImageUpload(file);
   const imageUrl=String(result?.url||'');
   if(!/^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\//.test(imageUrl))throw new Error('画像URLを確認できませんでした。');
-  const saved=await mut((s,k)=>{k.site={heroImageUrl:imageUrl,updatedAt:new Date().toISOString()};return{m:'企業サイトのTOP画像を保存しました'}});
+  const saved=await mut((s,k)=>{k.site={...(k.site||{}),heroImageUrl:imageUrl,updatedAt:new Date().toISOString()};return{m:'企業サイトのTOP画像を保存しました'}});
   if(saved){$('siteTopImagePreview').src=imageUrl;$('siteTopImagePreview').style.display='block';$('siteTopImageEmpty').style.display='none';$('siteTopImageRemove').hidden=false;}
  }catch(error){toast(error?.message||'TOP画像をアップロードできませんでした',1)}
  finally{if(button){button.disabled=!edit;button.textContent='トップ画像をアップロード'}}
 }
 async function removeCompanySiteTopImage(){
  if(!need())return;
- await go({title:'TOP画像を削除します',ok:'削除する',lines:['企業公式サイトのトップ画像を非表示にします。']},async()=>{const saved=await mut((s,k)=>{k.site={heroImageUrl:'',updatedAt:new Date().toISOString()};return{m:'企業サイトのTOP画像を削除しました'}});if(saved){$('siteTopImagePreview').removeAttribute('src');$('siteTopImagePreview').style.display='none';$('siteTopImageEmpty').style.display='block';$('siteTopImageRemove').hidden=true;}});
+ await go({title:'TOP画像を削除します',ok:'削除する',lines:['企業公式サイトのトップ画像を非表示にします。']},async()=>{const saved=await mut((s,k)=>{k.site={...(k.site||{}),heroImageUrl:'',updatedAt:new Date().toISOString()};return{m:'企業サイトのTOP画像を削除しました'}});if(saved){$('siteTopImagePreview').removeAttribute('src');$('siteTopImagePreview').style.display='none';$('siteTopImageEmpty').style.display='block';$('siteTopImageRemove').hidden=true;}});
 }
 /* ===== 操作：会社情報・方針 ===== */
 const INFO_FIELD_MAP={i_legal:['legal','正式名称'],i_ceo:['ceo','代表者'],i_found:['founded','設立日'],i_hq:['hq','本店所在地'],i_sec:['sec','業種'],i_biz:['biz','事業内容'],i_url:['url','公式サイト']};
@@ -782,11 +812,12 @@ render();
   if(!token)throw new Error("KUROLABのログイン有効期限が切れました。");
   return token;
  }
- window.kuroMarketCompanySiteImageUpload=async function(file){
+ window.kuroMarketCompanySiteImageUpload=async function(file,assetType="top"){
+  const asset=assetType==="icon"?"icon":"top";
   const token=await getCompanyAccessToken(),symbol=String(SYM||"").toUpperCase();
   const companyToken=symbol?sessionStorage.getItem("kuro_market_company_session_"+symbol)||"":"";
   if(!symbol||!companyToken)throw new Error("会社ログインの有効期限が切れています。再ログインしてください。");
-  const response=await fetch("/api/kuro-market/company-site-image?symbol="+encodeURIComponent(symbol),{
+  const response=await fetch("/api/kuro-market/company-site-image?symbol="+encodeURIComponent(symbol)+"&asset="+asset,{
    method:"POST",credentials:"same-origin",cache:"no-store",
    headers:{Authorization:"Bearer "+token,"X-KURO-Company-Session":companyToken,"Content-Type":file.type||"application/octet-stream",Accept:"application/json"},
    body:file
