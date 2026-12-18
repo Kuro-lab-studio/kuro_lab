@@ -905,9 +905,28 @@ function buyback(){const c=cur(),k=K(),q=Math.floor(inp('b_q')),pp=txt('b_p'),pr
    toast(`自社株買い：約定 ${f(b.executedQuantity||0,0)}株／平均 ${f(b.averagePrice||0)} KCO／支払 ${f(b.totalCost||0)} KCO`);
   }catch(error){toast(error?.message||'自社株買いに失敗しました',1)}
  })()})}
-function retire(){const c=cur(),k=K(),q=Math.floor(inp('x_q'));if(!(q>0))return toast('消却株数を入力してください',1);if(q>k.treasury)return toast('自己株式を超える消却はできません',1);if(c.sh-q<1)return toast('発行済株式数が1未満になります',1);
- go({title:'自己株式を消却します',danger:1,ok:'消却する',lines:[`${f(q,0)}株を消却`,`発行済株式数：${f(c.sh,0)} → ${f(c.sh-q,0)}`,`自己株式：${f(k.treasury,0)} → ${f(k.treasury-q,0)}`,'消却した株式は元に戻せません。']},
-  ()=>mut((s,kk,cc)=>{if(q>kk.treasury)return{e:'自己株式を超える消却はできません'};if(cc.sh-q<1)return{e:'発行済株式数が1未満になります'};cc.sh-=q;kk.treasury-=q;return{m:`自己株式を消却：${f(q,0)}株`}}))}
+function retire(){
+ const c=cur(),k=K(),q=Math.floor(inp('x_q'));
+ if(!(q>0))return toast('消却株数を入力してください',1);
+ if(q>k.treasury)return toast('自己株式を超える株数は消却できません',1);
+ if(c.sh-q<1)return toast('発行済株式数が1未満になります',1);
+ go({title:'自己株式を消却します',danger:1,ok:'消却する',lines:[
+  f(q,0)+'株を消却',
+  '発行済株式数：'+f(c.sh,0)+' → '+f(c.sh-q,0),
+  '自己株式：'+f(k.treasury,0)+' → '+f(k.treasury-q,0),
+  '保有株式数との整合性をサーバー側で再確認します。',
+  '消却した株式は元に戻せません。'
+ ]},()=>{void(async()=>{
+  try{
+   const result=await window.kuroMarketCompanyApi('POST',{action:'retire',symbol:SYM,quantity:q,configVersion:marketSharedVersion});
+   marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
+   const account=S?{cash:S.cash,hold:S.hold,wal:S.wal,ord:S.ord,hist:S.hist,fxh:S.fxh}:{};
+   S={...(result.state||{}),...account};
+   render();
+   toast('自己株式を消却：'+f(result.retired||q,0)+'株');
+  }catch(error){toast(error?.message||'自己株式の消却に失敗しました',1)}
+ })()})
+}
 function splitCo(){
  const c=cur(),n=Math.floor(inp('s_n'));if(!(n>=2&&n<=1000))return toast('分割倍率は2〜1000の整数で入力してください',1);
  go({title:'株式分割を実行します',danger:1,ok:'分割する',lines:[
