@@ -74,7 +74,7 @@ function render(){
  $("sales").innerHTML=(data.sales||[]).map(s=>'<div class="manage-row"><div class="copy"><strong>'+esc(s.product_name||s.product_id)+'</strong><small>'+(s.buyer_user_id===userId?"購入":"販売")+' ・ '+s.quantity+'個 ・ '+money(s.total)+' KCO ・ '+esc(s.created_at)+'</small></div></div>').join("")||'<div class="status">取引履歴はありません。</div>';
  $("productForm").querySelectorAll("input,select,textarea,button").forEach(el=>el.disabled=!userId);
  $("loginHint").textContent=userId?"KURO共通アカウントでログイン中。商品を登録できます。":"出品するにはKURO共通アカウントでログインしてください。";
- $("accountLink").textContent=userId?"ログイン中・KUROアカウント":"ログイン / アカウント";
+ $("accountLink").textContent=userId?"ログイン中・KUROアカウント":"ログイン / アカウント";\n $("accountLink").href=userId?"/market/":"/market/?login=1";
 }
 async function reload(){try{data=await api("GET");userId=data.userId||null;render()}catch(e){$("products").innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
 window.buyProduct=async id=>{const p=data.products.find(x=>x.id===id);if(!p||!userId){alert("購入にはログインが必要です。");return}const quantity=Number(prompt("購入数量を入力してください。","1"));if(!Number.isSafeInteger(quantity)||quantity<1)return;if(!confirm(p.name+" を "+quantity+" 個、合計 "+money(p.price*quantity)+" KCOで購入しますか？"))return;try{await api("POST",{action:"buy",id,quantity});await reload();alert("購入しました。")}catch(e){alert(e.message)}};
