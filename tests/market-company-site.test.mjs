@@ -34,6 +34,11 @@ test("company console exposes optional company icon and top image settings", () 
   assert.ok(html.includes("...(k.site||{})"));
   assert.doesNotMatch(html, /site_published|site_show_company|site_show_policy|site_show_business|site_show_ir|site_show_market|site_show_performance|saveCompanySiteSettings/);
   assert.match(html, /kuroMarketCompanySiteImageUpload/);
+  assert.match(html, /beginEditBusinessOffer/);
+  assert.match(html, /商品動画（最大3本/);
+  assert.match(html, /selectBusinessOfferVideos/);
+  assert.match(html, /product-video/);
+  assert.match(html, /変更を保存/);
 });
 
 test("public company pages automatically reflect registered company information", () => {
@@ -50,6 +55,8 @@ test("public company pages automatically reflect registered company information"
   assert.match(html, /company-link-icon/);
   assert.match(html, /company-identity-icon/);
   assert.match(html, /KuroMarketPublicData\.load\(\{force:true\}\)/);
+  assert.match(html, /company-product-videos/);
+  assert.match(html, /controls playsinline preload="metadata"/);
 });
 
 test("company top image upload is persistent and protected by company session", () => {
@@ -57,10 +64,13 @@ test("company top image upload is persistent and protected by company session", 
   const worker = read("worker.js");
   assert.match(api, /handleKuroMarketCompanySiteImageRequest/);
   assert.match(api, /verifyCompanySession\(env, auth\.user, symbol/);
-  assert.match(api, /const folder = asset === "product" \? "kuro-market\/company-products\/" \+ symbol : "kuro-market\/company-sites\/" \+ symbol/);
-  assert.match(api, /const publicId = asset === "product"/);
+  assert.match(api, /const folder = productAsset \? "kuro-market\/company-products\/" \+ symbol : "kuro-market\/company-sites\/" \+ symbol/);
+  assert.match(api, /const publicId = productAsset/);
   assert.match(api, /kuro_market_company_product/);
-  assert.match(api, /asset === "product" \? "\|media=" \+ mediaId : ""/);
+  assert.match(api, /"product-video"/);
+  assert.match(api, /video\\/upload/);
+  assert.match(api, /25 \\* 1024 \\* 1024/);
+  assert.match(api, /productAsset \? "\|media=" \+ mediaId : ""/);
   assert.ok(api.includes('url.pathname === "/api/kuro-market/company-site-image"'));
   assert.match(api, /site\.heroImageUrl/);
   assert.match(api, /site\.iconImageUrl/);
