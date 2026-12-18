@@ -1901,7 +1901,13 @@ async function loadOpsUserDetail(userId){
  try{
   const data=await opsInvoke({action:"get_user_economy_detail",userId});if(opsUserDetailId!==userId)return;
   if(!data?.user?.id||data.user.id!==userId)throw new Error("取得したユーザー情報が一致しません。");
-  opsUserDetailData=data;$("#opsUserDetailLoading").hidden=true;$("#opsUserDetailContent").hidden=false;renderOpsUserDetail();
+  opsUserDetailData=data;$("#opsUserDetailLoading").hidden=true;$("#opsUserDetailContent").hidden=false;
+  const economyUnavailable=data.economy_available===false;
+  $("#opsUserDetailStatus").textContent=economyUnavailable
+   ?"基本ユーザー情報は取得済みです。ポイント・XP・ゲーム詳細は取得できていないため、経済API復旧まで補正操作を停止しています。"
+   :"管理操作は理由とともに監査ログへ記録されます。";
+  ["opsUserPointSubmit","opsUserXpSubmit"].forEach(id=>{const button=$("#"+id);if(button)button.disabled=economyUnavailable;});
+  renderOpsUserDetail();
  }catch(error){if(opsUserDetailId!==userId)return;$("#opsUserDetailLoading").hidden=false;$("#opsUserDetailLoading").textContent="ユーザー情報を取得できませんでした："+(error?.message||"通信エラー");$("#opsUserDetailStatus").textContent="取得エラー：管理者APIの接続状態を確認してください。";}
 }
 function opsUserPlayTime(value){
