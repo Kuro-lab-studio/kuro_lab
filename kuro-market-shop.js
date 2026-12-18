@@ -360,7 +360,8 @@ export async function handleKuroMarketShopRequest(request, env) {
         throw error;
       }
       return json({
-        ok:true, saleId, total:sale.total, quantity,
+        ok:true, companySale:true, companySymbol:symbol,
+        saleId, total:sale.total, quantity,
         productName:sale.productName, companyName:sale.companyName,
         account:{cash:buyer.cash}
       });
