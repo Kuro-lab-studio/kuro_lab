@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { Script } from "node:vm";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
-const inlineScripts = html => [...html.matchAll(/<script\\b(?![^>]*\\bsrc=)[^>]*>([\\s\\S]*?)<\\/script>/gi)]
+const inlineScripts = html => [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
   .map(match => match[1].trim())
   .filter(Boolean);
 
@@ -40,6 +40,6 @@ test("all main Market pages link to the help center", () => {
     "market/shop.html",
     "market/company-site.html"
   ]) {
-    assert.match(read(path), /href="\\/market\\/help\\.html"/, path + " should link to the help center");
+    assert.match(read(path), /href="\/market\/help\.html"/, path + " should link to the help center");
   }
 });
