@@ -525,7 +525,7 @@ fin(){const c=cur(),k=K(),st=stats(c,k),business=k.business||{};
  <tr><td class="l">企業ショップ売上<small class="note">販売件数 ${f(shopSales,0)} 件</small></td><td class="num">${f(shopRevenue,0)} KCO</td><td class="num">${f(shopShare,1)}%</td></tr>
  <tr><td class="l"><b>累計売上合計</b></td><td class="num"><b>${f(totalRevenue,0)} KCO</b></td><td class="num">${totalRevenue>0?'100.0%':'—'}</td></tr>
  </tbody></table></div>
- <p class="note">企業ショップ売上は購入者が支払った商品代金の全額です。累計売上合計にも含まれており、二重計上はしません。増資・借入・株式取引などの資金移動は売上に含みません。ここに表示する累計売上は、手入力の正式な決算履歴とは別のシステム集計です。</p>
+ <p class="note">企業ショップ売上は購入者が支払った商品代金の全額です。累計売上合計にも含まれており、二重計上はしません。増資・借入・株式取引などの資金移動は売上に含みません。ここに表示する累計売上は、企業申告（未検証）とは別のシステム集計です。</p>
  </div></div>
  <div class="card mt"><h2>決算を登録</h2><div class="body"><div class="frm">${field('期','<input id="f_l" maxlength="30" placeholder="例：2026年第4四半期">')}${field('売上 (KCO)','<input id="f_r" type="number" min="0" step="any">')}${field('営業利益 (KCO)','<input id="f_o" type="number" step="any">')}${field('純利益 (KCO)','<input id="f_n" type="number" step="any">')}</div>
  <p class="note">ここに登録する数値は企業による申告で、外部資料や取引記録との照合前です。市場ニュースへの自動掲載やEPS・PERへの反映は行いません。同じ決算期を再登録した場合は新しい申告が最新となり、過去の申告も履歴として残ります。</p>
