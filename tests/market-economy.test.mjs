@@ -30,23 +30,49 @@ function offer(overrides = {}) {
   };
 }
 
-test("one-time financial cleanup removes automated NPC and AI records but preserves manual and untagged statements", () => {
+test("one-time cleanup removes legacy automated statements and performance histories but keeps current/manual data", () => {
   const state = {
     corp: {
-      KFA: { fin: [
-        { q: "NPC record", source: "npc-market" },
-        { q: "AI record", source: "ai-management" },
-        { q: "Manual record", source: "manual" },
-        { q: "Legacy manual record" }
-      ] },
-      KFB: { fin: [{ q: "Another NPC record", source: "npc-market" }] },
+      KFA: {
+        fin: [
+          { q: "NPC record", source: "npc-market" },
+          { q: "AI record", source: "ai-management" },
+          { q: "NPC市場決算 2026-01-01" },
+          { q: "AI経営シミュレーション 第3期" },
+          { q: "Manual record", source: "manual" },
+          { q: "Legacy manual record" }
+        ],
+        business: {
+          lastCycleAt: "2026-01-02T00:00:00.000Z",
+          lastRevenue: 1250,
+          performanceHistory: [{ at: "2026-01-01" }, { at: "2026-01-02" }]
+        },
+        aiManagement: {
+          lastDecisionAt: "2026-01-02T00:00:00.000Z",
+          lastRevenue: 800,
+          performanceHistory: [{ at: "2026-01-02" }]
+        }
+      },
+      KFB: {
+        fin: [{ q: "Another NPC record", source: "npc-market" }],
+        business: { performanceHistory: [{ at: "2026-01-01" }] }
+      },
       __MARKET_ECONOMY__: { lastProcessedAt: 123, fin: [{ q: "metadata is not a company" }] }
     }
   };
   const removed = removeAutomatedFinancialRecords(state);
-  assert.deepEqual(removed, { npcMarket: 2, aiManagement: 1, total: 3 });
+  assert.deepEqual(removed, {
+    npcMarket: 3, aiManagement: 2, total: 5,
+    npcPerformanceHistory: 3, aiPerformanceHistory: 1, performanceHistoryTotal: 4
+  });
   assert.deepEqual(state.corp.KFA.fin.map(row => row.q), ["Manual record", "Legacy manual record"]);
-  assert.deepEqual(state.corp.KFB.fin, []);
+  assert.equal(state.corp.KFA.business.performanceHistory.length, 0);
+  assert.equal(state.corp.KFA.business.performanceHistoryCleared, true);
+  assert.equal(state.corp.KFA.business.lastRevenue, 1250);
+  assert.equal(state.corp.KFA.aiManagement.performanceHistory.length, 0);
+  assert.equal(state.corp.KFA.aiManagement.performanceHistoryCleared, true);
+  assert.equal(state.corp.KFB.business.performanceHistory.length, 0);
+  assert.equal(state.corp.KFB.business.performanceHistoryCleared, true);
   assert.equal(state.corp.__MARKET_ECONOMY__.lastProcessedAt, 123);
   assert.equal(state.corp.__MARKET_ECONOMY__.fin[0].q, "metadata is not a company");
 });
