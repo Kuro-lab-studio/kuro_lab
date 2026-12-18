@@ -1751,19 +1751,27 @@ async function calculateCompanyEarningsFromLedger(db, corp, symbol, periodStart,
       reasons.push("AI経営の決定履歴を読み込めません");
     }
   }
+  await ensureCompanyWorkSchema(db);
+  const payrollPeriod=await db.prepare(
+    "SELECT COALESCE(SUM(amount),0) AS expenses,COUNT(*) AS payment_count FROM market_company_payroll_ledger WHERE company_symbol=? AND paid_at>=? AND paid_at<?"
+  ).bind(symbol,startAt,endAt).first();
+  const payrollExpenses=Math.max(0,Number(payrollPeriod?.expenses)||0);
+  if(payrollExpenses>0)sources.push("給与");
   const source=(sources.length?sources.join("＋"):"企業ショップ")+"の実績";
   const revenue=operating.revenue+shopRevenue;
-  const expenses=operating.expenses;
+  const expenses=operating.expenses+payrollExpenses;
   // Company-shop settlement credits the full sale amount without a separate
   // product-cost posting, so the current game accounting treats it as margin.
-  const operatingProfit=operating.profit+shopRevenue;
+  // Payroll is booked from the immutable salary ledger as an operating expense.
+  const operatingProfit=operating.profit+shopRevenue-payrollExpenses;
   const netProfit=operatingProfit;
   return {
     complete:reasons.length===0,reason:reasons.join("。"),
     periodStart,periodEnd,startAt,endAt,minimumPeriodStart,source,
     revenue,expenses,operatingProfit,netProfit,
     cycleCount:operating.eventCount,shopSales:Number(shopPeriod?.quantity)||0,
-    shopRevenue,accountingNote:"現行の企業ショップ決済では商品原価を別計上しないため、販売額を利益にも加算します。"
+    shopRevenue,payrollExpenses,payrollPayments:Number(payrollPeriod?.payment_count)||0,
+    accountingNote:"企業ショップは商品原価を別計上せず販売額を利益に加算します。給与は支給台帳に記録された額を営業費用として差し引きます。"
   };
 }
 
