@@ -2273,6 +2273,221 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   }
   return json({ ok: true, url: imageUrl }, 200, origin);
 }
+
+const COMPANY_WORK_SCHEMA_READY = new WeakSet();
+
+async function ensureCompanyWorkSchema(db) {
+  if (db && COMPANY_WORK_SCHEMA_READY.has(db)) return;
+  const statements = [
+    "CREATE TABLE IF NOT EXISTS market_company_employees (id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT '一般社員', salary REAL NOT NULL DEFAULT 0 CHECK(salary>=0), pay_frequency TEXT NOT NULL CHECK(pay_frequency IN ('weekly','monthly')), status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','terminated','resigned')), hired_at TEXT NOT NULL, next_pay_at INTEGER NOT NULL, last_paid_at TEXT, last_attempt_at INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, UNIQUE(company_symbol,user_id))",
+    "CREATE INDEX IF NOT EXISTS idx_market_company_employees_company_status ON market_company_employees(company_symbol,status)",
+    "CREATE INDEX IF NOT EXISTS idx_market_company_employees_due ON market_company_employees(status,next_pay_at,last_attempt_at)",
+    "CREATE INDEX IF NOT EXISTS idx_market_company_employees_user ON market_company_employees(user_id,status)",
+    "CREATE TABLE IF NOT EXISTS market_company_work_invites (id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL, inviter_user_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL, salary REAL NOT NULL DEFAULT 0 CHECK(salary>=0), pay_frequency TEXT NOT NULL CHECK(pay_frequency IN ('weekly','monthly')), status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined','cancelled')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, accepted_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_user ON market_company_work_invites(user_id,status,created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_company ON market_company_work_invites(company_symbol,status)",
+    "CREATE TABLE IF NOT EXISTS market_company_payroll_ledger (id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL, employee_id TEXT NOT NULL, user_id TEXT NOT NULL, period_key TEXT NOT NULL, role TEXT NOT NULL, amount REAL NOT NULL CHECK(amount>0), paid_at TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(employee_id,period_key))",
+    "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_user ON market_company_payroll_ledger(user_id,paid_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_company ON market_company_payroll_ledger(company_symbol,paid_at DESC)"
+  ];
+  for (const sql of statements) await db.prepare(sql).run();
+  if (db && (typeof db === "object" || typeof db === "function")) COMPANY_WORK_SCHEMA_READY.add(db);
+}
+
+function companyNextPayAt(frequency, baseMs) {
+  const base = new Date(Number(baseMs));
+  if (!Number.isFinite(base.getTime())) throw Object.assign(new Error("次回給与日を計算できません。"), { status: 400 });
+  if (frequency === "weekly") return base.getTime() + 7 * 86400000;
+  const year = base.getUTCFullYear(), month = base.getUTCMonth() + 1, day = base.getUTCDate();
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(year, month, Math.min(day, lastDay), base.getUTCHours(), base.getUTCMinutes(), base.getUTCSeconds(), base.getUTCMilliseconds());
+}
+
+function companyWorkFrequency(value) {
+  return value === "weekly" ? "weekly" : "monthly";
+}
+function companySalary(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0 || amount > 1000000000) {
+    throw Object.assign(new Error("給与は0〜1,000,000,000 KCOで入力してください。"), { status: 400 });
+  }
+  return Math.round(amount * 100) / 100;
+}
+
+async function companyWorkProfiles(profileDb, userIds) {
+  const ids = [...new Set((userIds || []).map(value => String(value || "")).filter(value => UUID_RE.test(value)))].slice(0, 120);
+  if (!profileDb || !ids.length) return {};
+  try {
+    const result = await profileDb.prepare(
+      "SELECT id,username,display_name FROM profiles WHERE id IN (" + ids.map(() => "?").join(",") + ")"
+    ).bind(...ids).all();
+    const map = {};
+    for (const row of result?.results || []) map[String(row.id)] = {
+      username: String(row.username || ""),
+      displayName: String(row.display_name || row.username || "KUROユーザー")
+    };
+    return map;
+  } catch (error) {
+    console.warn("KURO MARKET employee profile lookup failed", String(error?.message || error).slice(0, 120));
+    return {};
+  }
+}
+
+async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date.now(), options = {}) {
+  await ensureCompanyWorkSchema(db);
+  const force = options.force === true;
+  const employee = await db.prepare(
+    "SELECT * FROM market_company_employees WHERE id=? AND company_symbol=? AND status='active' LIMIT 1"
+  ).bind(String(employeeId), String(symbol).toUpperCase()).first();
+  if (!employee) return { paid: false, reason: "employee_not_active" };
+  const salary = companySalary(employee.salary);
+  if (!(salary > 0)) return { paid: false, reason: "salary_is_zero" };
+  const dueAt = Number(employee.next_pay_at) || 0;
+  if (!force && dueAt > nowMs) return { paid: false, reason: "not_due" };
+  if (!force && Number(employee.last_attempt_at) > nowMs - 60 * 60 * 1000) {
+    return { paid: false, reason: "retry_throttled" };
+  }
+  const periodKey = String(dueAt);
+  const duplicate = await db.prepare(
+    "SELECT id FROM market_company_payroll_ledger WHERE employee_id=? AND period_key=? LIMIT 1"
+  ).bind(employee.id, periodKey).first();
+  if (duplicate) return { paid: false, reason: "already_paid" };
+
+  const sharedRow = await ensureSharedState(db);
+  const state = normalizeMarketState(parseJson(sharedRow?.state_json, {}));
+  const company = state.cos.find(item => item.s === String(symbol).toUpperCase());
+  const corp = state.corp?.[String(symbol).toUpperCase()];
+  if (!company || !corp || typeof corp !== "object" || Array.isArray(corp)) {
+    return { paid: false, reason: "company_not_found" };
+  }
+  const companyCash = Number(corp.cash);
+  if (!Number.isFinite(companyCash) || companyCash < salary) {
+    await db.prepare(
+      "UPDATE market_company_employees SET last_attempt_at=?,last_error='会社資金不足',updated_at=? WHERE id=? AND next_pay_at=? AND status='active'"
+    ).bind(nowMs, new Date(nowMs).toISOString(), employee.id, dueAt).run();
+    return { paid: false, reason: "insufficient_company_funds" };
+  }
+
+  const accountRow = await marketAccountGet(db, employee.user_id);
+  const timestamp = new Date(nowMs).toISOString();
+  let accountOperation;
+  if (accountRow) {
+    const account = accountFromRow(accountRow);
+    account.cash = Math.round((Number(account.cash || 0) + salary) * 100) / 100;
+    account.hist = Array.isArray(account.hist) ? account.hist : [];
+    account.hist.unshift({
+      t: timestamp, side: "salary", tradeType: "salary",
+      n: String(company.n || symbol) + " 給与", q: 1, p: salary,
+      amount: salary, fee: 0, companySymbol: String(symbol).toUpperCase(),
+      companyName: String(company.n || symbol)
+    });
+    account.hist = account.hist.slice(0, 500);
+    const nextRow = marketAccountRowFromModel(accountRow, employee.user_id, account, timestamp);
+    accountOperation = await marketAccountPrepareUpdate(db, nextRow, Number(accountRow.version) || 1);
+  } else {
+    const history = [{
+      t: timestamp, side: "salary", tradeType: "salary",
+      n: String(company.n || symbol) + " 給与", q: 1, p: salary,
+      amount: salary, fee: 0, companySymbol: String(symbol).toUpperCase(),
+      companyName: String(company.n || symbol)
+    }];
+    accountOperation = await marketAccountPrepareInsert(db, {
+      user_id: String(employee.user_id), cash: salary, holdings_json: "{}", wallets_json: "{}",
+      orders_json: "[]", history_json: JSON.stringify(history), fx_history_json: "[]",
+      version: 1, created_at: timestamp, updated_at: timestamp
+    });
+  }
+
+  corp.cash = Math.round((companyCash - salary) * 100) / 100;
+  corp.log = Array.isArray(corp.log) ? corp.log : [];
+  corp.log.unshift({
+    t: new Date(nowMs).toLocaleString("ja-JP"),
+    a: "給与支給：" + String(employee.role || "一般社員") + " ／ " +
+      salary.toLocaleString("ja-JP") + " KCO（" + String(employee.user_id).slice(0, 8) + "）"
+  });
+  corp.log = corp.log.slice(0, 200);
+
+  const nextPayAt = companyNextPayAt(companyWorkFrequency(employee.pay_frequency), force ? nowMs : Math.max(nowMs, dueAt));
+  const nextEmployeeOperation = db.prepare(
+    "UPDATE market_company_employees SET next_pay_at=?,last_paid_at=?,last_attempt_at=?,last_error='',updated_at=? WHERE id=? AND company_symbol=? AND status='active' AND next_pay_at=?"
+  ).bind(nextPayAt, timestamp, nowMs, timestamp, employee.id, String(symbol).toUpperCase(), dueAt);
+  const sharedOperation = db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+  ).bind(JSON.stringify(state), timestamp, String(options.actorUserId || employee.user_id),
+    Number(sharedRow.version || 1), Number(sharedRow.config_version || 1));
+  const ledgerOperation = db.prepare(
+    "INSERT INTO market_company_payroll_ledger(id,company_symbol,company_name,employee_id,user_id,period_key,role,amount,paid_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
+  ).bind(crypto.randomUUID(), String(symbol).toUpperCase(), String(company.n || symbol),
+    String(employee.id), String(employee.user_id), periodKey, String(employee.role || "一般社員"),
+    salary, timestamp, timestamp);
+
+  try {
+    await guardedBatch(db, [sharedOperation, nextEmployeeOperation, accountOperation, ledgerOperation]);
+  } catch (error) {
+    throw Object.assign(new Error("給与支給中に会社資金または口座が更新されました。最新情報を再読み込みしてください。"), { status: 409, cause: error });
+  }
+  try {
+    await adminAudit(db, String(options.actorUserId || employee.user_id), "company_salary_paid", null, {
+      symbol: String(symbol).toUpperCase(), employeeId: String(employee.id),
+      userId: String(employee.user_id), amount: salary, periodKey
+    });
+  } catch (_) {}
+  return { paid: true, employeeId: String(employee.id), userId: String(employee.user_id), amount: salary, nextPayAt };
+}
+
+export async function handleKuroMarketScheduledPayroll(env, scheduledTime = Date.now()) {
+  const db = await getKuroMarketDb(env);
+  if (!db) return { skipped: true, reason: "market_database_unavailable" };
+  const nowMs = Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now();
+  try {
+    await ensureCompanyWorkSchema(db);
+    const due = await db.prepare(
+      "SELECT id,company_symbol FROM market_company_employees WHERE status='active' AND salary>0 AND next_pay_at<=? AND (last_attempt_at=0 OR last_attempt_at<=?) ORDER BY next_pay_at ASC LIMIT 100"
+    ).bind(nowMs, nowMs - 60 * 60 * 1000).all();
+    let paid = 0, failed = 0;
+    const results = [];
+    for (const row of due?.results || []) {
+      try {
+        const result = await processCompanyPayrollPayment(db, row.company_symbol, row.id, nowMs);
+        if (result.paid) paid++;
+        else if (result.reason === "insufficient_company_funds" || result.reason === "company_not_found") failed++;
+        if (result.paid || result.reason === "insufficient_company_funds") results.push(result);
+      } catch (error) {
+        failed++;
+        console.error("KURO MARKET scheduled payroll failed", String(error?.message || error).slice(0, 160));
+      }
+    }
+    return { processed: (due?.results || []).length, paid, failed, skipped: false };
+  } catch (error) {
+    console.error("KURO MARKET payroll scheduler failed", String(error?.message || error).slice(0, 160));
+    return { skipped: true, reason: "payroll_scheduler_error" };
+  }
+}
+
+async function companyEmployeeRows(db, symbol, profileDb) {
+  await ensureCompanyWorkSchema(db);
+  const employeesResult = await db.prepare(
+    "SELECT * FROM market_company_employees WHERE company_symbol=? ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, hired_at DESC LIMIT 120"
+  ).bind(String(symbol).toUpperCase()).all();
+  const invitesResult = await db.prepare(
+    "SELECT * FROM market_company_work_invites WHERE company_symbol=? AND status='pending' ORDER BY created_at DESC LIMIT 40"
+  ).bind(String(symbol).toUpperCase()).all();
+  const payrollResult = await db.prepare(
+    "SELECT id,company_symbol,company_name,employee_id,user_id,role,amount,paid_at FROM market_company_payroll_ledger WHERE company_symbol=? ORDER BY paid_at DESC LIMIT 40"
+  ).bind(String(symbol).toUpperCase()).all();
+  const rows = employeesResult?.results || [], invites = invitesResult?.results || [], payroll = payrollResult?.results || [];
+  const profiles = await companyWorkProfiles(profileDb, [
+    ...rows.map(row => row.user_id), ...invites.map(row => row.user_id), ...payroll.map(row => row.user_id)
+  ]);
+  const decorate = row => ({
+    ...row, username: profiles[row.user_id]?.username || "",
+    displayName: profiles[row.user_id]?.displayName || "KUROユーザー"
+  });
+  return {
+    employees: rows.map(decorate), invites: invites.map(decorate), payroll: payroll.map(decorate)
+  };
+}
+
 async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const url = new URL(request.url);
   let body = {};
@@ -2309,6 +2524,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const offerId = crypto.randomUUID();
     state.cos.push({ s: symbol, n: name, sec: sector, p: null, o: null, op: null, h: null, l: null, vol: 0, sh: shares });
     state.corp[symbol] = {
+      workOwnerUserId: auth.user.id,
       info: { legal: name + " 株式会社", ceo: founder, founded: new Date().toISOString().slice(0, 10), hq: "", biz: "", emp: 1, url: "" },
       policy: { vision: "", mid: "", div: "none", payout: 0, ret: "" },
       cash: used, treasury: 0, auth: Math.max(shares * 4, 1000000), fin: [], ir: [],
@@ -2347,6 +2563,123 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const current = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   const company = current.cos.find(item => item.s === symbol);
   if (!company) throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
+
+  if (body.action === "employees_list") {
+    await ensureCompanyWorkSchema(db);
+    const ownerId = String(current.corp?.[symbol]?.workOwnerUserId || "");
+    if (ownerId && UUID_RE.test(ownerId)) {
+      await db.prepare(
+        "INSERT OR IGNORE INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?)"
+      ).bind(crypto.randomUUID(),symbol,String(company.n || symbol),ownerId,"代表取締役",new Date().toISOString(),companyNextPayAt("monthly",Date.now()),new Date().toISOString()).run();
+    }
+    return json({ ok:true, ...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB), source:"cloudflare-turso" },200,origin);
+  }
+  if (body.action === "employee_self_register") {
+    await ensureCompanyWorkSchema(db);
+    const existing = await db.prepare(
+      "SELECT id FROM market_company_employees WHERE company_symbol=? AND user_id=? AND status='active' LIMIT 1"
+    ).bind(symbol,auth.user.id).first();
+    if (existing) return json({ ok:true, alreadyRegistered:true, ...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB) },200,origin);
+    const active = await db.prepare(
+      "SELECT COUNT(*) AS count FROM market_company_employees WHERE company_symbol=? AND status='active'"
+    ).bind(symbol).first();
+    if (Number(active?.count || 0) > 0) throw Object.assign(new Error("社員が在籍している企業では、自分を代表者として登録できません。"),{status:409});
+    const now = new Date().toISOString(), nowMs = Date.now();
+    await db.prepare(
+      "INSERT INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,0,'monthly','active',?,?,0,'',?)"
+    ).bind(crypto.randomUUID(),symbol,String(company.n || symbol),auth.user.id,"代表取締役",now,companyNextPayAt("monthly",nowMs),now).run();
+    await adminAudit(db,auth.user.id,"company_employee_self_registered",null,{symbol});
+    return json({ok:true,...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB)},200,origin);
+  }
+  if (body.action === "employee_search") {
+    const query = String(body.query || "").trim().replace(/^@/,"").slice(0,40);
+    if (query.length < 2) throw Object.assign(new Error("ユーザー名を2文字以上入力してください。"),{status:400});
+    const profileDb = env?.KURO_BACKEND_DB;
+    if (!profileDb) throw Object.assign(new Error("KUROLABプロフィール検索を利用できません。"),{status:503});
+    const pattern = query.replace(/[\\%_]/g,"");
+    const result = await profileDb.prepare(
+      "SELECT id,username,display_name FROM profiles WHERE (username LIKE ? COLLATE NOCASE OR display_name LIKE ? COLLATE NOCASE) ORDER BY username LIMIT 12"
+    ).bind(pattern+"%",pattern+"%").all();
+    const users = (result?.results || []).filter(row=>String(row.id)!==String(auth.user.id)).map(row=>({
+      id:String(row.id),username:String(row.username||""),displayName:String(row.display_name||row.username||"KUROユーザー")
+    }));
+    return json({ok:true,users},200,origin);
+  }
+  if (body.action === "employee_invite") {
+    await ensureCompanyWorkSchema(db);
+    const userId = String(body.userId || "");
+    if (!UUID_RE.test(userId) || userId === String(auth.user.id)) throw Object.assign(new Error("採用するユーザーを選択してください。"),{status:400});
+    const role = String(body.role || "一般社員").trim().slice(0,30) || "一般社員";
+    const salary = companySalary(body.salary);
+    const frequency = companyWorkFrequency(body.payFrequency);
+    const profileDb = env?.KURO_BACKEND_DB;
+    const target = profileDb ? await profileDb.prepare("SELECT id FROM profiles WHERE id=? LIMIT 1").bind(userId).first() : null;
+    if (!target) throw Object.assign(new Error("指定したKUROLABアカウントが見つかりません。"),{status:404});
+    const active = await db.prepare(
+      "SELECT id FROM market_company_employees WHERE company_symbol=? AND user_id=? AND status='active' LIMIT 1"
+    ).bind(symbol,userId).first();
+    if (active) throw Object.assign(new Error("このユーザーは既に社員です。"),{status:409});
+    const pending = await db.prepare(
+      "SELECT id FROM market_company_work_invites WHERE company_symbol=? AND user_id=? AND status='pending' LIMIT 1"
+    ).bind(symbol,userId).first();
+    if (pending) throw Object.assign(new Error("このユーザーには採用オファーを送信済みです。"),{status:409});
+    const now = new Date().toISOString(), id = crypto.randomUUID();
+    await db.prepare(
+      "INSERT INTO market_company_work_invites(id,company_symbol,company_name,inviter_user_id,user_id,role,salary,pay_frequency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'pending',?,?)"
+    ).bind(id,symbol,String(company.n||symbol),auth.user.id,userId,role,salary,frequency,now,now).run();
+    await adminAudit(db,auth.user.id,"company_employee_invited",null,{symbol,userId,role,salary,payFrequency:frequency});
+    return json({ok:true,inviteId:id,...await companyEmployeeRows(db,symbol,profileDb)},200,origin);
+  }
+  if (body.action === "employee_update") {
+    await ensureCompanyWorkSchema(db);
+    const id = String(body.employeeId || "");
+    const role = String(body.role || "一般社員").trim().slice(0,30) || "一般社員";
+    const salary = companySalary(body.salary);
+    const frequency = companyWorkFrequency(body.payFrequency);
+    const previous = await db.prepare(
+      "SELECT id,pay_frequency,next_pay_at FROM market_company_employees WHERE id=? AND company_symbol=? AND status='active' LIMIT 1"
+    ).bind(id,symbol).first();
+    if (!previous) throw Object.assign(new Error("在籍中の社員が見つかりません。"),{status:404});
+    const nextPayAt = previous.pay_frequency === frequency ? Number(previous.next_pay_at) : companyNextPayAt(frequency,Date.now());
+    const result = await db.prepare(
+      "UPDATE market_company_employees SET role=?,salary=?,pay_frequency=?,next_pay_at=?,last_error='',updated_at=? WHERE id=? AND company_symbol=? AND status='active'"
+    ).bind(role,salary,frequency,nextPayAt,new Date().toISOString(),id,symbol).run();
+    if (Number(result?.meta?.changes||0)!==1) throw Object.assign(new Error("社員情報が更新されました。再読み込みしてください。"),{status:409});
+    await adminAudit(db,auth.user.id,"company_employee_updated",null,{symbol,employeeId:id,role,salary,payFrequency:frequency});
+    return json({ok:true,...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB)},200,origin);
+  }
+  if (body.action === "employee_terminate") {
+    await ensureCompanyWorkSchema(db);
+    const id = String(body.employeeId || "");
+    const result = await db.prepare(
+      "UPDATE market_company_employees SET status='terminated',updated_at=? WHERE id=? AND company_symbol=? AND status='active'"
+    ).bind(new Date().toISOString(),id,symbol).run();
+    if (Number(result?.meta?.changes||0)!==1) throw Object.assign(new Error("在籍中の社員が見つかりません。"),{status:404});
+    await adminAudit(db,auth.user.id,"company_employee_terminated",null,{symbol,employeeId:id});
+    return json({ok:true,...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB)},200,origin);
+  }
+  if (body.action === "employee_cancel_invite") {
+    await ensureCompanyWorkSchema(db);
+    const result = await db.prepare(
+      "UPDATE market_company_work_invites SET status='cancelled',updated_at=? WHERE id=? AND company_symbol=? AND status='pending'"
+    ).bind(new Date().toISOString(),String(body.inviteId||""),symbol).run();
+    if (Number(result?.meta?.changes||0)!==1) throw Object.assign(new Error("保留中の採用オファーが見つかりません。"),{status:404});
+    return json({ok:true,...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB)},200,origin);
+  }
+  if (body.action === "payroll_run") {
+    await ensureCompanyWorkSchema(db);
+    const targetId = String(body.employeeId || "");
+    const list = targetId
+      ? await db.prepare("SELECT id FROM market_company_employees WHERE id=? AND company_symbol=? AND status='active'").bind(targetId,symbol).all()
+      : await db.prepare("SELECT id FROM market_company_employees WHERE company_symbol=? AND status='active' ORDER BY hired_at ASC LIMIT 100").bind(symbol).all();
+    const results = [];
+    for (const row of list?.results || []) {
+      const result = await processCompanyPayrollPayment(db,symbol,row.id,Date.now(),{force:true,actorUserId:auth.user.id});
+      results.push(result);
+    }
+    const paid = results.filter(item=>item.paid).length;
+    return json({ok:true,paid,results,...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB)},200,origin);
+  }
   if (body.action === "earnings_preview") {
     const corp = current.corp?.[symbol];
     if (!corp || typeof corp !== "object" || Array.isArray(corp)) {
@@ -2649,6 +2982,69 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), total, totalShares, source: "cloudflare-d1" }, 200, origin);
   }
   throw Object.assign(new Error("未対応の会社操作です。"), { status: 400 });
+}
+
+
+export async function handleKuroMarketWorkRequest(request, env) {
+  if (!["GET","POST"].includes(request.method)) return json({error:"method_not_allowed"},405);
+  try {
+    const auth = await authenticate(request,env);
+    const db = await getKuroMarketDb(env);
+    if (!db) throw Object.assign(new Error("市場データベースに接続できません。"),{status:503});
+    await ensureCompanyWorkSchema(db);
+    if (request.method === "GET") {
+      const employees = await db.prepare(
+        "SELECT * FROM market_company_employees WHERE user_id=? AND status='active' ORDER BY hired_at DESC LIMIT 50"
+      ).bind(auth.user.id).all();
+      const invites = await db.prepare(
+        "SELECT * FROM market_company_work_invites WHERE user_id=? AND status='pending' ORDER BY created_at DESC LIMIT 30"
+      ).bind(auth.user.id).all();
+      const payroll = await db.prepare(
+        "SELECT id,company_symbol,company_name,role,amount,paid_at FROM market_company_payroll_ledger WHERE user_id=? ORDER BY paid_at DESC LIMIT 60"
+      ).bind(auth.user.id).all();
+      return json({ok:true,userId:auth.user.id,employees:employees?.results||[],invites:invites?.results||[],payroll:payroll?.results||[]});
+    }
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 8000) throw Object.assign(new Error("リクエストが大きすぎます。"),{status:413});
+    let body;
+    try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"),{status:400}); }
+    const action = String(body.action || "");
+    if (action === "accept") {
+      const invite = await db.prepare(
+        "SELECT * FROM market_company_work_invites WHERE id=? AND user_id=? AND status='pending' LIMIT 1"
+      ).bind(String(body.inviteId||""),auth.user.id).first();
+      if (!invite) throw Object.assign(new Error("有効な採用オファーが見つかりません。"),{status:404});
+      const now = new Date().toISOString(), nowMs = Date.now(), employeeId = crypto.randomUUID();
+      const insertEmployee = db.prepare(
+        "INSERT INTO market_company_employees(id,company_symbol,company_name,user_id,role,salary,pay_frequency,status,hired_at,next_pay_at,last_attempt_at,last_error,updated_at) VALUES(?,?,?,?,?,?,?,'active',?,?,0,'',?) ON CONFLICT(company_symbol,user_id) DO UPDATE SET company_name=excluded.company_name,role=excluded.role,salary=excluded.salary,pay_frequency=excluded.pay_frequency,status='active',hired_at=excluded.hired_at,next_pay_at=excluded.next_pay_at,last_paid_at=NULL,last_attempt_at=0,last_error='',updated_at=excluded.updated_at"
+      ).bind(employeeId,invite.company_symbol,invite.company_name,auth.user.id,invite.role,Number(invite.salary)||0,companyWorkFrequency(invite.pay_frequency),now,companyNextPayAt(companyWorkFrequency(invite.pay_frequency),nowMs),now);
+      const updateInvite = db.prepare(
+        "UPDATE market_company_work_invites SET status='accepted',accepted_at=?,updated_at=? WHERE id=? AND user_id=? AND status='pending'"
+      ).bind(now,now,invite.id,auth.user.id);
+      try { await guardedBatch(db,[insertEmployee,updateInvite]); }
+      catch (error) { throw Object.assign(new Error("採用オファーの承認中に状態が変わりました。再読み込みしてください。"),{status:409,cause:error}); }
+      return json({ok:true,action:"accepted"});
+    }
+    if (action === "decline") {
+      const result = await db.prepare(
+        "UPDATE market_company_work_invites SET status='declined',updated_at=? WHERE id=? AND user_id=? AND status='pending'"
+      ).bind(new Date().toISOString(),String(body.inviteId||""),auth.user.id).run();
+      if (Number(result?.meta?.changes||0)!==1) throw Object.assign(new Error("有効な採用オファーが見つかりません。"),{status:404});
+      return json({ok:true,action:"declined"});
+    }
+    if (action === "resign") {
+      const result = await db.prepare(
+        "UPDATE market_company_employees SET status='resigned',updated_at=? WHERE id=? AND user_id=? AND status='active'"
+      ).bind(new Date().toISOString(),String(body.employeeId||""),auth.user.id).run();
+      if (Number(result?.meta?.changes||0)!==1) throw Object.assign(new Error("在籍中の社員情報が見つかりません。"),{status:404});
+      return json({ok:true,action:"resigned"});
+    }
+    throw Object.assign(new Error("未対応のマイワーク操作です。"),{status:400});
+  } catch (error) {
+    const status = Number(error?.status) || 500;
+    if (status >= 500) console.error("KURO MARKET work API failed",String(error?.message||error).slice(0,180));
+    return json({ok:false,error:error?.message||"マイワークを処理できませんでした。"},status);
+  }
 }
 
 
