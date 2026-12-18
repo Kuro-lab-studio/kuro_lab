@@ -791,8 +791,10 @@ render();
    headers:{Authorization:"Bearer "+token,"X-KURO-Company-Session":companyToken,"Content-Type":file.type||"application/octet-stream",Accept:"application/json"},
    body:file
   });
-  const result=await response.json().catch(()=>null);
-  if(!response.ok||!result?.url)throw new Error(result?.error||"TOP画像をアップロードできませんでした。");
+  const responseText=await response.text();
+  let result=null;try{result=responseText?JSON.parse(responseText):null;}catch(_){}
+  if(!response.ok)throw new Error(result?.error||("画像アップロードAPIがHTTP "+response.status+"で失敗しました。"));
+  if(!result?.url)throw new Error(result?.error||"Cloudinaryから画像URLが返されませんでした。");
   return result;
  };
  window.kuroMarketCompanyApi=async function(method,payload={}){
