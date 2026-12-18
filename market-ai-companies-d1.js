@@ -400,15 +400,8 @@ async function runCompany(env, db, symbol, options = {}) {
 
     const periodNumber = Math.max(1, number(profile.decision_count) + 1);
     corp.cash = finalCash;
-    if (!activeBusiness) {
-      corp.fin.unshift({
-        q: "AI経営シミュレーション 第" + periodNumber + "期",
-        rev: cycle.revenue, expenses: cycle.expenses, op: cycle.netProfit, net: cycle.netProfit,
-        source: "ai-management", budgetKco: cycle.budgetKco,
-        action: cycle.action, cash: finalCash, createdAt: now
-      });
-      corp.fin = corp.fin.slice(0, 40);
-    }
+    // AI management results remain in market_ai_company_decisions and corp.aiManagement,
+    // never in the official company financial-statement history.
     const actionLabel = ({marketing:"販売・広報投資",research:"研究開発",expansion:"事業拡大",efficiency:"業務効率化",hold:"現状維持"})[cycle.action];
     corp.log.unshift({
       t: new Date(now).toLocaleString("ja-JP"),
