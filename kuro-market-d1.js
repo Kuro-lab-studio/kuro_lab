@@ -1631,27 +1631,87 @@ function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new 
   };
 }
 function createCompanyEarningsStatement(corp, body, symbol, now = new Date().toISOString()) {
-  const period = String(body?.period ?? body?.q ?? "").trim().slice(0, 50);
-  const readAmount = key => {
-    const raw = body?.[key];
-    if (raw === null || raw === undefined || String(raw).trim() === "") return NaN;
-    return Number(raw);
+  const periodType = String(body?.periodType || "").trim();
+  const periodKind = String(body?.periodKind || "regular").trim();
+  const periodStart = String(body?.periodStart || "").trim();
+  const periodEnd = String(body?.periodEnd || "").trim();
+  const allowedPeriods = new Set(["1day", "1week", "1month", "3months", "6months", "1year", "custom"]);
+  const allowedKinds = new Set(["regular", "interim", "summary", "correction"]);
+  const parseDate = value => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return null;
+    const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    return date.toISOString().slice(0, 10) === value ? date : null;
   };
-  const revenue = readAmount("revenue");
-  const operatingProfit = readAmount("operatingProfit");
-  const netProfit = readAmount("netProfit");
-  if (!period || ![revenue, operatingProfit, netProfit].every(Number.isFinite) ||
+  const shiftMonths = (value, months) => {
+    const [year, month, day] = value.split("-").map(Number);
+    const monthIndex = year * 12 + month - 1 - months;
+    const targetYear = Math.floor(monthIndex / 12);
+    const targetMonth = ((monthIndex % 12) + 12) % 12;
+    const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+    const shifted = new Date(Date.UTC(targetYear, targetMonth, Math.min(day, lastDay)));
+    shifted.setUTCDate(shifted.getUTCDate() + 1);
+    return shifted.toISOString().slice(0, 10);
+  };
+  const expectedStart = (type, end) => {
+    if (type === "1day") return end;
+    if (type === "1week") {
+      const date = new Date(end + "T00:00:00.000Z");
+      date.setUTCDate(date.getUTCDate() - 6);
+      return date.toISOString().slice(0, 10);
+    }
+    const months = { "1month": 1, "3months": 3, "6months": 6, "1year": 12 }[type];
+    return months ? shiftMonths(end, months) : null;
+  };
+  const revenue = Number(body?.revenue);
+  const operatingProfit = Number(body?.operatingProfit);
+  const netProfit = Number(body?.netProfit);
+  const startDate = parseDate(periodStart);
+  const endDate = parseDate(periodEnd);
+  const jstToday = new Date(new Date(now).getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  if (!allowedPeriods.has(periodType) || !allowedKinds.has(periodKind) ||
+      !startDate || !endDate || periodStart > periodEnd || periodEnd > jstToday ||
+      ![revenue, operatingProfit, netProfit].every(Number.isFinite) ||
       revenue < 0 || Math.abs(operatingProfit) > 1e15 || Math.abs(netProfit) > 1e15 ||
       revenue > 1e15) {
-    throw Object.assign(new Error("決算期・売上高・営業利益・純利益を確認してください。"), { status: 400 });
+    throw Object.assign(new Error("決算期間・決算区分・売上高・営業利益・純利益を確認してください。"), { status: 400 });
+  }
+  const durationDays = Math.floor((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
+  if (periodType === "custom") {
+    if (durationDays > 366) {
+      throw Object.assign(new Error("指定できる決算期間は最大1年間（366日）です。"), { status: 400 });
+    }
+  } else if (expectedStart(periodType, periodEnd) !== periodStart) {
+    throw Object.assign(new Error("選択した期間と開始日が一致しません。期間を選び直してください。"), { status: 400 });
   }
   const existing = Array.isArray(corp.fin) ? corp.fin : [];
   if (existing.length >= 40) {
     throw Object.assign(new Error("決算履歴は40件まで保存できます。既存記録は削除できないため、これ以上登録できません。"), { status: 409 });
   }
+  const samePeriod = existing.filter(row =>
+    row?.periodStart === periodStart && row?.periodEnd === periodEnd &&
+    row?.source === "company-declaration"
+  );
+  let correctsRecordId = null;
+  if (periodKind === "correction") {
+    correctsRecordId = String(body?.correctionOf || "").trim().slice(0, 100);
+    const target = existing.find(row => String(row?.id || "") === correctsRecordId);
+    if (!target || target.source !== "company-declaration" ||
+        target.periodStart !== periodStart || target.periodEnd !== periodEnd) {
+      throw Object.assign(new Error("訂正対象を選択してください。訂正対象と期間が一致していません。"), { status: 400 });
+    }
+  } else if (samePeriod.length) {
+    throw Object.assign(new Error("同じ期間の決算が既にあります。訂正する場合は「訂正報告」を選択してください。"), { status: 409 });
+  }
+  const period = periodStart + "〜" + periodEnd;
   const record = {
     id: crypto.randomUUID(),
     q: period,
+    periodType,
+    periodKind,
+    periodStart,
+    periodEnd,
+    correctsRecordId,
     rev: revenue,
     op: operatingProfit,
     net: netProfit,
@@ -1664,9 +1724,10 @@ function createCompanyEarningsStatement(corp, body, symbol, now = new Date().toI
   };
   corp.fin = [record, ...existing];
   corp.log = Array.isArray(corp.log) ? corp.log : [];
+  const kindLabel = { regular: "通常決算", interim: "中間決算", summary: "業績速報", correction: "訂正報告" }[periodKind];
   corp.log.unshift({
     t: new Date(now).toLocaleString("ja-JP"),
-    a: "決算を企業申告として登録（未検証）：" + period
+    a: "決算を企業申告として登録（未検証）：" + period + "／" + kindLabel
   });
   corp.log = corp.log.slice(0, 200);
   return record;
@@ -2159,7 +2220,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       throw Object.assign(new Error("決算登録中に会社データが更新されました。最新情報を読み込んで再登録してください。"), { status: 409 });
     }
     await adminAudit(db, auth.user.id, "company_earnings_registered", auth.user.id, {
-      symbol, recordId: record.id, period: record.q,
+      symbol, recordId: record.id, period: record.q, periodType: record.periodType,
+      periodKind: record.periodKind, periodStart: record.periodStart, periodEnd: record.periodEnd,
+      correctionOf: record.correctsRecordId,
       revenue: record.rev, operatingProfit: record.op, netProfit: record.net,
       verificationStatus: "unverified"
     });
