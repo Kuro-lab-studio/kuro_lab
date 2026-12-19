@@ -1515,9 +1515,9 @@ async function saveAccount(db, userId, account, expectedVersion) {
   return Number(result?.meta?.changes || 0) > 0;
 }
 async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
+  const updates = [];
   if (db?.marketAccounts?.prepareUpdate) {
     const rows = await marketAccountAll(db);
-    const updates = [];
     for (const row of rows) {
       const account = accountFromRow(row);
       const holding = account.hold?.[symbol];
@@ -1536,57 +1536,55 @@ async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
       const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
       updates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
     }
-    const botUpdate = db.prepare(
-      "UPDATE market_bot_accounts SET holdings_json=CASE WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0 " +
-      "THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?) ELSE holdings_json END," +
-      "version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
-    ).bind('$."'+symbol+'".q','$."'+symbol+'".q','$."'+symbol+'".q',multiplier,
-      '$."'+symbol+'".a','$.'+symbol+'.a',multiplier,now,'$."'+symbol+'".q');
-    updates.push(botUpdate);
-    return updates;
+  } else {
+    const root = '$."' + symbol + '"';
+    const quantityPath = root + ".q";
+    const averagePath = root + ".a";
+    updates.push(db.prepare(`
+      UPDATE market_user_accounts
+      SET holdings_json = CASE
+        WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
+        THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?)
+        ELSE holdings_json
+      END,
+      orders_json = COALESCE((
+        SELECT json_group_array(json(
+          CASE WHEN json_extract(value,'$.sym')=?
+            THEN json_set(value,'$.q',CAST(json_extract(value,'$.q') AS INTEGER)*?,
+              '$.lp',CAST(json_extract(value,'$.lp') AS REAL)/?)
+            ELSE value END
+        ))
+        FROM json_each(market_user_accounts.orders_json)
+      ),'[]'),
+      version=version+1,updated_at=?
+      WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
+        OR EXISTS (SELECT 1 FROM json_each(orders_json) WHERE json_extract(value,'$.sym')=?)
+    `).bind(
+      quantityPath, quantityPath, quantityPath, multiplier,
+      averagePath, averagePath, multiplier,
+      symbol, multiplier, multiplier, now,
+      quantityPath, symbol
+    ));
   }
-  const root = "$." + symbol;
-  const quantityPath = root + ".q";
-  const averagePath = root + ".a";
-  const userUpdate = db.prepare(`
-    UPDATE market_user_accounts
+
+  const botRoot = '$."' + symbol + '"';
+  const botQuantityPath = botRoot + ".q";
+  const botAveragePath = botRoot + ".a";
+  updates.push(db.prepare(`
+    UPDATE market_bot_portfolio
     SET holdings_json = CASE
       WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?)
-      ELSE holdings_json
-    END,
-    orders_json = COALESCE((
-      SELECT json_group_array(json(
-        CASE WHEN json_extract(value,'$.sym')=?
-          THEN json_set(value,'$.q',CAST(json_extract(value,'$.q') AS INTEGER)*?,
-            '$.lp',CAST(json_extract(value,'$.lp') AS REAL)/?)
-          ELSE value END
-      ))
-      FROM json_each(market_user_accounts.orders_json)
-    ),'[]'),
-    version=version+1,updated_at=?
-    WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      OR EXISTS (SELECT 1 FROM json_each(orders_json) WHERE json_extract(value,'$.sym')=?)
-  `).bind(
-    quantityPath, quantityPath, quantityPath, multiplier,
-    averagePath, averagePath, multiplier,
-    symbol, multiplier, multiplier, now,
-    quantityPath, symbol
-  );
-  const botUpdate = db.prepare(`
-    UPDATE market_bot_accounts
-    SET holdings_json = CASE
-      WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
-      THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?, ?,json_extract(holdings_json,?)/?)
+      THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?,
+        ?,json_extract(holdings_json,?)/?)
       ELSE holdings_json
     END,
     version=version+1,updated_at=?
     WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
   `).bind(
-    quantityPath, quantityPath, quantityPath, multiplier,
-    averagePath, averagePath, multiplier, now, quantityPath
-  );
-  return [userUpdate, botUpdate];
+    botQuantityPath, botQuantityPath, botQuantityPath, multiplier,
+    botAveragePath, botAveragePath, multiplier, now, botQuantityPath
+  ));
+  return updates;
 }
 async function adminAudit(db, actor, action, target, metadata) {
   await db.prepare(
@@ -2929,6 +2927,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     }, 200, origin);
   }
   if (body.action === "buyback") {
+    if (current.halt) throw Object.assign(new Error("市場が停止中のため自社株買いはできません。"), { status: 423 });
     const requestedQuantity = Math.floor(Number(body.quantity));
     const maximumPrice = Number(body.price);
     const corp = current.corp?.[symbol];
@@ -3080,8 +3079,22 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       throw Object.assign(new Error("消却株数は自己株式の保有数以内で、発行済株式数を1株以上残してください。"), { status: 400 });
     }
     const accounts = await marketAccountAll(db);
+    const reservedTreasuryShares = accounts.reduce((total, row) => {
+      const account = accountFromRow(row);
+      return total + account.ord
+        .filter(order => order?.treasurySale === true && String(order?.sym || "").toUpperCase() === symbol)
+        .reduce((sum, order) => sum + Math.max(0, Math.floor(Number(order.q) || 0)), 0);
+    }, 0);
+    const availableTreasuryShares = Math.max(0, Math.floor(Number(corp.treasury) || 0) - reservedTreasuryShares);
+    if (quantity > availableTreasuryShares) {
+      throw Object.assign(new Error("未約定の自己株式売り注文に予約済みの株数を消却することはできません。先に注文を取消してください。"), { status: 409 });
+    }
+    const botHeldRow = await db.prepare(
+      "SELECT COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0) AS total FROM market_bot_portfolio WHERE id=1"
+    ).bind('$."' + symbol + '".q').first();
+    const botHeldShares = Math.max(0, Number(botHeldRow?.total) || 0);
     const heldShares = accounts.reduce((total, row) =>
-      total + Math.max(0, Math.floor(Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0)), 0);
+      total + Math.max(0, Math.floor(Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0)), 0) + botHeldShares;
     if (Number(company.sh) - quantity < heldShares) {
       throw Object.assign(new Error("消却後の発行済株式数がユーザーの保有株式数を下回ります。"), { status: 409 });
     }
@@ -3207,7 +3220,15 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const perShare = Number(body.perShare);
     if (!(perShare > 0) || perShare > 1e9) throw Object.assign(new Error("1株あたり配当額を確認してください。"), { status: 400 });
     const rows = await marketAccountAll(db);
-    const totalShares = rows.reduce((total, row) => total + Number(parseJson(row.holdings_json, {})?.[symbol]?.q || 0), 0);
+    const humanShares = rows.reduce((total, row) =>
+      total + Math.max(0, Number(parseJson(row.holdings_json, {})?.[symbol]?.q) || 0), 0);
+    const quantityPath = '$."' + symbol + '".q';
+    const botSharesRow = await db.prepare(
+      "SELECT COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0) AS total " +
+      "FROM market_bot_portfolio WHERE id=1"
+    ).bind(quantityPath).first();
+    const botShares = Math.max(0, Number(botSharesRow?.total) || 0);
+    const totalShares = humanShares + botShares;
     const total = totalShares * perShare;
     const corp = current.corp[symbol];
     if (!corp || !Number.isFinite(Number(corp.cash)) || total > Number(corp.cash)) {
@@ -3221,6 +3242,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const stateUpdate = db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
     ).bind(JSON.stringify(current), now, auth.user.id, Number(body.configVersion || body.stateVersion || sharedRow.config_version || 1));
+    const botCashUpdate = botShares > 0 ? db.prepare(
+      "UPDATE market_bot_portfolio SET cash=cash+?,version=version+1,updated_at=? WHERE id=1"
+    ).bind(botShares * perShare, now) : null;
     if (db?.marketAccounts?.prepareUpdate) {
       const dividendUpdates = [];
       for (const row of rows) {
@@ -3231,25 +3255,30 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
         const nextRow = marketAccountRowFromModel(row, row.user_id, account, now);
         dividendUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
       }
+      if (botCashUpdate) dividendUpdates.push(botCashUpdate);
       await guardedBatchWithOptional(db, [stateUpdate, ...dividendUpdates]);
     } else {
-      const quantityPath = "$." + symbol + ".q";
       const shareTotalGuard = db.prepare(
         "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0)=? THEN 1 ELSE 0 END FROM market_user_accounts"
-      ).bind(quantityPath, totalShares);
+      ).bind(quantityPath, humanShares);
+      const botShareTotalGuard = db.prepare(
+        "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0)=? THEN 1 ELSE 0 END FROM market_bot_portfolio WHERE id=1"
+      ).bind(quantityPath, botShares);
       const accountUpdate = db.prepare(
         "UPDATE market_user_accounts SET cash=cash+?*CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL),version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
       ).bind(perShare, quantityPath, now, quantityPath);
-      const required = [stateUpdate, shareTotalGuard];
-      const optional = totalShares > 0 ? [accountUpdate] : [];
+      const required = [stateUpdate, shareTotalGuard, botShareTotalGuard];
+      const optional = [];
+      if (humanShares > 0) optional.push(accountUpdate);
+      if (botCashUpdate) optional.push(botCashUpdate);
       try {
         await guardedBatchWithOptional(db, required, optional);
       } catch (error) {
         throw Object.assign(new Error("株主の保有株数または会社データが同時に更新されました。再読み込みしてやり直してください。"), { status: 409 });
       }
     }
-    await adminAudit(db, auth.user.id, "company_dividend", null, { symbol, perShare, total, totalShares });
-    return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), total, totalShares, source: "cloudflare-d1" }, 200, origin);
+    await adminAudit(db, auth.user.id, "company_dividend", null, { symbol, perShare, total, totalShares, humanShares, botShares });
+    return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), total, totalShares, humanShares, botShares, source: "cloudflare-d1" }, 200, origin);
   }
   throw Object.assign(new Error("未対応の会社操作です。"), { status: 400 });
 }
@@ -5753,10 +5782,22 @@ export async function handleKuroMarketRequest(request, env) {
           ((side === "buy" && price >= Number(item.lp)) || (side === "sell" && price <= Number(item.lp))));
         if (opposite) throw Object.assign(new Error("自分自身の買い注文と売り注文を約定させることはできません。"), { status: 409 });
         if (side === "sell") {
-          const availableExcludingThisOrder = getAvailableSellQuantity(account, symbol, orderId);
-          if (quantity > availableExcludingThisOrder) {
-            throw Object.assign(new Error("売却可能株数を超えています。現在この注文に設定できる上限は " +
-              availableExcludingThisOrder.toLocaleString("ja-JP") + " 株です。"), { status: 400 });
+          if (order.treasurySale === true) {
+            const treasury = Math.max(0, Math.floor(Number(state.corp?.[symbol]?.treasury) || 0));
+            const reservedByOtherTreasuryOrders = account.ord
+              .filter(item => item !== order && item?.treasurySale === true && String(item?.sym || "").toUpperCase() === symbol)
+              .reduce((sum, item) => sum + Math.max(0, Math.floor(Number(item.q) || 0)), 0);
+            const availableExcludingThisOrder = Math.max(0, treasury - reservedByOtherTreasuryOrders);
+            if (quantity > availableExcludingThisOrder) {
+              throw Object.assign(new Error("自己株式の売却可能数を超えています。現在この注文に設定できる上限は " +
+                availableExcludingThisOrder.toLocaleString("ja-JP") + " 株です。"), { status: 400 });
+            }
+          } else {
+            const availableExcludingThisOrder = getAvailableSellQuantity(account, symbol, orderId);
+            if (quantity > availableExcludingThisOrder) {
+              throw Object.assign(new Error("売却可能株数を超えています。現在この注文に設定できる上限は " +
+                availableExcludingThisOrder.toLocaleString("ja-JP") + " 株です。"), { status: 400 });
+            }
           }
         }
         if (side === "buy") {
@@ -5877,14 +5918,7 @@ export async function handleKuroMarketRequest(request, env) {
           company.op = null;
           company.h = null;
           company.l = null;
-          company.sh = 0;
           company.vol = 0;
-          const corp = state.corp?.[company.s];
-          if (corp && typeof corp === "object") {
-            corp.primaryAvailableShares = 0;
-            corp.secondaryAvailableShares = 0;
-            corp.primaryIssueLots = [];
-          }
         }
         const result = await db.prepare(
           "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,last_tick_ms=?,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
@@ -5894,7 +5928,7 @@ export async function handleKuroMarketRequest(request, env) {
           throw Object.assign(new Error("市場データが別の操作で更新されました。最新データを読み込んで再試行してください。"), { status: 409 });
         }
         await adminAudit(db, auth.user.id, "reset_stock_prices", null, {
-          companies: state.cos.length, quoteValuesCleared: true, sharesReset: true, historyCleared: true
+          companies: state.cos.length, quoteValuesCleared: true, sharesReset: false, shareInventoryPreserved: true, historyCleared: true
         });
         return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1" }, 200, origin);
       }
