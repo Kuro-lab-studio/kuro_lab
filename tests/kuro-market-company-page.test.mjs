@@ -841,7 +841,7 @@ test("company API republishes the Turso public snapshot only for successful publ
 
   for (const action of [
     "found", "rename_symbol", "payroll_extra", "payroll_run", "earnings_register",
-    "buyback", "retire", "issue", "save", "split", "dividend"
+    "buyback", "treasury_sale", "retire", "issue", "save", "split", "dividend"
   ]) {
     assert.equal(sandbox.isKuroMarketCompanyPublicWriteAction(action), true, action);
   }
