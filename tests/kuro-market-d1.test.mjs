@@ -2018,3 +2018,147 @@ test("legacy buy orders are reduced to cash-backed quantity before matching", as
     call.sql.includes("SET cash=?,holdings_json=?,wallets_json=") &&
     call.values[3] === "[]"));
 });
+
+
+test("stock price reset preserves issued shares, treasury stock, primary inventory, holders and open orders", async () => {
+  const now = new Date().toISOString();
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: {
+    cash: 5000, treasury: 25, auth: 2000000,
+    primaryAvailableShares: 120, secondaryAvailableShares: 40,
+    primaryIssueLots: [{ id: "lot-1", quantity: 120, price: 100 }], log: []
+  } };
+  const holder = {
+    user_id: USER_ID, cash: 1000,
+    holdings_json: JSON.stringify({ KRTC: { q: 7, a: 100 } }),
+    wallets_json: "{}", orders_json: JSON.stringify([{ id: "open-1", side: "sell", sym: "KRTC", q: 2, lp: 120 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+  const db = fakeDb({ state, account: holder, accounts: [holder] });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "reset_stock_prices", configVersion: 1
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+  });
+  const saved = JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json);
+  assert.equal(saved.cos[0].sh, 1000000);
+  assert.equal(saved.cos[0].p, null);
+  assert.equal(saved.corp.KRTC.treasury, 25);
+  assert.equal(saved.corp.KRTC.primaryAvailableShares, 120);
+  assert.equal(saved.corp.KRTC.secondaryAvailableShares, 40);
+  assert.equal(saved.corp.KRTC.primaryIssueLots[0].quantity, 120);
+  assert.deepEqual(JSON.parse(holder.holdings_json), { KRTC: { q: 7, a: 100 } });
+  assert.equal(JSON.parse(holder.orders_json)[0].q, 2);
+});
+
+test("stock split updates the active aggregate BOT portfolio rather than the deleted legacy table", async () => {
+  await withAuthFetch(async () => {
+    const db = fakeDb({ botAccounts: [{
+      holdings_json: JSON.stringify({ KRTC: { q: 9, a: 120 } })
+    }] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/admin", "POST", {
+      action: "split_company", symbol: "KRTC", multiplier: 3
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    assert.equal(response.status, 200);
+    assert.ok(db.calls.some(call => /UPDATE market_bot_portfolio/.test(call.sql || "")),
+      "the active aggregate BOT holdings table must be updated");
+    assert.equal(db.calls.some(call => /UPDATE market_bot_accounts/.test(call.sql || "")), false,
+      "the retired per-BOT table must not be used for split updates");
+  });
+});
+
+test("treasury sale order can be edited using corporate treasury even when owner has no personal shares", async () => {
+  const now = new Date().toISOString();
+  const account = {
+    user_id: USER_ID, cash: 1000, holdings_json: "{}",
+    wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "treasury-edit", side: "sell", sym: "KRTC", q: 5, lp: 110, treasurySale: true }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 20, auth: 2000000, log: [] } };
+  const db = fakeDb({ account, accounts: [account], state });
+  const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+    action: "edit_order", orderId: "treasury-edit", quantity: 12, limitPrice: 112
+  }), { KURO_BACKEND_DB: db });
+  const result = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(result));
+  assert.equal(result.account.ord[0].q, 12);
+  assert.equal(result.account.ord[0].lp, 112);
+});
+
+test("treasury retirement cannot consume shares reserved by open treasury sale orders", async () => {
+  const companySessionToken = "kuro-company-session-token-for-reserved-retire-test";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const now = new Date().toISOString();
+  const owner = {
+    user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "reserved-treasury", side: "sell", sym: "KRTC", q: 10, lp: 120, treasurySale: true }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 20, auth: 2000000, log: [] } };
+  const db = fakeDb({ state, account: owner, accounts: [owner], companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "retire", symbol: "KRTC", quantity: 15, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /予約済み/);
+  });
+});
+
+test("company buyback is rejected while the market is halted", async () => {
+  const companySessionToken = "kuro-company-session-token-for-halted-buyback-test";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const now = new Date().toISOString();
+  const seller = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 0,
+    holdings_json: JSON.stringify({ KRTC: { q: 10, a: 100 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "halted-ask", side: "sell", sym: "KRTC", q: 10, lp: 100 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+  const state = structuredClone(STATE);
+  state.halt = true;
+  state.corp = { KRTC: { cash: 5000, treasury: 0, auth: 2000000, log: [] } };
+  const db = fakeDb({ state, accounts: [seller], companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "buyback", symbol: "KRTC", quantity: 5, price: 110, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    assert.equal(response.status, 423);
+    assert.match((await response.json()).error, /停止中/);
+  });
+});
+
+test("company dividend includes and credits the aggregate BOT shareholder portfolio", async () => {
+  const companySessionToken = "kuro-company-session-token-for-bot-dividend-test";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const now = new Date().toISOString();
+  const owner = {
+    user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+    version: 1, created_at: now, updated_at: now
+  };
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 0, auth: 2000000, log: [] } };
+  const db = fakeDb({
+    state, account: owner, accounts: [owner], botAccounts: [{
+      holdings_json: JSON.stringify({ KRTC: { q: 5, a: 100 } })
+    }], companySessionHash
+  });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "dividend", symbol: "KRTC", perShare: 2, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.totalShares, 5);
+    assert.equal(result.botShares, 5);
+    assert.equal(result.total, 10);
+  });
+  assert.ok(db.calls.some(call => /UPDATE market_bot_portfolio SET cash=cash\+\?/.test(call.sql || "")),
+    "BOT dividend cash must be credited to the aggregate BOT account");
+});
