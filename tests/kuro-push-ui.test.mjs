@@ -7,8 +7,8 @@ const portalEnhancements = readFileSync(new URL("../portal-enhancements.js", imp
 const serviceWorker = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
 test("KURO Lab SNS navigation opens the production KURO SNS app", () => {
-  assert.match(rootHtml, /href="https:\/\/kurosns\.cc\.cd\/kurosns\//);
-  assert.match(portalEnhancements, /href: "https:\/\/kurosns\.cc\.cd\/kurosns\//);
+  assert.match(rootHtml, /href="https:\/\/kurosns\.cc\.cd\//);
+  assert.match(portalEnhancements, /href: "https:\/\/kurosns\.cc\.cd\//);
   assert.doesNotMatch(rootHtml, /href=["']\/sns\//);
   assert.doesNotMatch(portalEnhancements, /href: ["']\/sns\//);
 });
@@ -26,6 +26,6 @@ test("legacy KURO SNS frontend is removed from KURO Lab", () => {
 });
 
 test("KURO SNS notification clicks open the production environment", () => {
-  assert.match(serviceWorker, /payload\.url \|\| 'https:\/\/kurosns\.cc\.cd\/kurosns\//);
-  assert.match(serviceWorker, /const fallback = new URL\('https:\/\/kurosns\.cc\.cd\/kurosns\/'\)/);
+  assert.match(serviceWorker, /payload\.url \|\| 'https:\/\/kurosns\.cc\.cd\//);
+  assert.match(serviceWorker, /const fallback = new URL\('https:\/\/kurosns\.cc\.cd\/'\)/);
 });
