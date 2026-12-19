@@ -75,6 +75,17 @@ test("company page inline JavaScript parses and loads the shared chart core", ()
   });
 });
 
+test("company ticker code can be changed from company information settings", () => {
+  assert.match(html, /id="i_symbol"/);
+  assert.match(html, /銘柄コードを変更/);
+  assert.match(html, /async function saveCompanySymbol\(\)/);
+  assert.match(html, /action:'rename_symbol'/);
+  assert.match(worker, /body\.action === "rename_symbol"/);
+  assert.match(worker, /market_company_sessions/);
+  assert.match(worker, /market_bot_trades/);
+  assert.match(worker, /market_shop_company_sales/);
+});
+
 test("company information and policy fields have independent save actions", () => {
   for (const id of ["i_legal", "i_ceo", "i_found", "i_hq", "i_sec", "i_url", "i_biz"]) {
     assert.match(html, new RegExp(id + ":\\["));
