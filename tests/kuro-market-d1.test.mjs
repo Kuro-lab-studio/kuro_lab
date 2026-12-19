@@ -311,7 +311,7 @@ test("company ticker rename preserves user shares, open orders, chart history, a
   assert.ok(db.calls.some(call => call.method === "batch"), "symbol and account references commit in one transaction");
 });
 
-test("company can cancel only unsold primary issue shares and preserve all other share balances", async () => {
+test("company POST endpoint accepts cancel_primary_issue and preserves all other share balances", async () => {
   const companySessionToken = "kuro-company-session-token-for-primary-cancel-test-0001";
   const companySessionHash = await companySessionHashFor(companySessionToken);
   const now = new Date().toISOString();
