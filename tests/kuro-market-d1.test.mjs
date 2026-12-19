@@ -241,10 +241,13 @@ test("company ticker rename preserves user shares, open orders, chart history, a
     assert.equal(result.oldSymbol, "KRTC");
     assert.equal(result.newSymbol, "KLAB");
     assert.equal(result.updatedAccounts, 1);
+    assert.match(result.companyId, /^KCO-\\d{6,}$/);
   });
   const shared = await db.prepare("SELECT id,state_json,version,config_version FROM market_shared_state").first();
   const saved = JSON.parse(shared.state_json);
   assert.equal(saved.cos[0].s, "KLAB");
+  assert.equal(saved.cos[0].companyId, saved.corp.KLAB.companyId);
+  assert.equal(saved.cos[0].companyId, /^KCO-\\d{6,}$/.test(saved.cos[0].companyId) ? saved.cos[0].companyId : "");
   assert.equal(saved.corp.KLAB.cash, 1500);
   assert.equal(saved.corp.KRTC, undefined);
   assert.ok(saved.priceHistory.KLAB);
