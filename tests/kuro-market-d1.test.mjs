@@ -413,6 +413,75 @@ test("company buyback API rejects when no eligible seller orders exist without w
   assert.equal(db.calls.some(call => /UPDATE market_shared_state/.test(call.sql || "")), false);
   assert.equal(db.calls.some(call => /UPDATE market_user_accounts SET cash=/.test(call.sql || "")), false);
 });
+test("company can sell treasury shares into public buy orders with price priority and atomic ledger updates", async () => {
+  const companySessionToken = "kuro-company-session-token-for-treasury-sale-0001";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const now = new Date().toISOString();
+  const buyer = (userId, cash, quantity, price, orderId) => ({
+    user_id: userId, cash, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: orderId, side: "buy", sym: "KRTC", q: quantity, lp: price, createdAtMs: price * 1000 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  });
+  const owner = buyer(USER_ID, 5000, 5, 150, "owner-bid");
+  const buyerA = buyer("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", 3000, 7, 120, "bid-a");
+  const buyerB = buyer("cccccccc-cccc-4ccc-8ccc-cccccccccccc", 3000, 10, 110, "bid-b");
+  const buyerC = buyer("dddddddd-dddd-4ddd-8ddd-dddddddddddd", 3000, 5, 100, "bid-below-minimum");
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 100, treasury: 20, auth: 1000000, log: [] } };
+  const db = fakeDb({ state, accounts: [owner, buyerA, buyerB, buyerC], companySessionHash });
+
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "treasury_sale", symbol: "KRTC", quantity: 10, price: 105, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.treasurySale.requestedQuantity, 10);
+    assert.equal(result.treasurySale.executedQuantity, 10);
+    assert.equal(result.treasurySale.remainingQuantity, 0);
+    assert.equal(result.treasurySale.grossProceeds, 1170);
+    assert.equal(result.treasurySale.fee, 1.17);
+    assert.equal(result.treasurySale.netProceeds, 1168.83);
+    assert.equal(result.treasurySale.averagePrice, 117);
+  });
+
+  const shared = await db.prepare("SELECT id,state_json,version,config_version,last_tick_ms,updated_at FROM market_shared_state").first();
+  const saved = JSON.parse(shared.state_json);
+  assert.equal(saved.corp.KRTC.cash, 1268.83);
+  assert.equal(saved.corp.KRTC.treasury, 10);
+  assert.match(saved.corp.KRTC.log[0].a, /自己株式売却/);
+  assert.equal(saved.cos[0].p, 110, "the last execution updates the public quote");
+  assert.equal(buyerA.cash, 2159.16);
+  assert.equal(JSON.parse(buyerA.holdings_json).KRTC.q, 7);
+  assert.deepEqual(JSON.parse(buyerA.orders_json), []);
+  assert.equal(JSON.parse(buyerA.history_json)[0].tradeType, "matched");
+  assert.ok(Math.abs(buyerB.cash - 2669.67) < 1e-8);
+  assert.equal(JSON.parse(buyerB.holdings_json).KRTC.q, 3);
+  assert.equal(JSON.parse(buyerB.orders_json)[0].q, 7);
+  assert.equal(JSON.parse(buyerB.history_json)[0].tradeType, "matched");
+  assert.equal(JSON.parse(owner.orders_json)[0].q, 5, "the company's own bids are never matched");
+  assert.equal(JSON.parse(buyerC.orders_json)[0].q, 5, "bids below the minimum price remain open");
+  assert.ok(db.calls.some(call => call.method === "batch"), "company state and buyer accounts commit in one batch");
+});
+
+test("treasury sale rejects when no eligible buy orders exist without changing treasury", async () => {
+  const companySessionToken = "kuro-company-session-token-for-treasury-sale-0002";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 5, auth: 1000000, log: [] } };
+  const db = fakeDb({ state, accounts: [], companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "treasury_sale", symbol: "KRTC", quantity: 5, price: 100, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 409);
+    assert.match(result.error, /買い注文がありません/);
+  });
+  assert.equal(db.calls.some(call => /UPDATE market_shared_state/.test(call.sql || "")), false);
+  assert.equal(db.calls.some(call => /UPDATE market_user_accounts SET cash=/.test(call.sql || "")), false);
+});
+
 test("market BOT API requires a full KURO MARKET admin role", async () => {
   await withAuthFetch(async () => {
     const db = fakeDb({ role: "support" });
