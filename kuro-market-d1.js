@@ -3184,6 +3184,39 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       source: "cloudflare-d1"
     }, 200, origin);
   }
+  if (body.action === "private_placement") {
+    const quantity = Math.floor(Number(body.quantity));
+    const price = Number(body.price);
+    const recipientUserId = String(body.recipientUserId || "").trim();
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000000 || !isMarketLimitPrice(price) || price > 1e12 || !/^[0-9a-f-]{36}$/i.test(recipientUserId)) throw Object.assign(new Error("割当先・株数・発行価格を確認してください。"), { status: 400 });
+    if (current.halt) throw Object.assign(new Error("市場停止中は新株の直接割当を実行できません。"), { status: 423 });
+    const recipientProfile = await db.prepare("SELECT id FROM profiles WHERE id=? LIMIT 1").bind(recipientUserId).first();
+    if (!recipientProfile) throw Object.assign(new Error("割当先のKUROLABユーザーが見つかりません。"), { status: 404 });
+    const accounts = await marketAccountAll(db);
+    const recipientRow = accounts.find(row => String(row.user_id || "") === recipientUserId);
+    if (!recipientRow) throw Object.assign(new Error("割当先のマーケット口座が見つかりません。"), { status: 409 });
+    const recipient = accountFromRow(recipientRow);
+    const amount = Math.round(price * quantity * 100) / 100;
+    const fee = Math.round(amount * MARKET_FEE * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0 || recipient.cash < amount + fee) throw Object.assign(new Error("割当先のKCO残高が不足しています。"), { status: 400 });
+    const issue = applyCompanyShareIssue(current, symbol, quantity, price);
+    const corp = current.corp?.[symbol];
+    const lots = normalizePrimaryIssueLots(corp, company, symbol);
+    const lot = lots.find(item => Number(item.quantity) >= quantity && Math.abs(Number(item.price) - price) < 1e-8);
+    if (!lot) throw Object.assign(new Error("新株募集ロットを作成できませんでした。"), { status: 500 });
+    const trade = applyStockTrade(recipient, current, "buy", symbol, quantity, price, Infinity, "primary", lot.id);
+    if (trade.error) throw Object.assign(new Error(trade.error), { status: 400 });
+    const now = new Date().toISOString();
+    corp.log = Array.isArray(corp.log) ? corp.log : [];
+    corp.log.unshift({ t: new Date().toLocaleString("ja-JP"), a: "非公開の直接割当：" + quantity.toLocaleString("ja-JP") + "株をユーザー " + recipientUserId + " に1株 " + price.toLocaleString("ja-JP") + " KCOで割当（市場注文板には掲載なし）" });
+    corp.log = corp.log.slice(0, 200);
+    const nextRecipientRow = marketAccountRowFromModel(recipientRow, recipientUserId, recipient, new Date().toISOString());
+    const recipientUpdate = await marketAccountPrepareUpdate(db, nextRecipientRow, Number(recipientRow.version));
+    const sharedUpdate = db.prepare("UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?").bind(JSON.stringify(current), now, auth.user.id, Number(sharedRow.version || 1), Number(sharedRow.config_version || 1));
+    await guardedBatch(db, [sharedUpdate, recipientUpdate]);
+    await adminAudit(db, auth.user.id, "company_private_share_placement", recipientUserId, { symbol, quantity, price, amount, fee, issueId: lot.id });
+    return json({ ok: true, placement: { recipientUserId, quantity, price, amount, fee }, ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1" }, 200, origin);
+  }
   if (body.action === "issue") {
     const issue = applyCompanyShareIssue(current, symbol, body.quantity, body.price);
     const now = new Date().toISOString();
