@@ -1,27 +1,28 @@
 <!doctype html>
 <html lang="ja"><head><link rel="icon" type="image/png" sizes="48x48" href="/assets/brand/logo/kurolab_icon_maru_48.png?v=20261122marufavicon2"><link rel="shortcut icon" href="/assets/brand/logo/kurolab_icon_maru_48.png?v=20261122marufavicon2"><link rel="apple-touch-icon" sizes="160x160" href="/assets/brand/logo/kurolab_icon_maru_160.png?v=20261122marufavicon2">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f8fc">
-<meta name="description" content="KURO GAMESはKURO Labの無料ブラウザゲーム一覧です。KURO STUDIOで公開されたオリジナルゲームをブラウザですぐに遊べます。">
+<meta name="description" content="KURO GAMESはKUROLABのブラウザゲームプラットフォームです。公開中のゲームをインストール不要で楽しめます。">
 <link rel="canonical" href="https://kurolab.cc.cd/games/">
 <meta name="robots" content="index,follow">
-<meta name="author" content="KURO Lab">
+<meta name="author" content="KUROLAB">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="KURO Lab">
+<meta property="og:site_name" content="KUROLAB">
 <meta property="og:title" content="KURO GAMES｜無料ブラウザゲーム一覧｜KURO Lab公式">
-<meta property="og:description" content="KURO STUDIOで公開されたオリジナルゲームを、インストール不要でブラウザから楽しめます。">
+<meta property="og:description" content="KUROLABのブラウザゲームプラットフォーム。公開中のゲームをインストール不要で楽しめます。">
 <meta property="og:url" content="https://kurolab.cc.cd/games/">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="KURO GAMES｜無料ブラウザゲーム一覧">
-<meta name="twitter:description" content="インストール不要のオリジナルブラウザゲームを無料でプレイ。">
-<title>KURO GAMES｜無料ブラウザゲーム一覧｜KURO Lab公式</title>
+<meta name="twitter:description" content="KUROLABのブラウザゲームプラットフォーム。公開中のゲームを無料でプレイ。">
+<title>KURO GAMES｜無料ブラウザゲーム一覧｜KUROLAB</title>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "CollectionPage",
   "name": "KURO GAMES｜無料ブラウザゲーム一覧",
   "url": "https://kurolab.cc.cd/games/",
-  "description": "KURO Labが運営する無料ブラウザゲームの一覧です。",
-  "inLanguage": "ja"
+  "description": "KUROLABのブラウザゲームプラットフォームです。",
+  "inLanguage": "ja",
+  "publisher": { "@type": "Organization", "name": "KUROLAB", "url": "https://kurolab.cc.cd/about/" }
 }
 </script>
 <style>
@@ -1992,11 +1993,11 @@ window.kuroGamesAvatarDisplayUrl=kuroGamesAvatarDisplayUrl;
    }
    (games||[]).filter(game=>!isRetiredGame(game)).forEach(game=>{const card=document.createElement("article");card.className="game-card";card.dataset.id="studio-"+game.id;const gameCategories=Array.isArray(game.categories)&&game.categories.length?game.categories:[game.category||"other"];card.dataset.category=game.category||gameCategories[0]||"other";card.dataset.categories=JSON.stringify(gameCategories);card.dataset.title=[game.title,game.description||"",...(Array.isArray(game.search_aliases)?game.search_aliases:[]),...latinWidthCaseVariants(game.title||""),kanaToHiragana(game.title||""),kanaToKatakana(game.title||""),kanaToRomaji(game.title||"","n"),kanaToRomaji(game.title||"","nn")].join(" ").toLowerCase();
     const link=document.createElement("a");link.className="game-open";link.href="/games/play/?id="+encodeURIComponent(game.id);
-    const cover=document.createElement("div");cover.className="cover";const tag=document.createElement("span");const tagStyle=game.tag_style||"classic",tagColor=game.tag_color||"#ffffff";tag.className="tag tag-"+tagStyle;tag.textContent=game.tag_text||"KURO STUDIO";const tagTextColor=game.tag_text_color||"#df6547";if(tagStyle==="none")tag.hidden=true;tag.style.setProperty("--tag-color",tagColor);tag.style.setProperty("--tag-text-color",tagTextColor);if(tagStyle==="outline"){tag.style.background="transparent";tag.style.color=tagTextColor;tag.style.border="2px solid "+tagColor;}else if(tagStyle==="gradient"){tag.style.background="linear-gradient(120deg,"+tagColor+",#ffffff)";tag.style.color=tagTextColor;}else{tag.style.background=tagColor;tag.style.color=tagTextColor;}const glyph=document.createElement("span");glyph.className="studio-game-icon";if(/^data:image\//i.test(game.icon||"")||/^https?:\/\//i.test(game.icon||"")){const img=document.createElement("img");img.src=game.icon;img.alt="";img.style.cssText="width:100%;height:100%;object-fit:cover;border-radius:inherit";glyph.append(img);}else glyph.textContent=game.icon||"🎮";const play=document.createElement("span");play.className="play";play.textContent="▶";cover.append(tag,glyph,play);
+    const cover=document.createElement("div");cover.className="cover";const tag=document.createElement("span");const tagStyle=game.tag_style||"classic",tagColor=game.tag_color||"#ffffff";tag.className="tag tag-"+tagStyle;tag.textContent=game.tag_text||"KURO GAMES";const tagTextColor=game.tag_text_color||"#df6547";if(tagStyle==="none")tag.hidden=true;tag.style.setProperty("--tag-color",tagColor);tag.style.setProperty("--tag-text-color",tagTextColor);if(tagStyle==="outline"){tag.style.background="transparent";tag.style.color=tagTextColor;tag.style.border="2px solid "+tagColor;}else if(tagStyle==="gradient"){tag.style.background="linear-gradient(120deg,"+tagColor+",#ffffff)";tag.style.color=tagTextColor;}else{tag.style.background=tagColor;tag.style.color=tagTextColor;}const glyph=document.createElement("span");glyph.className="studio-game-icon";if(/^data:image\//i.test(game.icon||"")||/^https?:\/\//i.test(game.icon||"")){const img=document.createElement("img");img.src=game.icon;img.alt="";img.style.cssText="width:100%;height:100%;object-fit:cover;border-radius:inherit";glyph.append(img);}else glyph.textContent=game.icon||"🎮";const play=document.createElement("span");play.className="play";play.textContent="▶";cover.append(tag,glyph,play);
     const body=document.createElement("div");body.className="card-body";const heading=document.createElement("h3");heading.textContent=game.title;const meta=document.createElement("div");meta.className="meta";const type=document.createElement("span");type.className="type";const genreNames={typing:"タイピング",rpg:"RPG",action:"アクション",shooting:"シューティング",adventure:"アドベンチャー",simulation:"シミュレーション",strategy:"ストラテジー",puzzle:"パズル",sports:"スポーツ",racing:"レース",table:"テーブル",rhythm:"リズム・音楽",horror:"ホラー",sandbox:"サンドボックス",survival:"サバイバル",fighting:"格闘",party:"パーティー",casual:"カジュアル",education:"教育・学習",other:"その他"};type.textContent=gameCategories.includes("none")?"ジャンルなし":gameCategories.map(category=>genreNames[category]||"その他").join("・");const free=document.createElement("span");free.textContent="無料・ブラウザ";meta.append(type,free);body.append(heading,meta);link.append(cover,body);
     const heart=document.createElement("button");heart.className="heart";heart.type="button";heart.textContent="♡";heart.setAttribute("aria-label","お気に入りに追加");heart.title="お気に入り";card.append(link,heart);grid.appendChild(card);dynamicCards.push(card);bindHeart(card);
    });update();
-  }catch(error){console.warn("KURO STUDIO games could not be loaded",error);}
+  }catch(error){console.warn("KURO GAMES could not be loaded",error);}
  }
  update();loadStudioGames();
 })();
