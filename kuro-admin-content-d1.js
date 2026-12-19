@@ -1,5 +1,3 @@
-import { handleKuroD1SecurityGate } from "./kuro-security-d1.js";
-
 const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
 const SUPABASE_KEY = "sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 const ALLOWED_ORIGINS = new Set([
@@ -68,6 +66,42 @@ function validateHref(value) {
     fail(400, "リンク先URLが正しくありません。");
   }
   return href;
+}
+
+async function requireAdminContentRole(request, actor) {
+  const authorization = request.headers.get("Authorization") || "";
+  if (!/^Bearer\\s+\\S{1,8192}$/i.test(authorization)) {
+    fail(401, "ログイン状態を確認できません。再ログインしてください。");
+  }
+  let response;
+  try {
+    response = await fetch(SUPABASE_URL + "/functions/v1/admin-console", {
+      method: "POST",
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": authorization,
+        "Origin": request.headers.get("Origin") || "https://kurolab.cc.cd",
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({ action: "check_admin_content_access" }),
+      signal: AbortSignal.timeout(8000)
+    });
+  } catch (_) {
+    fail(503, "KUROLAB管理者権限を確認できません。");
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const status = response.status === 401 ? 401 : response.status === 403 ? 403 : 503;
+    fail(status, result?.error || "KUROLAB管理者権限を確認できません。");
+  }
+  const role = String(result?.role || "").trim().toLowerCase();
+  if (result?.isAdmin !== true ||
+      String(result?.userId || "") !== String(actor?.id || "") ||
+      !["admin", "owner"].includes(role)) {
+    fail(403, "管理コンテンツの操作にはKUROLABのAdmin以上の権限が必要です。");
+  }
+  return role;
 }
 
 async function writeAudit(env, actorId, action, metadata) {
@@ -254,27 +288,6 @@ export async function handleKuroD1AdminContent(request, env) {
   if (!origin || !ALLOWED_ORIGINS.has(origin)) return json({ error: "Origin not allowed" }, 403, origin);
 
   try {
-    const gateHeaders = new Headers({
-      "Authorization": request.headers.get("Authorization") || "",
-      "Origin": origin,
-      "Content-Type": "application/json"
-    });
-    for (const name of ["User-Agent", "Sec-CH-UA-Platform", "Accept-Language", "X-Real-IP", "CF-Connecting-IP"]) {
-      const value = request.headers.get(name);
-      if (value) gateHeaders.set(name, value);
-    }
-    const gateRequest = new Request("https://kurolab.cc.cd/api/kuro-d1/security-gate", {
-      method: "POST",
-      headers: gateHeaders,
-      body: JSON.stringify({ action: "check", tool: "admin" })
-    });
-    const gateResponse = await handleKuroD1SecurityGate(gateRequest, env);
-    const gate = await gateResponse.json().catch(() => ({}));
-    if (!gateResponse.ok || gate?.allowed !== true) {
-      return json({ error: gate?.message || "KURO Security Gateでアクセスが拒否されました。" },
-        gateResponse.status >= 500 ? 503 : (gateResponse.status === 401 ? 401 : 403), origin);
-    }
-
     const raw = await request.text();
     if (new TextEncoder().encode(raw).byteLength > 32768) return json({ error: "Request too large" }, 413, origin);
     let body;
@@ -282,6 +295,7 @@ export async function handleKuroD1AdminContent(request, env) {
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Invalid JSON body" }, 400, origin);
     const action = typeof body.action === "string" ? body.action : "";
     const actor = await resolveActor(request);
+    await requireAdminContentRole(request, actor);
     const db = env?.KURO_BACKEND_DB;
     if (!db) return json({ error: "Cloudflare D1に接続できません。" }, 503, origin);
     if (action === "list_game_banners") return json(await listBanners(db), 200, origin);
