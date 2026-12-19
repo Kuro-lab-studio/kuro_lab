@@ -493,6 +493,59 @@ test("company buyback API rejects when no eligible seller orders exist without w
   assert.equal(db.calls.some(call => /UPDATE market_shared_state/.test(call.sql || "")), false);
   assert.equal(db.calls.some(call => /UPDATE market_user_accounts SET cash=/.test(call.sql || "")), false);
 });
+test("company treasury shares match an investor limit bid and settle both sides correctly", async () => {
+  const now = new Date().toISOString();
+  const companyOwner = {
+    user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "company-treasury-ask", side: "sell", sym: "KRTC", q: 5, lp: 105,
+      createdAtMs: 10, treasurySale: true
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const investor = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 2000,
+    holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{
+      id: "investor-bid", side: "buy", sym: "KRTC", q: 3, lp: 110,
+      createdAtMs: 20
+    }]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 5, auth: 2000000, log: [] } };
+  const db = fakeDb({ state, accounts: [companyOwner, investor] });
+
+  const response = await handleKuroMarketRequest(
+    request("/api/kuro-market/state", "GET", null, false),
+    { KURO_BACKEND_DB: db }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(result));
+
+  const saved = JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json);
+  assert.equal(saved.corp.KRTC.treasury, 2, "three treasury shares are transferred to the investor");
+  assert.equal(saved.corp.KRTC.cash, 1299.69, "the company receives proceeds after the 0.1% seller fee");
+  assert.equal(saved.cos[0].vol, STATE.cos[0].vol + 3, "the execution is included in market volume");
+
+  assert.equal(JSON.parse(companyOwner.orders_json).length, 1);
+  assert.equal(JSON.parse(companyOwner.orders_json)[0].q, 2, "unfilled treasury shares remain offered");
+  assert.equal(companyOwner.cash, 1000, "the company's administrator cash is not used");
+  assert.equal(companyOwner.holdings_json, "{}", "treasury shares are not deducted from personal holdings");
+
+  assert.equal(investor.cash, 1684.685);
+  assert.deepEqual(JSON.parse(investor.holdings_json).KRTC, { q: 3, a: 105 });
+  assert.deepEqual(JSON.parse(investor.orders_json), [], "the filled investor bid is removed");
+  const history = JSON.parse(investor.history_json);
+  assert.equal(history[0].side, "buy");
+  assert.equal(history[0].tradeType, "matched");
+  assert.equal(history[0].q, 3);
+  assert.equal(history[0].p, 105);
+  assert.ok(db.calls.some(call => call.method === "batch"), "company inventory and investor account settle in one batch");
+});
+
 test("company treasury sale registers a resting public sell limit order", async () => {
   const companySessionToken = "kuro-company-session-token-for-treasury-sale-0001";
   const companySessionHash = await companySessionHashFor(companySessionToken);
