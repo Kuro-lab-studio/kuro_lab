@@ -12,7 +12,7 @@ function response(body, status = 200) {
 test("AI admin status requires an administrator before reading online D1", async () => {
   let queried = false;
   const result = await handleKuroAiAdminStatus(
-    new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
+    new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
     { KURO_GAME_ONLINE_DB: { prepare() { queried = true; throw new Error("must not query"); } } },
     { checkAdmin: async () => response({ isAdmin: false, error: "forbidden" }, 403) }
   );
@@ -46,7 +46,7 @@ test("AI admin status reports real server gates and aggregates AI room counts wi
     }
   };
   const result = await handleKuroAiAdminStatus(
-    new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
+    new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
     { KURO_GAME_ONLINE_DB: onlineDb, KURO_AI_ENABLED: "false" },
     {
       checkAdmin: async (_request, _env) => response({ isAdmin: true, userId: "admin-user" }),
@@ -72,7 +72,7 @@ test("AI admin status reports real server gates and aggregates AI room counts wi
 test("AI admin status marks the separate UNON worker unknown when health is unreachable", async () => {
   const onlineDb = { prepare: () => ({ first: async () => null, all: async () => ({ results: [] }) }) };
   const result = await handleKuroAiAdminStatus(
-    new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
+    new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
     { KURO_GAME_ONLINE_DB: onlineDb, KURO_AI_ENABLED: "true" },
     { checkAdmin: async () => response({ isAdmin: true }), fetch: async () => { throw new Error("offline"); } }
   );
@@ -83,7 +83,7 @@ test("AI admin status marks the separate UNON worker unknown when health is unre
 });
 
 test("AI admin status endpoint only accepts GET", async () => {
-  const result = await handleKuroAiAdminStatus(new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-status", { method: "POST" }), {});
+  const result = await handleKuroAiAdminStatus(new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-status", { method: "POST" }), {});
   assert.equal(result.status, 405);
 });
 
@@ -93,8 +93,8 @@ test("KURO Admin contains a dedicated AI management tab and refresh flow", async
   assert.ok(html.includes('id="opsAiView"'));
   assert.ok(html.includes('id="opsAiSettingsPanel"'));
   assert.ok(html.includes('id="opsAiSettingsSave"'));
-  assert.ok(html.includes("/api/kuro-d1/ai-admin-settings"));
-  assert.ok(html.includes("/api/kuro-d1/ai-admin-status"));
+  assert.ok(html.includes("/api/kurogame-admin/ai-admin-settings"));
+  assert.ok(html.includes("/api/kurogame-admin/ai-admin-status"));
   assert.ok(html.includes("opsAiRefresh"));
   assert.ok(html.includes('data-ai-tab="dashboard"'));
   assert.ok(html.includes('data-ai-tab="lab"'));
@@ -114,7 +114,7 @@ test("KURO Admin contains a dedicated AI management tab and refresh flow", async
 
 test("AI admin status handles preview D1 without room tables without reporting false zeroes", async () => {
   const result = await handleKuroAiAdminStatus(
-    new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
+    new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-status", { headers: { Authorization: "Bearer test" } }),
     {
       KURO_GAME_ONLINE_DB: { prepare: query => ({
         first: async () => null,
@@ -135,14 +135,14 @@ test("AI admin status handles preview D1 without room tables without reporting f
 
 test("AI admin status permits only the configured Admin origins", async () => {
   const allowed = await handleKuroAiAdminStatus(
-    new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-status", {
+    new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-status", {
       method: "OPTIONS", headers: { Origin: "https://admin.kurolab.cc.cd" }
     }), {}
   );
   assert.equal(allowed.status, 204);
   assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), "https://admin.kurolab.cc.cd");
   const rejected = await handleKuroAiAdminStatus(
-    new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-status", {
+    new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-status", {
       method: "OPTIONS", headers: { Origin: "https://attacker.example" }
     }), {}
   );
@@ -166,7 +166,7 @@ test("KURO Admin inline JavaScript parses successfully", async () => {
 test("AI settings endpoint only permits GET and PUT after admin validation", async () => {
   let checked = false;
   const denied = await handleKuroAiAdminSettings(
-    new Request("https://kurolab.cc.cd/api/kuro-d1/ai-admin-settings", { method: "PUT", headers: { Authorization: "Bearer test" }, body: JSON.stringify({ settings: { enabled: true } }) }),
+    new Request("https://kurolab.cc.cd/api/kurogame-admin/ai-admin-settings", { method: "PUT", headers: { Authorization: "Bearer test" }, body: JSON.stringify({ settings: { enabled: true } }) }),
     { KURO_GAME_ONLINE_DB: {} },
     { checkAdmin: async () => { checked = true; return response({ isAdmin: false }, 403); } }
   );
