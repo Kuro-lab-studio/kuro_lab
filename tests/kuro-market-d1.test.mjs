@@ -2164,3 +2164,22 @@ test("company dividend includes and credits the aggregate BOT shareholder portfo
   assert.ok(db.calls.some(call => /UPDATE market_bot_portfolio SET cash=cash\+\?/.test(call.sql || "")),
     "BOT dividend cash must be credited to the aggregate BOT account");
 });
+
+
+test("company endpoint reports the unsupported action name for stale or unknown client actions", async () => {
+  const companySessionToken = "kuro-company-session-token-for-unsupported-action-diagnostic";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1000, treasury: 0, auth: 2000000, log: [] } };
+  const db = fakeDb({ state, companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "unsupported_action_for_diagnostic_test",
+      symbol: "KRTC",
+      companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 400);
+    assert.match(result.error, /unsupported_action_for_diagnostic_test/);
+  });
+});
