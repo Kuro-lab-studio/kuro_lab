@@ -32,7 +32,7 @@ import { handleKuroStatusRequest, runKuroStatusMonitor } from "./status-monitor.
 
 const KURO_MARKET_COMPANY_PUBLIC_WRITE_ACTIONS = new Set([
   "found", "rename_symbol", "payroll_extra", "payroll_run", "earnings_register",
-  "buyback", "treasury_sale", "retire", "issue", "cancel_primary_issue", "save", "split", "dividend"
+  "buyback", "treasury_sale", "retire", "issue", "cancel_primary_issue", "private_placement", "save", "split", "dividend"
 ]);
 
 function isKuroMarketCompanyPublicWriteAction(action) {
