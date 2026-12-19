@@ -1,110 +1,15 @@
 <!doctype html>
 <html lang="ja">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="robots" content="noindex,nofollow">
-  <title>ステータス管理 | KUROLAB</title>
-  <link rel="stylesheet" href="/status/status.css?v=20261219-status1">
-  <style>
-    .admin-wrap{width:min(100% - 36px,900px);margin:42px auto 70px}
-    .admin-card{padding:22px;border:1px solid var(--line);border-radius:16px;background:#fff;margin:15px 0;box-shadow:var(--shadow)}
-    .admin-card h2{margin:0 0 14px;font-size:18px}
-    .admin-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
-    .admin-field{display:grid;gap:6px}.admin-field.full{grid-column:1/-1}
-    .admin-field label{font-size:11px;font-weight:850;color:#5d6e85}
-    .admin-field input,.admin-field textarea,.admin-field select{width:100%;padding:11px 12px;border:1px solid #dbe3ed;border-radius:9px;background:#fff;color:#17243b;font:inherit;font-size:13px}
-    .admin-field textarea{min-height:110px;resize:vertical}
-    .admin-action{display:flex;align-items:center;gap:12px;grid-column:1/-1}
-    .admin-action button,.incident-admin button{border:0;border-radius:9px;background:#244f91;color:#fff;padding:10px 16px;font:inherit;font-size:12px;font-weight:850;cursor:pointer}
-    .admin-action button:disabled{opacity:.55;cursor:wait}
-    .admin-notice{color:var(--muted);font-size:11px;line-height:1.7}
-    .admin-result{font-size:12px;font-weight:700}.admin-result.error{color:#bd3e45}.admin-result.ok{color:#16845a}
-    .incident-admin{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-    .incident-admin select{padding:8px 10px;border:1px solid #dbe3ed;border-radius:8px;background:#fff;color:#17243b}
-    .admin-top{display:flex;align-items:center;justify-content:space-between;gap:15px}
-    @media(max-width:620px){.admin-wrap{width:min(100% - 26px,900px);margin-top:27px}.admin-form{grid-template-columns:1fr}.admin-field.full,.admin-action{grid-column:auto}.admin-card{padding:17px}}
-  </style>
-  <script defer src="/status/admin/admin.js?v=20261219-status1"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta http-equiv="refresh" content="0;url=/admin-center/status.html">
+<title>KUROADMINへ移動 | KUROLAB</title>
+<script>location.replace("/admin-center/status.html");</script>
 </head>
 <body>
-  <div class="status-shell">
-    <header class="topbar">
-      <a class="brand" href="/status/"><img src="/assets/brand/logo/kurolab_icon_maru_48.png" width="38" height="38" alt=""><span><strong>KUROLAB</strong><small>STATUS ADMIN</small></span></a>
-      <nav><a href="/status/">公開ステータスへ戻る</a></nav>
-    </header>
-  </div>
-  <main class="admin-wrap">
-    <div class="eyebrow">STATUS OPERATIONS</div>
-    <h1>障害・メンテナンス管理</h1>
-    <p class="admin-notice">公開ステータスページに表示する障害情報とメンテナンス情報を管理します。自動監視による障害記録は別に保持されます。</p>
-
-    <section class="admin-card">
-      <h2>管理者認証</h2>
-      <div class="admin-field">
-        <label for="admin-token">管理トークン</label>
-        <input id="admin-token" type="password" autocomplete="off" placeholder="KURO_STATUS_ADMIN_TOKEN">
-      </div>
-      <p class="admin-notice">Cloudflare Worker Secret に KURO_STATUS_ADMIN_TOKEN を登録してください。32文字以上のランダムな値が必要です。入力した値はこのブラウザーのタブを閉じるまで保持されます。</p>
-      <div id="auth-message" class="admin-result" role="status"></div>
-    </section>
-
-    <section class="admin-card">
-      <h2>障害・メンテナンスを登録</h2>
-      <form id="incident-form" class="admin-form">
-        <div class="admin-field">
-          <label for="incident-component">対象サービス</label>
-          <select id="incident-component">
-            <option value="">KUROLAB 全体</option>
-            <option value="portal">KUROLAB 公式サイト</option>
-            <option value="sns">KURO SNS</option>
-            <option value="games">KURO GAMES</option>
-            <option value="market">KURO MARKET</option>
-            <option value="chat">KURO Chat</option>
-            <option value="app-db">共通アプリデータベース</option>
-            <option value="admin-db">管理データベース</option>
-            <option value="store-db">ストアデータベース</option>
-            <option value="market-db">マーケット稼働データベース</option>
-            <option value="cloudflare-provider">Cloudflare</option>
-            <option value="supabase-provider">Supabase</option>
-            <option value="cloudinary-provider">Cloudinary</option>
-          </select>
-        </div>
-        <div class="admin-field">
-          <label for="incident-severity">重要度</label>
-          <select id="incident-severity">
-            <option value="warning">警告</option>
-            <option value="critical">重大な障害</option>
-            <option value="maintenance">メンテナンス</option>
-            <option value="info">お知らせ</option>
-          </select>
-        </div>
-        <div class="admin-field">
-          <label for="incident-status">進捗状況</label>
-          <select id="incident-status">
-            <option value="investigating">調査中</option>
-            <option value="monitoring">監視中・メンテナンス中</option>
-          </select>
-        </div>
-        <div class="admin-field">
-          <label for="incident-title">タイトル</label>
-          <input id="incident-title" maxlength="120" required placeholder="例：一部機能の応答遅延">
-        </div>
-        <div class="admin-field full">
-          <label for="incident-message">詳細・利用者への案内</label>
-          <textarea id="incident-message" maxlength="2000" required placeholder="発生している事象、影響範囲、対応状況など"></textarea>
-        </div>
-        <div class="admin-action">
-          <button id="incident-submit" type="submit">公開する</button>
-          <span id="form-result" class="admin-result" role="status"></span>
-        </div>
-      </form>
-    </section>
-
-    <section class="admin-card">
-      <div class="admin-top"><h2>登録済みインシデント</h2><button id="reload-incidents" type="button">再読み込み</button></div>
-      <div id="admin-incidents" class="incident-list"><div class="empty-state">情報を読み込んでいます…</div></div>
-    </section>
-  </main>
+<p>稼働状況管理はKUROADMINに統合されました。</p>
+<p><a href="/admin-center/status.html">KUROADMINの稼働状況管理を開く</a></p>
 </body>
 </html>
