@@ -1027,6 +1027,56 @@ test("the first purchase of newly issued shares credits the company once", async
   });
 });
 
+test("immediate market buys fill corporate treasury-sale orders without personal seller holdings", async () => {
+  await withAuthFetch(async () => {
+    const now = new Date().toISOString();
+    const buyer = {
+      user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: now, updated_at: now
+    };
+    const companySeller = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 500,
+      holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{
+        id: "treasury-ask", side: "sell", sym: "KRTC", q: 5, lp: 120.5,
+        createdAtMs: 10, treasurySale: true
+      }]),
+      history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: now, updated_at: now
+    };
+    const state = structuredClone(STATE);
+    state.corp = { KRTC: { cash: 1000, treasury: 5, auth: 2000000, log: [] } };
+    const db = fakeDb({ account: buyer, accounts: [companySeller], state });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "stock_trade", side: "buy", symbol: "KRTC", quantity: 3
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.marketExecution.filledQuantity, 3);
+    assert.equal(result.marketExecution.remainingQuantity, 0);
+    assert.equal(result.marketExecution.averagePrice, 120.5);
+    assert.equal(result.account.hold.KRTC.q, 3);
+    assert.ok(Math.abs(result.account.cash - 638.1385) < 1e-8);
+
+    const saved = db.calls.filter(call =>
+      typeof call.sql === "string" && call.sql.includes("UPDATE market_shared_state SET state_json=?")
+    ).at(-1);
+    assert.ok(saved, "the corporate treasury and cash changes are persisted");
+    const persistedState = JSON.parse(saved.values[0]);
+    assert.equal(persistedState.corp.KRTC.treasury, 2);
+    assert.equal(persistedState.corp.KRTC.cash, 1361.14);
+    assert.equal(persistedState.cos[0].vol, STATE.cos[0].vol + 3);
+
+    const remainingOrder = JSON.parse(companySeller.orders_json);
+    assert.equal(remainingOrder.length, 1);
+    assert.equal(remainingOrder[0].q, 2);
+    assert.equal(companySeller.cash, 500, "the company administrator's personal cash is unchanged");
+    assert.equal(companySeller.holdings_json, "{}", "the company administrator needs no personal shares");
+    assert.equal(result.account.hist[0].tradeType, "matched");
+  });
+});
+
 test("market sells transfer held shares to resting buyers without paying the company", async () => {
   await withAuthFetch(async () => {
     const issuedState = {

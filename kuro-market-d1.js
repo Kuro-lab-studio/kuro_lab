@@ -893,9 +893,17 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     const counterparty = entry.participant.account;
     const price = entry.price;
     let available;
+    const treasuryAsk = side === "buy" && entry.order?.treasurySale === true;
     if (side === "buy") {
-      const sellerHolding = counterparty.hold?.[symbol];
-      available = Math.max(0, Math.floor(Number(sellerHolding?.q) || 0));
+      if (treasuryAsk) {
+        // Corporate treasury shares are owned by the company, not by the
+        // company administrator's personal market-account holdings.
+        const corp = state.corp?.[symbol];
+        available = Math.max(0, Math.floor(Number(corp?.treasury) || 0));
+      } else {
+        const sellerHolding = counterparty.hold?.[symbol];
+        available = Math.max(0, Math.floor(Number(sellerHolding?.q) || 0));
+      }
       if (!available) {
         entry.order.q = 0;
         entry.participant.modified = true;
@@ -905,6 +913,15 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
         Math.max(0, Number(buyerOrSeller.cash) || 0) / (price * (1 + MARKET_FEE))
       );
       available = Math.min(available, affordable, Math.floor(Number(entry.order.q)));
+      if (treasuryAsk) {
+        const corp = state.corp?.[symbol];
+        const companyCash = Number(corp?.cash);
+        const netPerShare = price * (1 - MARKET_FEE);
+        const companyCapacity = corp && Number.isFinite(companyCash) && netPerShare > 0
+          ? Math.max(0, Math.floor((1e15 - companyCash + 1e-8) / netPerShare))
+          : 0;
+        available = Math.min(available, companyCapacity);
+      }
     } else {
       const buyerCash = Math.max(0, Number(counterparty.cash) || 0);
       const affordable = Math.floor(buyerCash / (price * (1 + MARKET_FEE)));
@@ -919,10 +936,28 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
 
     const buyer = side === "buy" ? buyerOrSeller : counterparty;
     const seller = side === "sell" ? buyerOrSeller : counterparty;
-    const sellerResult = applyStockTrade(
-      seller, state, "sell", symbol, fillQuantity, price, Infinity, "matched"
-    );
-    if (sellerResult.error) continue;
+    if (treasuryAsk) {
+      const corp = state.corp?.[symbol];
+      const gross = fillQuantity * price;
+      const fee = gross * MARKET_FEE;
+      const companyCash = Number(corp?.cash);
+      if (!corp || Number(corp.treasury || 0) < fillQuantity ||
+          !Number.isFinite(companyCash) || companyCash + gross - fee > 1e15) continue;
+      corp.treasury = Math.max(0, Math.floor(Number(corp.treasury) || 0) - fillQuantity);
+      corp.cash = Math.round((companyCash + gross - fee) * 100) / 100;
+      corp.log = Array.isArray(corp.log) ? corp.log : [];
+      corp.log.unshift({
+        t: new Date().toLocaleString("ja-JP"),
+        a: "自己株式売却：約定 " + fillQuantity + "株、" + price.toFixed(2) +
+          " KCO、会社入金 " + (gross - fee).toFixed(2) + " KCO"
+      });
+      corp.log = corp.log.slice(0, 200);
+    } else {
+      const sellerResult = applyStockTrade(
+        seller, state, "sell", symbol, fillQuantity, price, Infinity, "matched"
+      );
+      if (sellerResult.error) continue;
+    }
     const buyerResult = applyStockTrade(
       buyer, state, "buy", symbol, fillQuantity, price, Infinity, "matched"
     );
