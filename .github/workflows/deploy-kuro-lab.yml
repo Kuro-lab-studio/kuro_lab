@@ -76,6 +76,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Validate HTML, structured metadata, and sitemap
         run: |
           node --input-type=module <<'NODE'
@@ -83,20 +85,23 @@ jobs:
           import { execFileSync } from 'node:child_process';
           const base = process.env.GITHUB_EVENT_BEFORE || '';
           const head = process.env.GITHUB_SHA;
-          const files = execFileSync('git', ['diff', '--name-only', base || 'HEAD^', head], { encoding: 'utf8' })
-            .split('\\n').filter(Boolean);
+          const diffBase = base && !/^0+$/.test(base) ? base : execFileSync('git', ['rev-parse', 'HEAD^'], { encoding: 'utf8' }).trim();
+          const files = execFileSync('git', ['diff', '--name-only', diffBase, head], { encoding: 'utf8' })
+            .split(String.fromCharCode(10)).filter(Boolean);
           for (const file of files.filter(name => name.endsWith('.html'))) {
             const html = fs.readFileSync(file, 'utf8');
-            for (const [label, pattern] of [
-              ['doctype', /<!doctype html/i],
-              ['html close', /<\\/html>/i],
-              ['head close', /<\\/head>/i],
-              ['body close', /<\\/body>/i]
-            ]) {
-              if (!pattern.test(html)) throw new Error(`${file}: missing ${label}`);
+            const lower = html.toLowerCase();
+            for (const label of ['<!doctype html', '</html>', '</head>', '</body>']) {
+              if (!lower.includes(label)) throw new Error(`${file}: missing ${label}`);
             }
-            for (const match of html.matchAll(/<script\\b[^>]*type=["']application\\/ld\\+json["'][^>]*>([\\s\\S]*?)<\\/script>/gi)) {
-              JSON.parse(match[1]);
+            let cursor = 0;
+            const marker = 'type="application/ld+json"';
+            while ((cursor = html.indexOf(marker, cursor)) !== -1) {
+              const start = html.indexOf('>', cursor);
+              const end = html.indexOf('</script>', start + 1);
+              if (start < 0 || end < 0) throw new Error(`${file}: malformed JSON-LD script block`);
+              JSON.parse(html.slice(start + 1, end).trim());
+              cursor = end + 9;
             }
           }
           if (fs.existsSync('sitemap.xml')) {
