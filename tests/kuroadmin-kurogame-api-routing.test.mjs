@@ -33,8 +33,12 @@ test("shared Security Gate and Security Monitor use the same-origin KuroGame rel
   assert.ok(gameStudio.includes(RELAY + "security-gate"));
 });
 
-test("KUROADMIN game management endpoints keep using the dedicated KuroGame API", () => {
-  assert.ok(admin.includes(API + "/api/kuro-d1/admin-content"));
+test("KUROADMIN content and AI management use allowlisted same-origin relays", () => {
+  assert.ok(admin.includes(RELAY + "admin-content"));
+  for (const endpoint of ["ai-admin-settings", "ai-admin-release", "ai-admin-monitor", "ai-admin-status"]) {
+    assert.ok(admin.includes(RELAY + endpoint));
+    assert.equal(admin.includes("/api/kuro-d1/" + endpoint), false);
+  }
   assert.ok(admin.includes(API + "/api/kuro-economy/admin"));
 });
 
@@ -60,6 +64,11 @@ test("KUROLAB Worker exposes only the three allowlisted KuroGame security relay 
   assert.match(legacyWorker, /"\/api\/kurogame-admin\/admin-activity".*method: "POST"/);
   assert.match(legacyWorker, /"\/api\/kurogame-admin\/admin-check".*method: "GET"/);
   assert.match(legacyWorker, /"\/api\/kurogame-admin\/security-gate".*method: "POST"/);
+  assert.match(legacyWorker, /"\/api\/kurogame-admin\/admin-content".*method: "POST"/);
+  for (const endpoint of ["ai-admin-settings", "ai-admin-release", "ai-admin-monitor", "ai-admin-status"]) {
+    assert.ok(legacyWorker.includes('"/api/kurogame-admin/' + endpoint + '"'));
+  }
+  assert.match(legacyWorker, /upstreamUrl\.search = url\.search/);
   assert.match(legacyWorker, /async function handleKuroGameAdminRelay\(request\)/);
   assert.match(legacyWorker, /fetch\("https:\/\/api\.kurogame\.cc\.cd" \+ route\.path/);
   const relay = legacyWorker.indexOf("if (KUROGAME_ADMIN_RELAY_ENDPOINTS.has(url.pathname))");
