@@ -75,6 +75,16 @@ test("company page inline JavaScript parses and loads the shared chart core", ()
   });
 });
 
+test("company GET requests are deduplicated and retry one transient 409 conflict", () => {
+  assert.match(html, /const companyReadRequests=new Map\(\)/);
+  assert.match(html, /companyReadRequests\.has\(requestKey\)/);
+  assert.match(html, /companyReadRequests\.set\(requestKey,task\)/);
+  assert.match(html, /requestMethod==="GET"\?2:1/);
+  assert.match(html, /response\.status!==409/);
+  assert.match(html, /setTimeout\(resolve,180\)/);
+  assert.match(html, /finally\{if\(companyReadRequests\.get\(requestKey\)===task\)companyReadRequests\.delete\(requestKey\);\}/);
+});
+
 test("company ticker code can be changed from company information settings", () => {
   assert.match(html, /企業認識番号（変更不可）/);
   assert.match(html, /c\.companyId/);
