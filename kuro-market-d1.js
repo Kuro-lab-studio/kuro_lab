@@ -3280,7 +3280,10 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     await adminAudit(db, auth.user.id, "company_dividend", null, { symbol, perShare, total, totalShares, humanShares, botShares });
     return json({ ok: true, ...sharedStateForClient(await getSharedRow(db)), total, totalShares, humanShares, botShares, source: "cloudflare-d1" }, 200, origin);
   }
-  throw Object.assign(new Error("未対応の会社操作です。"), { status: 400 });
+  const unsupportedAction = String(body.action || "").slice(0, 60);
+  throw Object.assign(new Error(unsupportedAction
+    ? "未対応の会社操作です：" + unsupportedAction
+    : "未対応の会社操作です。"), { status: 400 });
 }
 
 
