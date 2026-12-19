@@ -11,7 +11,7 @@ test("canonical admin-console validates Supabase identity without a duplicate D1
   assert.match(worker, /if \(protectedTool && guardedPath && !selfAuthorizingAdminFunction\)/);
   assert.match(adminFunction, /admin\.from\("admin_users"\)/);
   assert.match(adminFunction, /auth\.getClaims\(accessToken\)/);
-  assert.match(adminFunction, /if \(action === "check_admin_access"\)/);
+  assert.match(adminFunction, /if \(action === "check_admin_access" \|\| action === "check_admin_content_access"\)/);
 });
 
 test("Market admin refreshes expired sessions and displays the Edge Function response body", () => {
