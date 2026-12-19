@@ -106,7 +106,7 @@ jobs:
           }
           if (fs.existsSync('sitemap.xml')) {
             const xml = fs.readFileSync('sitemap.xml', 'utf8');
-            const locations = [...xml.matchAll(/<loc>([^<]+)<\\/loc>/g)].map(match => match[1]);
+            const locations = xml.split('<loc>').slice(1).map(part => part.split('</loc>')[0]).filter(Boolean);
             if (!locations.length) throw new Error('sitemap.xml contains no URLs');
             for (const location of locations) new URL(location);
             if (locations.includes('https://kurolab.cc.cd/kurosns/')) {
