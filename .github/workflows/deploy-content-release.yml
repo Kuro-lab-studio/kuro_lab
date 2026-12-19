@@ -47,15 +47,31 @@ jobs:
             'guidelines/index.html',
             'privacy/index.html',
             'security/index.html',
-            'terms/index.html'
+            'terms/index.html',
+            'games/index.html',
+            'README.md',
+            'admin-center/status.html'
           ]);
           const unexpected = changed.filter(file => !allowed.has(file));
           if (unexpected.length) throw new Error('Content-only release contains non-approved paths: ' + unexpected.join(', '));
-          const required = [...allowed].filter(file => file !== '.github/workflows/deploy-content-release.yml');
+          const htmlRequired = [
+            'about/index.html',
+            'contact/index.html',
+            'faq/index.html',
+            'features/index.html',
+            'guide/index.html',
+            'guidelines/index.html',
+            'privacy/index.html',
+            'security/index.html',
+            'terms/index.html',
+            'games/index.html'
+          ];
+          const required = [...htmlRequired, 'README.md', 'admin-center/status.html'];
           const missing = required.filter(file => !changed.includes(file));
-          if (missing.length) throw new Error('Missing expected information pages: ' + missing.join(', '));
+          if (missing.length) throw new Error('Missing expected release changes: ' + missing.join(', '));
+          if (fs.existsSync('admin-center/status.html')) throw new Error('Retired standalone status admin page must remain deleted.');
 
-          for (const file of required) {
+          for (const file of htmlRequired) {
             const html = fs.readFileSync(file, 'utf8');
             const lower = html.toLowerCase();
             for (const token of ['<!doctype html', '</html>', '</head>', '</body>']) {
@@ -76,11 +92,17 @@ jobs:
           for (const provider of ['Cloudflare', 'Supabase', 'Turso', 'Cloudinary']) {
             if (!privacy.includes(provider)) throw new Error('Privacy policy is missing current provider: ' + provider);
           }
+          const readme = fs.readFileSync('README.md', 'utf8');
+          if (!readme.includes('KURO MARKET') || !readme.includes('https://kurosns.cc.cd/')) {
+            throw new Error('Repository overview is missing the current SNS or MARKET service URL.');
+          }
+          const games = fs.readFileSync('games/index.html', 'utf8');
+          if (games.includes('KURO STUDIO')) throw new Error('Legacy KURO STUDIO publisher text remains in the games index.');
           const sitemap = fs.readFileSync('sitemap.xml', 'utf8');
           if (sitemap.includes('https://kurolab.cc.cd/kurosns/')) {
             throw new Error('Legacy KURO SNS selector must not be in the KUROLAB sitemap');
           }
-          console.log('Validated 9 information pages, JSON-LD blocks, privacy provider list, sitemap, and release scope.');
+          console.log('Validated 10 information/game pages, repository overview, deleted legacy status admin, JSON-LD, privacy providers, sitemap, and release scope.');
           NODE
         env:
           GITHUB_SHA: ${{ github.sha }}
