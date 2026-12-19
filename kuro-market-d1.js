@@ -2411,7 +2411,9 @@ async function renameMarketCompanySymbol(db, authDb, sharedRow, current, company
     }
   }
 
-  if (!authDb) throw Object.assign(new Error('会社認証データベースに接続できません。'), { status: 503 });\n  const referenceUpdates = await prepareMarketCompanySymbolReferenceUpdates(db, authDb, oldSymbol, newSymbol);\n  const optionalOperations = referenceUpdates.marketOperations;
+  if (!authDb) throw Object.assign(new Error('会社認証データベースに接続できません。'), { status: 503 });
+  const referenceUpdates = await prepareMarketCompanySymbolReferenceUpdates(db, authDb, oldSymbol, newSymbol);
+  const optionalOperations = referenceUpdates.marketOperations;
   let botPortfolioUpdate = null;
   if (await marketCompanyRenameTableExists(db, "market_bot_portfolio")) {
     const portfolio = await db.prepare(
