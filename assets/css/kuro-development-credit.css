@@ -12,7 +12,10 @@
   background: transparent;
   color: inherit;
   opacity: .78;
-  font: 500 12px/1.65 inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.65;
   text-align: center;
 }
 .kuro-development-credit strong {
