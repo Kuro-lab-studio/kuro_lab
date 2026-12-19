@@ -478,16 +478,42 @@ test("company console exposes an API-backed cancellation form for unsold new sha
   assert.match(worker, /body\.action === "cancel_primary_issue"/);
 });
 
-test("ordinary company saves do not scan every shareholder account", () => {
+test("ordinary company saves do not scan every shareholder account or alter issued-share count", () => {
   const start = worker.indexOf('if (body.action === "save") {');
   const end = worker.indexOf('if (body.action === "split") {', start + 1);
   assert.notEqual(start, -1, "company save route exists");
   assert.notEqual(end, -1, "company split route follows save route");
   const source = worker.slice(start, end);
-  assert.match(source, /if \(!equalValue\(previousShares, updatedShares\) && updatedShares < previousShares\) \{/);
-  assert.match(source, /const holdings = await marketAccountAll\(db\);/);
-  assert.ok(source.indexOf("const holdings = await marketAccountAll(db)") > source.indexOf("updatedShares < previousShares"),
-    "full shareholder data is loaded only when the issued-share count is reduced");
+  assert.doesNotMatch(source, /marketAccountAll\(db\)/);
+  const validation = workerFunction("validateCompanyState", "handleKuroMarketCompanyRequest");
+  assert.match(validation, /発行済株式数は株式管理の専用操作/);
+  assert.match(validation, /if \(!equalValue\(before\?\.sh, after\?\.sh\)\)/);
+});
+
+test("company state validation rejects direct issued-share count changes", () => {
+  const source = workerFunction("validateCompanyState", "handleKuroMarketCompanyRequest");
+  const sandbox = {
+    equalValue: (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null)
+  };
+  vm.runInNewContext(`${source}; this.validateCompanyState = validateCompanyState;`, sandbox);
+  const current = {
+    cos: [{ s: "AB", n: "Company", sec: "Technology", sh: 1000 }],
+    corp: { AB: {
+      cash: 500, treasury: 20, auth: 5000,
+      primaryAvailableShares: 200, secondaryAvailableShares: 0,
+      primaryIssueLots: [{ id: "lot", quantity: 200, price: 10 }],
+      info: { emp: 5 }, policy: { payout: 0 }, fin: [], ir: [], log: [],
+      business: { offers: [] }
+    } },
+    fx: [], news: [], newsArticles: [], newsSettings: {}, notice: null,
+    halt: false, peg: { c: "USD", n: 1 }, fxUpdatedAt: 0
+  };
+  const next = structuredClone(current);
+  next.cos[0].sh = 100;
+  assert.throws(
+    () => sandbox.validateCompanyState(next, current, "AB"),
+    /発行済株式数は株式管理の専用操作/
+  );
 });
 
 test("share issuance uses a version-guarded server update", () => {

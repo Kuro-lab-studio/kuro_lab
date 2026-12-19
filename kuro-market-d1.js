@@ -2161,7 +2161,12 @@ function validateCompanyState(next, current, symbol) {
     if (oldItem.s !== symbol) {
       if (!equalValue(oldItem, newItem)) throw Object.assign(new Error("他社の情報は変更できません。"), { status: 403 });
     } else {
-      const allowed = new Set(["n", "sec", "sh"]);
+      if (!equalValue(before?.sh, after?.sh)) {
+        throw Object.assign(new Error(
+          "発行済株式数は株式管理の専用操作（増資・未購入新株取消・自己株式消却・株式分割）からのみ変更できます。"
+        ), { status: 403 });
+      }
+      const allowed = new Set(["n", "sec"]);
       const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
       for (const key of keys) {
         if (!allowed.has(key) && !equalValue(before?.[key], after?.[key])) {
@@ -3197,19 +3202,6 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       mergeCompanyScopedState(submitted, current, symbol), current
     );
     validateCompanyState(next, current, symbol);
-    const previousShares = Number(current.cos.find(item => item.s === symbol)?.sh || 0);
-    const updatedShares = Number(next.cos.find(item => item.s === symbol)?.sh || 0);
-    // Product, policy, and profile edits do not change share ownership.
-    // Avoid decrypting and scanning every market account unless the issued-share
-    // count is actually being reduced; this keeps ordinary company saves cheap.
-    if (!equalValue(previousShares, updatedShares) && updatedShares < previousShares) {
-      const holdings = await marketAccountAll(db);
-      const heldShares = holdings.reduce((total, row) =>
-        total + Number(parseJson(row.holdings_json, {})?.[symbol]?.q || 0), 0);
-      if (updatedShares < heldShares) {
-        throw Object.assign(new Error("発行済株式数をユーザーの保有株式数より少なくすることはできません。"), { status: 409 });
-      }
-    }
     const update = await db.prepare(
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
     ).bind(JSON.stringify(next), new Date().toISOString(), auth.user.id, Number(sharedRow.config_version || 1)).run();
