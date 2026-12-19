@@ -5566,7 +5566,12 @@ async function cleanupExpiredAdminTelemetry(env) {
 const KUROGAME_ADMIN_RELAY_ENDPOINTS = new Map([
   ["/api/kurogame-admin/admin-activity", { path: "/api/kuro-d1/admin-activity", method: "POST", maxBodyBytes: 32768 }],
   ["/api/kurogame-admin/admin-check", { path: "/api/kuro-d1/admin-check", method: "GET", maxBodyBytes: 0 }],
-  ["/api/kurogame-admin/security-gate", { path: "/api/kuro-d1/security-gate", method: "POST", maxBodyBytes: 8192 }]
+  ["/api/kurogame-admin/security-gate", { path: "/api/kuro-d1/security-gate", method: "POST", maxBodyBytes: 8192 }],
+  ["/api/kurogame-admin/admin-content", { path: "/api/kuro-d1/admin-content", method: "POST", maxBodyBytes: 32768 }],
+  ["/api/kurogame-admin/ai-admin-settings", { path: "/api/kuro-d1/ai-admin-settings", methods: ["GET", "PUT"], maxBodyBytes: 32768 }],
+  ["/api/kurogame-admin/ai-admin-release", { path: "/api/kuro-d1/ai-admin-release", methods: ["GET", "POST"], maxBodyBytes: 32768 }],
+  ["/api/kurogame-admin/ai-admin-monitor", { path: "/api/kuro-d1/ai-admin-monitor", method: "GET", maxBodyBytes: 0 }],
+  ["/api/kurogame-admin/ai-admin-status", { path: "/api/kuro-d1/ai-admin-status", method: "GET", maxBodyBytes: 0 }]
 ]);
 const KUROLAB_ADMIN_RELAY_ORIGINS = new Set([
   "https://kurolab.cc.cd",
@@ -5637,9 +5642,12 @@ async function handleKuroGamePublicRelay(request) {
 }
 
 async function handleKuroGameAdminRelay(request) {
-  const route = KUROGAME_ADMIN_RELAY_ENDPOINTS.get(new URL(request.url).pathname);
+  const url = new URL(request.url);
+  const route = KUROGAME_ADMIN_RELAY_ENDPOINTS.get(url.pathname);
   if (!route) return json({ error: "Not found" }, 404);
-  if (request.method !== route.method) return json({ error: "Method not allowed" }, 405);
+  const allowedMethods = Array.isArray(route.methods) ? route.methods : [route.method];
+  const method = request.method.toUpperCase();
+  if (!allowedMethods.includes(method)) return json({ error: "Method not allowed" }, 405);
 
   const origin = request.headers.get("Origin");
   if (origin && !KUROLAB_ADMIN_RELAY_ORIGINS.has(origin)) {
@@ -5647,14 +5655,14 @@ async function handleKuroGameAdminRelay(request) {
   }
 
   const authorization = request.headers.get("Authorization") || "";
-  if (!/^Bearer\s+\S{1,8192}$/i.test(authorization)) {
+  if (!/^Bearer\\s+\\S{1,8192}$/i.test(authorization)) {
     return json({ error: "ログイン状態を確認できません。再ログインしてください。" }, 401);
   }
 
   let body;
-  if (route.method !== "GET") {
+  if (method !== "GET" && method !== "HEAD") {
     const contentType = request.headers.get("Content-Type") || "";
-    if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+    if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) {
       return json({ error: "JSON request body required" }, 415);
     }
     body = await request.arrayBuffer();
@@ -5669,7 +5677,7 @@ async function handleKuroGameAdminRelay(request) {
     "Origin": origin || "https://kurolab.cc.cd",
     "Cache-Control": "no-store"
   });
-  if (route.method !== "GET") headers.set("Content-Type", "application/json");
+  if (method !== "GET" && method !== "HEAD") headers.set("Content-Type", "application/json");
   const clientIp = request.headers.get("CF-Connecting-IP") || "";
   const userAgent = request.headers.get("User-Agent") || "";
   const platform = request.headers.get("Sec-CH-UA-Platform") || "";
@@ -5683,10 +5691,12 @@ async function handleKuroGameAdminRelay(request) {
   if (language) headers.set("Accept-Language", language);
 
   try {
-    const upstream = await fetch("https://api.kurogame.cc.cd" + route.path, {
-      method: route.method,
+    const upstreamUrl = new URL("https://api.kurogame.cc.cd" + route.path);
+    upstreamUrl.search = url.search;
+    const upstream = await fetch(upstreamUrl.toString(), {
+      method,
       headers,
-      body,
+      ...(body ? { body } : {}),
       redirect: "manual",
       signal: AbortSignal.timeout(12000)
     });
