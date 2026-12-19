@@ -75,32 +75,90 @@ export const KURO_STATUS_COMPONENTS = [
  // 公開ステータスに掲載するのは利用者が直接使うサービスだけ。
  // DB・外部プロバイダー・内部処理・通信経路は管理側の監視にのみ残す。
 export const KURO_STATUS_PUBLIC_COMPONENT_IDS = Object.freeze([
-  "portal", "sns", "games", "market", "chat"
+  "portal", "sns", "games", "market", "chat",
+  "cloudflare-provider", "supabase-provider", "cloudinary-provider"
 ]);
 const KURO_STATUS_PUBLIC_COMPONENT_ID_SET = new Set(KURO_STATUS_PUBLIC_COMPONENT_IDS);
-const KURO_STATUS_PUBLIC_DESCRIPTIONS = Object.freeze({
-  portal: "KUROLAB公式サイトへのアクセス状況",
-  sns: "KURO SNSへのアクセス状況",
-  games: "KURO GAMESへのアクセス状況",
-  market: "KURO MARKETへのアクセス状況",
-  chat: "KURO Chatへのアクセス状況"
+
+// 外部サービス名や内部構成を公開せず、利用者が影響を理解できる機能名に置き換える。
+export const KURO_STATUS_PUBLIC_COMPONENT_ALIASES = Object.freeze({
+  portal: { id: "portal", name: "KUROLAB公式サイト", group: "サービス", description: "KUROLAB公式サイトへのアクセス状況です。" },
+  sns: { id: "sns", name: "KURO SNS", group: "サービス", description: "SNSの閲覧・投稿などの利用状況です。" },
+  games: { id: "games", name: "KURO GAMES", group: "サービス", description: "ゲームへのアクセス状況です。" },
+  market: { id: "market", name: "KURO MARKET", group: "サービス", description: "マーケットの閲覧・取引画面の利用状況です。" },
+  chat: { id: "chat", name: "KURO Chat", group: "サービス", description: "チャット機能の利用状況です。" },
+  "cloudflare-provider": {
+    id: "site-access",
+    name: "サイトへのアクセス",
+    group: "機能",
+    description: "各サービスへアクセスする機能に関する参考情報です。",
+    metrics_mode: "reference"
+  },
+  "supabase-provider": {
+    id: "account",
+    name: "ログイン・アカウント",
+    group: "機能",
+    description: "ログインやアカウントの利用に関連する参考情報です。",
+    metrics_mode: "reference"
+  },
+  "cloudinary-provider": {
+    id: "media",
+    name: "画像・動画の表示",
+    group: "機能",
+    description: "画像・動画のアップロードや表示に関連する参考情報です。",
+    metrics_mode: "reference"
+  }
 });
+const KURO_STATUS_PUBLIC_ID_BY_INTERNAL_ID = new Map(
+  Object.entries(KURO_STATUS_PUBLIC_COMPONENT_ALIASES).map(([internalId, alias]) => [internalId, alias.id])
+);
+const KURO_STATUS_PUBLIC_ALIAS_BY_ID = new Map(
+  Object.entries(KURO_STATUS_PUBLIC_COMPONENT_ALIASES).map(([internalId, alias]) => [internalId, alias])
+);
 
 export function isKuroStatusComponentPublic(componentId) {
   return KURO_STATUS_PUBLIC_COMPONENT_ID_SET.has(String(componentId || ""));
+}
+
+function sanitizePublicIncidentText(value) {
+  return String(value ?? "")
+    .replace(/Cloudflare\s+Workers/gi, "サイトへのアクセス機能")
+    .replace(/Cloudflare(?:\s*共通基盤)?/gi, "サイトへのアクセス機能")
+    .replace(/Supabase(?:\s*共通基盤)?/gi, "ログイン・アカウント機能")
+    .replace(/Cloudinary(?:\s*共通基盤)?/gi, "画像・動画機能")
+    .replace(/\b(?:Turso|D1|Workers?|WebSocket)\b/gi, "関連機能");
 }
 
 export function filterPublicKuroStatusIncidents(rows) {
   return (Array.isArray(rows) ? rows : []).filter(row =>
     row && (row.component_id == null || row.component_id === "" ||
       isKuroStatusComponentPublic(row.component_id))
-  );
+  ).map(row => {
+    const alias = row.component_id ? KURO_STATUS_PUBLIC_ALIAS_BY_ID.get(row.component_id) : null;
+    const isReference = Boolean(alias?.metrics_mode === "reference");
+    const title = isReference && row.source === "auto"
+      ? alias.name + "に関する障害を検知しました"
+      : sanitizePublicIncidentText(row.title);
+    const message = isReference && row.source === "auto"
+      ? alias.description + " 現在、状況を確認しています。"
+      : sanitizePublicIncidentText(row.message);
+    return {
+      ...row,
+      component_id: alias?.id || null,
+      service_name: alias?.name || sanitizePublicIncidentText(row.service_name || "KUROLAB 全体"),
+      title,
+      message
+    };
+  });
 }
 
 export function filterPublicKuroStatusHistory(rows) {
   return (Array.isArray(rows) ? rows : []).filter(row =>
     row && isKuroStatusComponentPublic(row.component_id)
-  );
+  ).map(row => ({
+    ...row,
+    component_id: KURO_STATUS_PUBLIC_ID_BY_INTERNAL_ID.get(row.component_id)
+  }));
 }
 
 const COMPONENT_BY_ID = new Map(KURO_STATUS_COMPONENTS.map(component => [component.id, component]));
@@ -355,20 +413,18 @@ async function readSummary(db, { publicOnly = false } = {}) {
     const stats = uptime.get(component.id) || {};
     const total = Number(stats.total_checks) || 0;
     const available = Number(stats.available_checks) || 0;
-    const publicPresentation = publicOnly ? {
-      id: component.id,
-      name: component.name,
-      group: "サービス",
-      description: KURO_STATUS_PUBLIC_DESCRIPTIONS[component.id] || "サービスの稼働状況"
-    } : component;
+    const publicPresentation = publicOnly
+      ? KURO_STATUS_PUBLIC_COMPONENT_ALIASES[component.id]
+      : component;
+    const referenceOnly = publicOnly && publicPresentation?.metrics_mode === "reference";
     const item = {
       ...publicPresentation,
       status: state.status || "unknown",
       last_checked_at: state.last_checked_at || null,
       last_success_at: state.last_success_at || null,
-      last_latency_ms: state.last_latency_ms == null ? null : Number(state.last_latency_ms),
-      uptime_24h: total ? Math.round((available / total) * 10000) / 100 : null,
-      average_latency_ms: stats.average_latency_ms == null ? null : Math.round(Number(stats.average_latency_ms))
+      last_latency_ms: referenceOnly || state.last_latency_ms == null ? null : Number(state.last_latency_ms),
+      uptime_24h: referenceOnly || !total ? null : Math.round((available / total) * 10000) / 100,
+      average_latency_ms: referenceOnly || stats.average_latency_ms == null ? null : Math.round(Number(stats.average_latency_ms))
     };
     // 内部の詳細エラーや監視設定値は公開レスポンスに含めない。
     if (!publicOnly) item.last_error = state.last_error || null;

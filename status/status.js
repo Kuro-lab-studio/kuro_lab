@@ -60,13 +60,18 @@
       '<section class="component-group"><h3>' + escapeHtml(group) + "</h3><div class=\"component-list\">" +
       items.map(item => {
         const status = item.status || "unknown";
-        const latency = item.last_latency_ms == null ? "応答時間 —" : "応答 " + Number(item.last_latency_ms) + " ms";
-        const uptime = item.uptime_24h == null ? "稼働率 —" : "24時間 " + Number(item.uptime_24h).toFixed(2) + "%";
-        const last = item.last_checked_at ? "確認 " + formatTime(item.last_checked_at) : "チェック待ち";
+        const referenceOnly = item.metrics_mode === "reference";
+        const metricLabel = referenceOnly
+          ? "関連機能の参考情報"
+          : (item.last_latency_ms == null ? "応答時間 —" : "応答 " + Number(item.last_latency_ms) + " ms") +
+            " · " + (item.uptime_24h == null ? "稼働率 —" : "24時間 " + Number(item.uptime_24h).toFixed(2) + "%");
+        const last = item.last_checked_at
+          ? (referenceOnly ? "情報確認 " : "確認 ") + formatTime(item.last_checked_at)
+          : "チェック待ち";
         return '<article class="component-card"><div class="component-main"><div class="component-name">' +
           escapeHtml(item.name) + '</div><div class="component-description">' + escapeHtml(item.description || "") +
           '</div></div><div class="component-meta">' + badge(status) +
-          '<span class="component-stat">' + escapeHtml(latency) + " · " + escapeHtml(uptime) + '</span>' +
+          '<span class="component-stat">' + escapeHtml(metricLabel) + '</span>' +
           '<span class="component-stat">' + escapeHtml(last) + "</span></div></article>";
       }).join("") + "</div></section>"
     ).join("");
@@ -108,7 +113,10 @@
     const slots = range === "7d" ? 168 : 24;
     const now = Date.now();
     const hour = 60 * 60 * 1000;
-    const rows = (components || []).filter(item => item.status !== "unconfigured");
+    // 外部公開情報を参照する項目は、実サービスの稼働率ではないため履歴グラフから除外する。
+    const rows = (components || []).filter(item =>
+      item.status !== "unconfigured" && item.metrics_mode !== "reference"
+    );
     if (!rows.length) {
       target.innerHTML = '<div class="empty-state">稼働履歴はまだありません。</div>';
       return;
