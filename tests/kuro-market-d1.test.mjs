@@ -2080,13 +2080,15 @@ test("treasury sale order can be edited using corporate treasury even when owner
   const state = structuredClone(STATE);
   state.corp = { KRTC: { cash: 1000, treasury: 20, auth: 2000000, log: [] } };
   const db = fakeDb({ account, accounts: [account], state });
-  const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
-    action: "edit_order", orderId: "treasury-edit", quantity: 12, limitPrice: 112
-  }), { KURO_BACKEND_DB: db });
-  const result = await response.json();
-  assert.equal(response.status, 200, JSON.stringify(result));
-  assert.equal(result.account.ord[0].q, 12);
-  assert.equal(result.account.ord[0].lp, 112);
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "edit_order", orderId: "treasury-edit", quantity: 12, limitPrice: 112
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.account.ord[0].q, 12);
+    assert.equal(result.account.ord[0].lp, 112);
+  });
 });
 
 test("treasury retirement cannot consume shares reserved by open treasury sale orders", async () => {
