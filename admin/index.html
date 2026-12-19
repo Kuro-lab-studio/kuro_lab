@@ -3148,7 +3148,7 @@ async function loadOpsReports(){
     const state=({received:"未確認",reviewing:"確認中",resolved:"対応済み",dismissed:"却下"})[r.status]||r.status;
     const reportKey="sns:"+r.id;
     const deleteAvailable=r.target_type!=="user";
-    return '<article class="ops-ann-item" data-report-card="'+esc(reportKey)+'"><div class="ops-ann-copy"><div class="meta"><strong>KURO SNS · '+esc(type)+'の通報</strong><span>'+esc(date(r.created_at))+'</span><span class="ops-status '+(r.status==="received"?"banned":"")+'">'+esc(state)+'</span></div><div class="ops-audit-meta">通報者：'+esc(reporter)+'（@'+esc(r.reporter?.handle||"unknown")+'）<br>対象ID：'+esc(r.target_id)+'<br>理由：'+esc(r.reason)+'<br>詳細：'+esc(r.details||"（詳細なし）")+'</div><textarea rows="2" maxlength="500" data-report-note="'+esc(reportKey)+'" placeholder="対応メモ（任意）">'+esc(r.resolution_note||"")+'</textarea><div class="ops-inline-actions"><select data-report-status="'+esc(reportKey)+'"><option value="received" '+(r.status==="received"?"selected":"")+'>未確認</option><option value="reviewing" '+(r.status==="reviewing"?"selected":"")+'>確認中</option><option value="resolved" '+(r.status==="resolved"?"selected":"")+'>対応済み</option><option value="dismissed" '+(r.status==="dismissed"?"selected":"")+'>却下</option></select><button class="btn" type="button" data-report-detail="'+esc(reportKey)+'">対象内容を確認</button>'+(deleteAvailable?'<button class="btn" type="button" data-report-delete="'+esc(reportKey)+'">対象を削除</button>':"")+'<button class="btn primary" type="button" data-report-save="'+esc(reportKey)+'">保存</button></div><div class="ops-audit-meta" data-report-detail-box hidden></div></div></article>';
+    return '<article class="ops-ann-item" data-report-card="'+esc(reportKey)+'"><div class="ops-ann-copy"><div class="meta"><strong>KURO SNS · '+esc(type)+'の通報</strong><span>'+esc(date(r.created_at))+'</span><span class="ops-status '+(r.status==="received"?"banned":"")+'">'+esc(state)+'</span></div><div class="ops-audit-meta">通報者：'+esc(reporter)+'（@'+esc(r.reporter?.handle||"unknown")+'）<br>対象ID：'+esc(r.target_id)+'<br>理由：'+esc(r.reason)+'<br>詳細：'+esc(r.details||"（詳細なし）")+'</div><textarea rows="2" maxlength="500" data-report-note="'+esc(reportKey)+'" placeholder="対応メモ（任意）">'+esc(r.resolution_note||"")+'</textarea><div class="ops-inline-actions"><select data-report-status="'+esc(reportKey)+'"><option value="received" '+(r.status==="received"?"selected":"")+'>未確認</option><option value="reviewing" '+(r.status==="reviewing"?"selected":"")+'>確認中</option><option value="resolved" '+(r.status==="resolved"?"selected":"")+'>対応済み</option><option value="dismissed" '+(r.status==="dismissed"?"selected":"")+'>却下</option></select><button class="btn" type="button" data-report-detail="'+esc(reportKey)+'">対象内容を確認</button>'+(deleteAvailable?'<label class="ops-report-delete-reason">削除理由<select required data-report-delete-reason="'+esc(reportKey)+'"><option value="">削除理由を選択</option><option value="spam">スパム</option><option value="harassment">誹謗中傷・嫌がらせ</option><option value="inappropriate">不適切な内容</option><option value="rights">権利侵害</option><option value="personal_information">個人情報</option><option value="other">その他</option></select></label><textarea rows="2" maxlength="500" data-report-delete-detail="'+esc(reportKey)+'" placeholder="削除理由の補足（その他の場合は必須）"></textarea><button class="btn" type="button" data-report-delete="'+esc(reportKey)+'">理由を通知して削除</button>':"")+'<button class="btn primary" type="button" data-report-save="'+esc(reportKey)+'">保存</button></div><div class="ops-audit-meta" data-report-detail-box hidden></div></div></article>';
    }
    const reporter=r.reporter?(r.reporter.display_name||r.reporter.username||r.reporter_id):"削除済みアカウント";
    const target=r.target?(r.target.display_name||r.target.username||r.target_id):r.target_username||"削除済みアカウント";
@@ -3189,7 +3189,12 @@ async function deleteOpsReportContent(key,button){
  const card=button.closest("[data-report-card]");
  if(!card)return;
  const note=card.querySelector('[data-report-note="'+CSS.escape(key)+'"]')?.value||"通報に基づき対象コンテンツを削除";
- if(!confirm("通報対象のコンテンツをKURO SNSから削除します。削除後は元に戻せません。実行しますか？"))return;
+ const reasonCode=String(card.querySelector('[data-report-delete-reason="'+CSS.escape(key)+'"]')?.value||"").trim();
+ const reasonDetail=String(card.querySelector('[data-report-delete-detail="'+CSS.escape(key)+'"]')?.value||"").trim();
+ const reasonLabels={spam:"スパム",harassment:"誹謗中傷・嫌がらせ",inappropriate:"不適切な内容",rights:"権利侵害",personal_information:"個人情報",other:"その他"};
+ if(!reasonLabels[reasonCode]){alert("削除理由を選択してください。");return;}
+ if(reasonCode==="other"&&!reasonDetail){alert("「その他」の場合は削除理由の補足を入力してください。");return;}
+ if(!confirm("投稿主に次の理由を通知して、通報対象を削除します。\\n削除理由："+reasonLabels[reasonCode]+(reasonDetail?"\\n補足："+reasonDetail:"")+"\\nこの操作は元に戻せません。実行しますか？"))return;
  button.disabled=true;
  try{
   const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
@@ -3197,10 +3202,11 @@ async function deleteOpsReportContent(key,button){
   const id=String(key).slice(4);
   const response=await fetch("/kurosns-api/api/reports/"+encodeURIComponent(id)+"/action",{
    method:"POST",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
-   body:JSON.stringify({action:"delete_content",resolutionNote:note}),credentials:"omit"
+   body:JSON.stringify({action:"delete_content",resolutionNote:note,removalReasonCode:reasonCode,removalReasonDetail:reasonDetail}),credentials:"omit"
   });
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(data.error||"コンテンツを削除できませんでした（HTTP "+response.status+"）");
+  if(data.notificationSent===false)alert("投稿は削除されましたが、通知は配信待ちです。Workerが自動で再試行します。");
   await loadOpsReports();
  }catch(e){button.disabled=false;alert("対象コンテンツを削除できませんでした："+(e.message||e));}
 }
