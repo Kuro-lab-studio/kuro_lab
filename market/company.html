@@ -505,7 +505,7 @@ shares(){const c=cur(),k=K(),st=stats(c,k);
  return`<div class="grid g4"><div class="card kpi body"><small>発行済株式数</small><div class="big num">${Number(c.sh)>0?f(c.sh,0):'—'}<span class="unit">株</span></div><small>発行可能 ${Number(k.auth)>0?f(k.auth,0):'—'}株</small></div><div class="card kpi body"><small>自己株式</small><div class="big num">${Number(c.sh)>0?f(k.treasury,0):'—'}<span class="unit">株</span></div><small>流通 ${f(st.free,0)}株</small></div><div class="card kpi body"><small>会社資金</small><div class="big num">${S.corp[SYM]?f(k.cash,0):'—'}<span class="unit">KCO</span></div><small>すべての実行に使われます</small></div><div class="card kpi body"><small>株価</small><div class="big num">${f(c.p)}<span class="unit">KCO</span></div><small>時価総額 ${Number(c.p)>0&&Number(c.sh)>0?f(c.p*c.sh/1e6,1):'—'}百万</small></div></div>
  <div class="grid g2 mt"><div class="card"><h2>増資（新株の発行）</h2><div class="body"><div class="frm">${field('発行株数','<input id="r_q" type="number" min="1" step="1" placeholder="例 10000">')}${field('発行価格 (KCO)','<input id="r_p" type="number" min="0.01" step="0.01" placeholder="空欄＝現在値">')}</div><button class="btn mt" onclick="raise()">確認へ進む</button><p class="note">発行した時点では会社資金に入りません。投資家が市場画面の「新規発行株を購入」から購入した時点で、発行価格 × 購入株数（手数料を除く）が会社資金に入金されます。通常の市場売買とは別に管理されます。株価は発行価格に自動変更されません。</p></div></div>
  <div class="card"><h2>自社株買い</h2><div class="body"><div class="frm">${field('取得株数','<input id="b_q" type="number" min="1" step="1" placeholder="例 5000">')}${field('取得価格 (KCO)','<input id="b_p" type="number" min="0.01" step="0.01" placeholder="空欄＝現在値">')}</div><button class="btn mt" onclick="buyback()">確認へ進む</button><p class="note">会社資金を支払い、自己株式が増えます。自己株式は配当の対象になりません。</p></div></div>
- <div class="card"><h2>自己株式の売却（市場へ売却）</h2><div class="body"><div class="frm">${field('売却株数（自己株式 '+f(k.treasury,0)+'株まで）','<input id="ts_q" type="number" min="1" step="1" placeholder="例 1000">')}${field('最低売却価格 (KCO)','<input id="ts_p" type="number" min="0.01" step="0.01" placeholder="空欄＝現在値">')}</div><button class="btn mt" onclick="sellTreasury()">確認へ進む</button><p class="note">最低価格以上の市場買い注文へ、価格の高い順に売却します。約定した株数だけ自己株式が減り、売却代金から市場手数料0.1%を差し引いた金額が会社資金に入ります。未約定分は自己株式のまま残ります。会社自身の買い注文とは約定しません。</p></div></div>
+ <div class="card"><h2>自己株式の売却（市場へ売却）</h2><div class="body"><div class="frm">${field('売却株数（自己株式 '+f(k.treasury,0)+'株まで）','<input id="ts_q" type="number" min="1" step="1" placeholder="例 1000">')}${field('最低売却価格 (KCO)','<input id="ts_p" type="number" min="0.01" step="0.01" placeholder="空欄＝現在値">')}</div><button class="btn mt" onclick="sellTreasury()">確認へ進む</button><p class="note">指定した価格で売り注文を市場の板に登録します。買い注文と価格が合えば自動約定し、約定した株数だけ自己株式が減ります。未約定分は板に残り、注文取消もできます。</p></div></div>
 <div class="card"><h2>自己株式の消却</h2><div class="body"><div class="frm">${field('消却株数（自己株式 '+f(k.treasury,0)+'株まで）','<input id="x_q" type="number" min="1" step="1" placeholder="例 1000">')}</div><button class="btn mt" onclick="retire()">確認へ進む</button><p class="note">自己株式を消し、発行済株式数を減らします。</p></div></div>
  <div class="card"><h2>株式分割</h2><div class="body"><div class="frm">${field('分割倍率（2＝1株を2株に）','<input id="s_n" type="number" min="2" step="1" placeholder="例 2">')}</div><button class="btn mt" onclick="splitCo()">確認へ進む</button><p class="note">株価は1/倍率、株式数・自己株式・発行可能株式総数・保有数量は倍率倍になります。時価総額は変わりません。</p></div></div>
  <div class="card"><h2>配当の実施</h2><div class="body"><div class="frm">${field('1株あたり配当 (KCO)','<input id="d_d" type="number" min="0.01" step="0.01" placeholder="例 1">')}</div><button class="btn mt" onclick="payDiv()">確認へ進む</button><p class="note">支払総額＝配当 ×（発行済株式数 − 自己株式）を会社資金から支払い、株主の残高に加算します。</p></div></div>
@@ -1007,11 +1007,10 @@ function sellTreasury(){
  if(!(pr>0)||!Number.isFinite(pr)||pr>1e12)return toast('最低売却価格を正しく入力してください',1);
  if(Math.abs(pr*100-Math.round(pr*100))>1e-7)return toast('最低売却価格は0.01 KCO単位で入力してください',1);
  go({title:'自己株式を市場へ売却します',ok:'売却する',lines:[
-  f(q,0)+'株まで、1株 '+f(pr)+' KCO以上の買い注文へ売却します。',
-  '買い注文は価格の高い順に約定し、約定価格は買い手の指値になります。',
-  '会社自身の買い注文には売却しません。',
-  '売却手数料0.1%を差し引いた金額が会社資金に入ります。',
-  '未約定分は自己株式のまま残ります。'
+  f(q,0)+'株を1株 '+f(pr)+' KCOの売り指値注文として登録します。',
+  '買い注文と価格が合えば自動的に約定します。',
+  '約定した株数だけ自己株式が減り、会社資金に売却代金（手数料0.1%控除後）が入ります。',
+  '未約定分は注文板に残り、通常の注文取消から取り消せます。'
  ]},()=>{void(async()=>{
   try{
    const result=await window.kuroMarketCompanyApi('POST',{action:'treasury_sale',symbol:SYM,quantity:q,price:pr,configVersion:marketSharedVersion});
@@ -1020,7 +1019,7 @@ function sellTreasury(){
    S={...(result.state||{}),...account};
    render();
    const sale=result.treasurySale||{};
-   toast('自己株式売却：約定 '+f(sale.executedQuantity||0,0)+'株／平均 '+f(sale.averagePrice||0)+' KCO／会社入金 '+f(sale.netProceeds||0)+' KCO');
+   toast('自己株式の売り注文を登録しました：'+f(sale.remainingQuantity||q,0)+'株／指値 '+f(sale.limitPrice||pr)+' KCO');
   }catch(error){toast(error?.message||'自己株式の売却に失敗しました',1)}
  })()})
 }
