@@ -23,7 +23,7 @@
     { label: "サービス", items: [
       { href: "https://kurogame.cc.cd/", label: "KURO GAMES", icon: "🎮" },
       { href: "/market/", label: "マーケット", icon: "📈" },
-      { href: "https://kurolab.cc.cd/kurosns/", label: "KURO SNS", icon: "💬" },
+      { href: "https://kurosns.cc.cd/", label: "KURO SNS", icon: "💬" },
       { href: "/chat/", label: "チャット", icon: "🗨️" }
     ] },
     { label: "履歴", items: [
@@ -49,7 +49,7 @@
     { href: "/", label: "ホーム", icon: "⌂" },
     { href: "https://kurogame.cc.cd/", label: "ゲーム", icon: "🎮" },
     { href: "/search/", label: "探す", icon: "⌕", action: "search" },
-    { href: "https://kurolab.cc.cd/kurosns/", label: "SNS", icon: "💬" }
+    { href: "https://kurosns.cc.cd/", label: "SNS", icon: "💬" }
   ];
 
   function getApi() {
