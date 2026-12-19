@@ -14,7 +14,7 @@ function tokenFor(userId = USER_ID) {
   const encode = value => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   return encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ sub: userId, session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", iat: Math.floor(Date.now() / 1000) }) + ".test-signature";
 }
-function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], state = STATE, calls = [], companySessionHash = "" } = {}) {
+function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false } = {}) {
   const accountProvided = Boolean(account);
   let accountExists = accountProvided;
   const createdAt = new Date().toISOString();
@@ -22,7 +22,25 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
     user_id: USER_ID, cash: 0, holdings_json: "{}", wallets_json: "{}", orders_json: "[]",
     history_json: "[]", fx_history_json: "[]", version: 1, created_at: createdAt, updated_at: createdAt
   };
-  const sharedRow = { id: 1, state_json: JSON.stringify(state), version: 1, config_version: 1, last_tick_ms: Date.now(), updated_at: new Date().toISOString() };
+  const initialState = structuredClone(state);
+  if (!legacyIdentityState) {
+    initialState.cos = (Array.isArray(initialState.cos) ? initialState.cos : []).map((company, index) => ({
+      ...company,
+      companyId: String(company?.companyId || "KCO-" + String(index + 1).padStart(6, "0"))
+    }));
+    initialState.corp = initialState.corp && typeof initialState.corp === "object" ? initialState.corp : {};
+    let identitySeq = Math.max(0, Number(initialState.companyIdentitySeq) || 0);
+    for (const company of initialState.cos) {
+      const sequence = Number(String(company.companyId || "").replace(/^KCO-/, "")) || 0;
+      identitySeq = Math.max(identitySeq, sequence);
+      if (initialState.corp[company.s] && typeof initialState.corp[company.s] === "object") {
+        initialState.corp[company.s].companyId = company.companyId;
+      }
+    }
+    initialState.companyIdentityVersion = 1;
+    initialState.companyIdentitySeq = identitySeq;
+  }
+  const sharedRow = { id: 1, state_json: JSON.stringify(initialState), version: 1, config_version: 1, last_tick_ms: Date.now(), updated_at: new Date().toISOString() };
   let runtimeValue = null;
   return {
     calls,
@@ -214,6 +232,35 @@ function sellerAccount(userId, { cash, shares, orderQuantity, price, orderId }) 
     history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
   };
 }
+
+test("legacy companies receive a permanent identity number once and retain it on later reads", async () => {
+  const db = fakeDb({ legacyIdentityState: true });
+  await withAuthFetch(async () => {
+    const first = await handleKuroMarketRequest(
+      request("/api/kuro-market/state"),
+      { KURO_BACKEND_DB: db }
+    );
+    const result = await first.json();
+    assert.equal(first.status, 200, JSON.stringify(result));
+    const company = result.state.cos.find(item => item.s === "KRTC");
+    assert.ok(/^KCO-[0-9]{6,}$/.test(company.companyId));
+    assert.equal(result.state.corp.KRTC.companyId, company.companyId);
+    assert.ok(db.calls.some(call =>
+      /UPDATE market_shared_state SET state_json=.*config_version=/.test(call.sql || "")
+    ), "the one-time migration should persist the generated company ID");
+    db.calls.length = 0;
+    const second = await handleKuroMarketRequest(
+      request("/api/kuro-market/state"),
+      { KURO_BACKEND_DB: db }
+    );
+    assert.equal(second.status, 200);
+    const secondResult = await second.json();
+    assert.equal(secondResult.state.cos.find(item => item.s === "KRTC").companyId, company.companyId);
+    assert.equal(db.calls.some(call =>
+      /UPDATE market_shared_state SET state_json=.*config_version=/.test(call.sql || "")
+    ), false, "an already migrated company must not be renumbered or rewritten");
+  });
+});
 
 test("company ticker rename preserves user shares, open orders, chart history, and moves the company record", async () => {
   const companySessionToken = "kuro-company-session-token-for-symbol-rename-0001";
