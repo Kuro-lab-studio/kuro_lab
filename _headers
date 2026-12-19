@@ -11,6 +11,11 @@
   Cache-Control: no-store, no-cache, must-revalidate, max-age=0
   Pragma: no-cache
 
+/admin/*
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Pragma: no-cache
+  Expires: 0
+
 /admin-center/*
   Cache-Control: no-store, no-cache, must-revalidate, max-age=0
   Pragma: no-cache
