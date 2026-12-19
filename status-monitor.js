@@ -38,6 +38,17 @@ const STATUS_DB_TABLES = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_kuro_status_incidents_status_time
     ON kuro_status_incidents(status, started_at)`,
+  `CREATE TABLE IF NOT EXISTS kuro_status_admin_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id TEXT,
+    action TEXT NOT NULL,
+    actor_user_id TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    details TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_kuro_status_admin_audit_created
+    ON kuro_status_admin_audit(created_at)`,
   `CREATE TABLE IF NOT EXISTS kuro_status_monitor_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     last_started_at TEXT,
@@ -331,22 +342,45 @@ async function readIncidents(db) {
   return rowsOf(result);
 }
 
-function constantTimeEqual(a, b) {
-  const left = new TextEncoder().encode(String(a || ""));
-  const right = new TextEncoder().encode(String(b || ""));
-  let difference = left.length ^ right.length;
-  const length = Math.max(left.length, right.length);
-  for (let index = 0; index < length; index++) {
-    difference |= (left[index] || 0) ^ (right[index] || 0);
-  }
-  return difference === 0;
-}
-
-function isStatusAdmin(request, env) {
-  const expected = String(env?.KURO_STATUS_ADMIN_TOKEN || "");
+export async function verifyKuroStatusAdmin(request) {
   const authorization = request.headers.get("authorization") || "";
-  const bearer = authorization.match(/^Bearer\s+(.+)$/i)?.[1] || "";
-  return expected.length >= 32 && constantTimeEqual(bearer, expected);
+  if (!/^Bearer\\s+\\S{1,8192}$/i.test(authorization)) return null;
+  const headers = new Headers({
+    "Authorization": authorization,
+    "Accept": "application/json",
+    "Origin": "https://kurolab.cc.cd",
+    "Cache-Control": "no-store"
+  });
+  const clientIp = request.headers.get("CF-Connecting-IP") || "";
+  const userAgent = request.headers.get("User-Agent") || "";
+  const platform = request.headers.get("Sec-CH-UA-Platform") || "";
+  const language = request.headers.get("Accept-Language") || "";
+  if (clientIp) {
+    headers.set("CF-Connecting-IP", clientIp);
+    headers.set("X-Real-IP", clientIp);
+  }
+  if (userAgent) headers.set("User-Agent", userAgent);
+  if (platform) headers.set("Sec-CH-UA-Platform", platform);
+  if (language) headers.set("Accept-Language", language);
+
+  try {
+    const response = await fetch("https://api.kurogame.cc.cd/api/kuro-d1/admin-check", {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000)
+    });
+    const result = await response.json().catch(() => null);
+    const role = String(result?.role || "").trim().toLowerCase();
+    const allowedRoles = new Set(["support", "moderator", "admin", "owner"]);
+    if (!response.ok || result?.isAdmin !== true ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(result?.userId || "")) ||
+        !allowedRoles.has(role)) return null;
+    return { userId: String(result.userId), role };
+  } catch (error) {
+    console.warn("[KUROLAB STATUS] KUROADMIN authorization check failed", String(error?.message || error).slice(0, 140));
+    return null;
+  }
 }
 
 async function parseJson(request) {
@@ -355,8 +389,21 @@ async function parseJson(request) {
   try { return await request.json(); } catch (_) { return null; }
 }
 
+async function readAdminAudit(db) {
+  const result = await db.prepare(
+    "SELECT id,incident_id,action,actor_user_id,actor_role,details,created_at FROM kuro_status_admin_audit ORDER BY created_at DESC LIMIT 100"
+  ).all();
+  return rowsOf(result);
+}
+
 async function handleAdminRequest(request, env, db, url) {
-  if (!isStatusAdmin(request, env)) return responseJson({ error: "管理者認証が必要です。KURO_STATUS_ADMIN_TOKENを設定してください。" }, 403);
+  const admin = await verifyKuroStatusAdmin(request);
+  if (!admin) return responseJson({ error: "KUROADMINの管理者権限が必要です。再ログインして権限を確認してください。" }, 403);
+
+  if (url.pathname === "/api/status/admin/audit" && request.method === "GET") {
+    return responseJson({ items: await readAdminAudit(db) });
+  }
+
   if (url.pathname === "/api/status/admin/incidents" && request.method === "POST") {
     const body = await parseJson(request);
     const componentId = body?.component_id ? String(body.component_id) : null;
@@ -371,23 +418,50 @@ async function handleAdminRequest(request, env, db, url) {
     if (!["investigating", "monitoring"].includes(status)) return responseJson({ error: "進捗状態が正しくありません。" }, 400);
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
+    const serviceName = component?.name || "KUROLAB 全体";
     await db.prepare(
       "INSERT INTO kuro_status_incidents (id,component_id,service_name,title,message,severity,status,source,started_at,updated_at,resolved_at) VALUES (?,?,?,?,?,?,?,?,?,?,NULL)"
-    ).bind(id, componentId, component?.name || "KUROLAB 全体", title, message, severity, status, "manual", now, now).run();
+    ).bind(id, componentId, serviceName, title, message, severity, status, "manual", now, now).run();
+    const details = JSON.stringify({ service_name: serviceName, title, severity, status });
+    await db.prepare(
+      "INSERT INTO kuro_status_admin_audit (incident_id,action,actor_user_id,actor_role,details,created_at) VALUES (?,?,?,?,?,?)"
+    ).bind(id, "created", admin.userId, admin.role, details, now).run();
     return responseJson({ ok: true, id });
   }
 
-  const match = url.pathname.match(/^\/api\/status\/admin\/incidents\/([a-f0-9-]{36})$/i);
+  const match = url.pathname.match(/^\\/api\\/status\\/admin\\/incidents\\/([a-f0-9-]{36})$/i);
   if (match && request.method === "PATCH") {
     const body = await parseJson(request);
-    const status = String(body?.status || "");
+    const existing = await db.prepare(
+      "SELECT id,component_id,service_name,title,message,severity,status FROM kuro_status_incidents WHERE id=?"
+    ).bind(match[1]).first();
+    if (!existing) return responseJson({ error: "障害情報が見つかりません。" }, 404);
+
+    const componentId = body?.component_id === undefined
+      ? (existing.component_id || null)
+      : (body.component_id ? String(body.component_id) : null);
+    const component = componentId ? COMPONENT_BY_ID.get(componentId) : null;
+    if (componentId && !component) return responseJson({ error: "対象サービスが正しくありません。" }, 400);
+    const serviceName = component ? component.name : (componentId ? existing.service_name : "KUROLAB 全体");
+    const title = body?.title === undefined ? String(existing.title || "") : String(body.title || "").trim().slice(0, 120);
+    const message = body?.message === undefined ? String(existing.message || "") : String(body.message || "").trim().slice(0, 2000);
+    const severity = body?.severity === undefined ? String(existing.severity || "warning") : String(body.severity || "");
+    const status = body?.status === undefined ? String(existing.status || "investigating") : String(body.status || "");
+    if (!title || !message) return responseJson({ error: "タイトルと詳細を入力してください。" }, 400);
+    if (!["info", "warning", "critical", "maintenance"].includes(severity)) return responseJson({ error: "重要度が正しくありません。" }, 400);
     if (!["investigating", "monitoring", "resolved"].includes(status)) return responseJson({ error: "進捗状態が正しくありません。" }, 400);
-    const message = body?.message == null ? null : String(body.message).trim().slice(0, 2000);
+
     const now = new Date().toISOString();
-    const update = await db.prepare(
-      "UPDATE kuro_status_incidents SET status=?,message=COALESCE(?,message),updated_at=?,resolved_at=? WHERE id=?"
-    ).bind(status, message, now, status === "resolved" ? now : null, match[1]).run();
-    if (!Number(update?.meta?.changes)) return responseJson({ error: "障害情報が見つかりません。" }, 404);
+    await db.prepare(
+      "UPDATE kuro_status_incidents SET component_id=?,service_name=?,title=?,message=?,severity=?,status=?,updated_at=?,resolved_at=? WHERE id=?"
+    ).bind(componentId, serviceName, title, message, severity, status, now, status === "resolved" ? now : null, match[1]).run();
+    const details = JSON.stringify({
+      before: { service_name: existing.service_name, title: existing.title, severity: existing.severity, status: existing.status },
+      after: { service_name: serviceName, title, severity, status }
+    });
+    await db.prepare(
+      "INSERT INTO kuro_status_admin_audit (incident_id,action,actor_user_id,actor_role,details,created_at) VALUES (?,?,?,?,?,?)"
+    ).bind(match[1], "updated", admin.userId, admin.role, details, now).run();
     return responseJson({ ok: true, id: match[1], status });
   }
   return responseJson({ error: "Not found" }, 404);
