@@ -8,7 +8,7 @@ const ALLOWED_ORIGINS = new Set([
   "https://www.kurolab.cc.cd",
   "https://admin.kurolab.cc.cd"
 ]);
-const MAX_POST_CHARS = 130;
+const MAX_POST_CHARS = 200;
 const MAX_MEDIA_ITEMS = 4;
 const encoder = new TextEncoder();
 const adminSnsReadCache = new Map();
@@ -420,7 +420,7 @@ async function createPost(db, user, body) {
   const content = typeof body.content === "string" ? body.content.trim() : "";
   const media = parseMedia(body.media, user.id);
   if ((!content && !media.length) || [...content].length > MAX_POST_CHARS) {
-    throw new KuroSnsError(400, "ポストは文章か写真を追加し、文章は130文字以内で入力してください。");
+    throw new KuroSnsError(400, "ポストは文章か写真を追加し、文章は200文字以内で入力してください。");
   }
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
