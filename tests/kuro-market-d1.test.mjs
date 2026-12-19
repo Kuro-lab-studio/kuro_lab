@@ -232,6 +232,7 @@ test("company ticker rename preserves user shares, open orders, chart history, a
   state.priceHistory = { KRTC: [[Date.now() - 1000, 120, 4]] };
   state.priceBars = { KRTC: { "1000": [[Date.now() - 1000, 120, 121, 119, 120, 4]] } };
   const db = fakeDb({ account, state, companySessionHash });
+  let resultCompanyId = "";
   await withAuthFetch(async () => {
     const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
       action: "rename_symbol", symbol: "KRTC", newSymbol: "KLAB", companySessionToken
@@ -241,11 +242,11 @@ test("company ticker rename preserves user shares, open orders, chart history, a
     assert.equal(result.oldSymbol, "KRTC");
     assert.equal(result.newSymbol, "KLAB");
     assert.equal(result.updatedAccounts, 1);
+    resultCompanyId = result.companyId;
     assert.ok(/^KCO-[0-9]{6,}$/.test(result.companyId));
   });
   const shared = await db.prepare("SELECT id,state_json,version,config_version FROM market_shared_state").first();
   const saved = JSON.parse(shared.state_json);
-  const resultCompanyId = saved.cos[0]?.companyId;
   assert.equal(saved.cos[0].s, "KLAB");
   assert.equal(saved.cos[0].companyId, saved.corp.KLAB.companyId);
   assert.ok(/^KCO-[0-9]{6,}$/.test(saved.cos[0].companyId));
