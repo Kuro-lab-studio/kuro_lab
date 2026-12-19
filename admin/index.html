@@ -2935,35 +2935,98 @@ async function saveSuspensionAppealStatus(appealId,button){
 }
 
 async function loadOpsReports(){
- $("#opsReportsList").innerHTML='<div class="empty">通報を読み込み中…</div>';
+ const list=$("#opsReportsList");
+ list.innerHTML='<div class="empty">通報を読み込み中…</div>';
  const status=$("#opsReportsStatus").value;
  try{
-  const legacyPromise=opsInvoke({action:"list_user_reports",status:status==="all"?"all":status==="received"?"open":status,limit:250});
+  const legacyPromise=opsInvoke({action:"list_user_reports",status,limit:250});
   const sessionResult=await db.auth.getSession();
   if(sessionResult.error)throw sessionResult.error;
   const accessToken=sessionResult.data.session?.access_token;
   if(!accessToken)throw new Error("管理者ログインが必要です。再ログインしてください。");
-  const snsPromise=fetch("https://api.kurosns.cc.cd/api/reports"+(status==="all"?"":"?status="+encodeURIComponent(status==="open"?"received":status)),{headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},credentials:"omit",cache:"no-store"}).then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"KURO SNS通報の取得に失敗しました（HTTP "+response.status+"）");return Array.isArray(data)?data:[];});
+  const snsQuery=new URLSearchParams({limit:"100"});
+  if(status!=="all")snsQuery.set("status",status==="open"?"received":status);
+  const snsPromise=fetch("https://api.kurosns.cc.cd/api/reports?"+snsQuery.toString(),{
+   headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},
+   credentials:"omit",cache:"no-store"
+  }).then(async response=>{
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(data.error||"KURO SNS通報の取得に失敗しました（HTTP "+response.status+"）");
+   if(!Array.isArray(data))throw new Error("KURO SNS通報の応答形式が正しくありません。");
+   return data;
+  });
   const [legacyResult,snsResult]=await Promise.allSettled([legacyPromise,snsPromise]);
   const rows=[];
-  if(legacyResult.status==="fulfilled")for(const r of (legacyResult.value.reports||[]))rows.push({...r,_source:"legacy",_sortTime:Date.parse(r.created_at)||0});
-  else rows.push({_source:"error",_error:"従来の利用者通報："+legacyResult.reason.message});
-  if(snsResult.status==="fulfilled")for(const r of snsResult.value)rows.push({...r,_source:"kurosns",_sortTime:Number(r.created_at)||0});
-  else rows.push({_source:"error",_error:"KURO SNS通報："+snsResult.reason.message});
+  if(legacyResult.status==="fulfilled"){
+   for(const r of (legacyResult.value.reports||[]))rows.push({...r,_source:"legacy",_sortTime:opsReportTimestamp(r.created_at)});
+  }else rows.push({_source:"error",_error:"従来の利用者通報："+String(legacyResult.reason?.message||legacyResult.reason)});
+  if(snsResult.status==="fulfilled"){
+   for(const r of snsResult.value)rows.push({...r,_source:"kurosns",_sortTime:opsReportTimestamp(r.created_at)});
+  }else rows.push({_source:"error",_error:"KURO SNS通報："+String(snsResult.reason?.message||snsResult.reason)});
   rows.sort((a,b)=>b._sortTime-a._sortTime);
-  $("#opsReportsList").innerHTML=rows.length?rows.map(r=>{
+  list.innerHTML=rows.length?rows.map(r=>{
    if(r._source==="error")return '<article class="ops-ann-item"><div class="ops-ann-copy"><div class="error">'+esc(r._error)+'</div></div></article>';
    if(r._source==="kurosns"){
     const reporter=r.reporter?.name||"ユーザー";
     const type=({post:"投稿",comment:"コメント",story:"ストーリー",dm:"個人チャット",group_message:"グループチャット",community_message:"コミュニティ",user:"ユーザー"})[r.target_type]||r.target_type;
     const state=({received:"未確認",reviewing:"確認中",resolved:"対応済み",dismissed:"却下"})[r.status]||r.status;
-    return '<article class="ops-ann-item"><div class="ops-ann-copy"><div class="meta"><strong>KURO SNS · '+esc(type)+'の通報</strong><span>'+esc(date(r.created_at))+'</span><span class="ops-status '+(r.status==="received"?"banned":"")+'">'+esc(state)+'</span></div><div class="ops-audit-meta">通報者：'+esc(reporter)+'（@'+esc(r.reporter?.handle||"unknown")+'）<br>対象ID：'+esc(r.target_id)+'<br>理由：'+esc(r.reason)+'<br>詳細：'+esc(r.details||"（詳細なし）")+'</div><textarea rows="2" maxlength="500" data-report-note="'+esc("sns:"+r.id)+'" placeholder="対応メモ（任意）">'+esc(r.resolution_note||"")+'</textarea><div class="ops-inline-actions"><select data-report-status="'+esc("sns:"+r.id)+'"><option value="received" '+(r.status==="received"?"selected":"")+'>未確認</option><option value="reviewing" '+(r.status==="reviewing"?"selected":"")+'>確認中</option><option value="resolved" '+(r.status==="resolved"?"selected":"")+'>対応済み</option><option value="dismissed" '+(r.status==="dismissed"?"selected":"")+'>却下</option></select><button class="btn primary" data-report-save="'+esc("sns:"+r.id)+'">保存</button></div></div></article>';
+    const reportKey="sns:"+r.id;
+    const deleteAvailable=r.target_type!=="user";
+    return '<article class="ops-ann-item" data-report-card="'+esc(reportKey)+'"><div class="ops-ann-copy"><div class="meta"><strong>KURO SNS · '+esc(type)+'の通報</strong><span>'+esc(date(r.created_at))+'</span><span class="ops-status '+(r.status==="received"?"banned":"")+'">'+esc(state)+'</span></div><div class="ops-audit-meta">通報者：'+esc(reporter)+'（@'+esc(r.reporter?.handle||"unknown")+'）<br>対象ID：'+esc(r.target_id)+'<br>理由：'+esc(r.reason)+'<br>詳細：'+esc(r.details||"（詳細なし）")+'</div><textarea rows="2" maxlength="500" data-report-note="'+esc(reportKey)+'" placeholder="対応メモ（任意）">'+esc(r.resolution_note||"")+'</textarea><div class="ops-inline-actions"><select data-report-status="'+esc(reportKey)+'"><option value="received" '+(r.status==="received"?"selected":"")+'>未確認</option><option value="reviewing" '+(r.status==="reviewing"?"selected":"")+'>確認中</option><option value="resolved" '+(r.status==="resolved"?"selected":"")+'>対応済み</option><option value="dismissed" '+(r.status==="dismissed"?"selected":"")+'>却下</option></select><button class="btn" type="button" data-report-detail="'+esc(reportKey)+'">対象内容を確認</button>'+(deleteAvailable?'<button class="btn" type="button" data-report-delete="'+esc(reportKey)+'">対象を削除</button>':"")+'<button class="btn primary" type="button" data-report-save="'+esc(reportKey)+'">保存</button></div><div class="ops-audit-meta" data-report-detail-box hidden></div></div></article>';
    }
    const reporter=r.reporter?(r.reporter.display_name||r.reporter.username||r.reporter_id):"削除済みアカウント";
-   const target=r.target?(r.target.display_name||r.target.username||r.target_user_id):r.target_username||"削除済みアカウント";
-   return '<article class="ops-ann-item"><div class="ops-ann-copy"><div class="meta"><strong>従来の利用者通報 · '+esc(target)+'</strong><span>'+esc(date(r.created_at))+'</span><span class="ops-status '+(r.status==="open"?"banned":"")+'">'+esc(r.status)+'</span></div><div class="ops-audit-meta">通報者：'+esc(reporter)+'<br>理由：'+esc(r.reason)+'<br>詳細：'+esc(r.details||"（詳細なし）")+'</div><textarea rows="2" maxlength="1000" data-report-note="'+esc(r.id)+'" placeholder="運営メモ（任意）">'+esc(r.admin_note||"")+'</textarea><div class="ops-inline-actions"><select data-report-status="'+esc(r.id)+'"><option value="open" '+(r.status==="open"?"selected":"")+'>未対応</option><option value="reviewing" '+(r.status==="reviewing"?"selected":"")+'>確認中</option><option value="resolved" '+(r.status==="resolved"?"selected":"")+'>対応済み</option><option value="dismissed" '+(r.status==="dismissed"?"selected":"")+'>却下</option></select><button class="btn primary" data-report-save="'+esc(r.id)+'">保存</button></div></div></article>';
+   const target=r.target?(r.target.display_name||r.target.username||r.target_id):r.target_username||"削除済みアカウント";
+   return '<article class="ops-ann-item"><div class="ops-ann-copy"><div class="meta"><strong>従来の利用者通報 · '+esc(target)+'</strong><span>'+esc(date(r.created_at))+'</span><span class="ops-status '+(r.status==="open"?"banned":"")+'">'+esc(r.status)+'</span></div><div class="ops-audit-meta">通報者：'+esc(reporter)+'<br>理由：'+esc(r.reason)+'<br>詳細：'+esc(r.details||"（詳細なし）")+'</div><textarea rows="2" maxlength="1000" data-report-note="'+esc(r.id)+'" placeholder="運営メモ（任意）">'+esc(r.admin_note||"")+'</textarea><div class="ops-inline-actions"><select data-report-status="'+esc(r.id)+'"><option value="open" '+(r.status==="open"?"selected":"")+'>未対応</option><option value="reviewing" '+(r.status==="reviewing"?"selected":"")+'>確認中</option><option value="resolved" '+(r.status==="resolved"?"selected":"")+'>対応済み</option><option value="dismissed" '+(r.status==="dismissed"?"selected":"")+'>却下</option></select><button class="btn primary" type="button" data-report-save="'+esc(r.id)+'">保存</button></div></div></article>';
   }).join(""):'<div class="empty">この条件の通報はありません。</div>';
- }catch(e){$("#opsReportsList").innerHTML='<div class="error">通報を読み込めませんでした：'+esc(e.message)+'</div>';}
+ }catch(e){list.innerHTML='<div class="error">通報を読み込めませんでした：'+esc(e.message||e)+'</div>';}
+}
+function opsReportTimestamp(value){
+ const numeric=Number(value);
+ if(Number.isFinite(numeric)&&numeric>0)return numeric<1000000000000?numeric*1000:numeric;
+ const parsed=Date.parse(String(value||""));
+ return Number.isFinite(parsed)?parsed:0;
+}
+async function loadOpsReportDetail(key,button){
+ const card=button.closest("[data-report-card]"),box=card?.querySelector("[data-report-detail-box]");
+ if(!card||!box)return;
+ if(!box.hidden){box.hidden=true;return;}
+ box.hidden=false;box.innerHTML="対象内容を読み込み中…";button.disabled=true;
+ try{
+  const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
+  if(!accessToken)throw new Error("管理者ログインが必要です。");
+  const id=String(key).slice(4);
+  const response=await fetch("https://api.kurosns.cc.cd/api/reports/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},credentials:"omit",cache:"no-store"});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error||"対象内容を取得できませんでした（HTTP "+response.status+"）");
+  const target=data.target||{},report=data.report||{};
+  const safeMedia=(Array.isArray(target.media)?target.media:[]).map(item=>{
+   let url="";try{const parsed=new URL(String(item?.url||""));if(parsed.protocol==="https:"||parsed.protocol==="http:")url=parsed.href;}catch(_){}
+   return url?'<div><a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">添付メディアを開く ↗</a></div>':"";
+  }).join("");
+  const author=target.author?.name||"不明なユーザー";
+  const body=String(target.text||"");
+  box.innerHTML='<div><strong>報告対象の内容</strong><br>投稿者：'+esc(author)+(target.author?.handle?'（@'+esc(target.author.handle)+'）':"")+'<br>対象種別：'+esc(target.type||report.target_type||"不明")+'<br>対象ID：'+esc(target.id||report.target_id||"")+'</div><div style="margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere">'+(body?esc(body):"（本文はありません）")+'</div>'+safeMedia+(target.createdAt?'<div>作成日時：'+esc(date(target.createdAt))+'</div>':"");
+ }catch(e){box.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+ finally{button.disabled=false;}
+}
+async function deleteOpsReportContent(key,button){
+ const card=button.closest("[data-report-card]");
+ if(!card)return;
+ const note=card.querySelector('[data-report-note="'+CSS.escape(key)+'"]')?.value||"通報に基づき対象コンテンツを削除";
+ if(!confirm("通報対象のコンテンツをKURO SNSから削除します。削除後は元に戻せません。実行しますか？"))return;
+ button.disabled=true;
+ try{
+  const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
+  if(!accessToken)throw new Error("管理者ログインが必要です。");
+  const id=String(key).slice(4);
+  const response=await fetch("https://api.kurosns.cc.cd/api/reports/"+encodeURIComponent(id)+"/action",{
+   method:"POST",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
+   body:JSON.stringify({action:"delete_content",resolutionNote:note}),credentials:"omit"
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error||"コンテンツを削除できませんでした（HTTP "+response.status+"）");
+  await loadOpsReports();
+ }catch(e){button.disabled=false;alert("対象コンテンツを削除できませんでした："+(e.message||e));}
 }
 async function saveOpsReport(id,button){
  const status=$("#opsReportsList [data-report-status='"+CSS.escape(id)+"']").value;
@@ -2973,11 +3036,15 @@ async function saveOpsReport(id,button){
   if(String(id).startsWith("sns:")){
    const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
    if(!accessToken)throw new Error("管理者ログインが必要です。");
-   const response=await fetch("https://api.kurosns.cc.cd/api/reports/"+encodeURIComponent(String(id).slice(4)),{method:"PATCH",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({status,resolutionNote:note}),credentials:"omit"});
-   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"KURO SNS通報を更新できませんでした（HTTP "+response.status+"）");
+   const response=await fetch("https://api.kurosns.cc.cd/api/reports/"+encodeURIComponent(String(id).slice(4)),{
+    method:"PATCH",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
+    body:JSON.stringify({status,resolutionNote:note}),credentials:"omit"
+   });
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(data.error||"KURO SNS通報を更新できませんでした（HTTP "+response.status+"）");
   }else await opsInvoke({action:"update_user_report",reportId:id,status,adminNote:note});
   await loadOpsReports();
- }catch(e){button.disabled=false;alert("通報を更新できませんでした："+e.message);}
+ }catch(e){button.disabled=false;alert("通報を更新できませんでした："+(e.message||e));}
 }
 async function loadOpsAudit(){
  $("#opsAuditList").innerHTML='<div class="empty">読み込み中…</div>';
@@ -4318,7 +4385,12 @@ setOpsIpBanDefaultStart();
 $("#opsAuditRefresh").addEventListener("click",loadOpsAudit);
 $("#opsReportsRefresh").addEventListener("click",loadOpsReports);
 $("#opsReportsStatus").addEventListener("change",loadOpsReports);
-$("#opsReportsList").addEventListener("click",e=>{const b=e.target.closest("[data-report-save]");if(b)saveOpsReport(b.dataset.reportSave,b);});
+$("#opsReportsList").addEventListener("click",e=>{
+ const save=e.target.closest("[data-report-save]"),detail=e.target.closest("[data-report-detail]"),del=e.target.closest("[data-report-delete]");
+ if(save)saveOpsReport(save.dataset.reportSave,save);
+ if(detail)loadOpsReportDetail(detail.dataset.reportDetail,detail);
+ if(del)deleteOpsReportContent(del.dataset.reportDelete,del);
+});
 $("#opsAnnouncementsRefresh").addEventListener("click",loadOpsAnnouncements);
 $("#opsGameBannersRefresh").addEventListener("click",loadOpsGameBanners);
 $("#opsGameBannersApplySpeed").addEventListener("click",applyOpsGameBannerSpeed);
