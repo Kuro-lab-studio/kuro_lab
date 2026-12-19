@@ -3190,6 +3190,28 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const recipientUserId = String(body.recipientUserId || "").trim();
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000000 || !isMarketLimitPrice(price) || price > 1e12 || !/^[0-9a-f-]{36}$/i.test(recipientUserId)) throw Object.assign(new Error("割当先・株数・発行価格を確認してください。"), { status: 400 });
     if (current.halt) throw Object.assign(new Error("市場停止中は新株の直接割当を実行できません。"), { status: 423 });
+    if (recipientUserId === "__company__") {
+      applyCompanyShareIssue(current, symbol, quantity, price);
+      const corp = current.corp?.[symbol];
+      const lots = normalizePrimaryIssueLots(corp, company, symbol);
+      const ownLot = [...lots].reverse().find(item => Number(item.quantity) >= quantity && Math.abs(Number(item.price) - price) < 1e-8);
+      if (!ownLot) throw Object.assign(new Error("自己株式用の新株ロットを作成できませんでした。"), { status: 500 });
+      ownLot.quantity -= quantity;
+      corp.primaryIssueLots = lots.filter(item => Number(item.quantity) > 0);
+      corp.primaryAvailableShares = Math.max(0, Math.floor(Number(corp.primaryAvailableShares || 0)) - quantity);
+      corp.treasury = Math.max(0, Math.floor(Number(corp.treasury || 0))) + quantity;
+      if (corp.treasury > Math.floor(Number(company.sh) || 0)) throw Object.assign(new Error("自己株式数が発行済株式数を超えます。"), { status: 409 });
+      corp.log = Array.isArray(corp.log) ? corp.log : [];
+      corp.log.unshift({ t: new Date().toLocaleString("ja-JP"), a: "新株を会社自身へ直接割当：" + quantity.toLocaleString("ja-JP") + "株を自己株式として保有（KCOの支払い・会社入金なし）" });
+      corp.log = corp.log.slice(0, 200);
+      const now = new Date().toISOString();
+      const update = await db.prepare(
+        "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+      ).bind(JSON.stringify(current), now, auth.user.id, Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)).run();
+      if (Number(update?.meta?.changes || 0) !== 1) throw Object.assign(new Error("自己株式の発行中に会社データが更新されました。再読み込みしてやり直してください。"), { status: 409 });
+      await adminAudit(db, auth.user.id, "company_private_treasury_issue", null, { symbol, quantity, price, issueId: ownLot.id });
+      return json({ ok: true, treasuryIssue: { quantity, price, treasury: corp.treasury }, ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1" }, 200, origin);
+    }
     const accounts = await marketAccountAll(db);
     const recipientRow = accounts.find(row => String(row.user_id || "") === recipientUserId);
     if (!recipientRow) throw Object.assign(new Error("割当先のマーケット口座が見つかりません。"), { status: 409 });
