@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="index,follow">
+<meta name="author" content="KUROLAB">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -20,13 +21,13 @@ section{padding:22px 0;border-top:1px solid var(--line)}h2{font-size:20px;margin
 footer{border-top:1px solid var(--line);padding:26px 0;color:#92929e;font-size:12px}.foot{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap}
 a:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}@media(max-width:680px){.head{align-items:flex-start;flex-direction:column;padding:12px 0}main{padding:38px 0 60px}}
 </style>
-<title>KURO SNS セキュリティ｜KURO Lab</title>
-<meta name="description" content="KUROの安全な利用方法、セキュリティへの取り組み、問題の報告方法を案内します。">
+<title>KUROLAB セキュリティ情報｜公式</title>
+<meta name="description" content="KUROLABの公式ポータルとKURO SNS・KURO GAMES・KURO MARKETのセキュリティへの取り組み、安全な利用方法、問題の報告方法を案内します。">
 <link rel="canonical" href="https://kurolab.cc.cd/security/">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="KURO Lab">
-<meta property="og:title" content="KURO SNS セキュリティ｜KURO Lab">
-<meta property="og:description" content="KUROの安全な利用方法、セキュリティへの取り組み、問題の報告方法を案内します。">
+<meta property="og:site_name" content="KUROLAB">
+<meta property="og:title" content="KUROLAB セキュリティ情報｜公式">
+<meta property="og:description" content="KUROLABの公式ポータルとKURO SNS・KURO GAMES・KURO MARKETのセキュリティへの取り組み、安全な利用方法、問題の報告方法を案内します。">
 <meta property="og:url" content="https://kurolab.cc.cd/security/">
 <script type="application/ld+json">
 {
@@ -99,9 +100,9 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius
 
 <main class="wrap">
 <nav class="kuro-breadcrumb" aria-label="パンくずリスト" style="max-width:1040px;margin:0 auto 18px;padding:14px 0 4px;font-size:13px;color:#718096;display:flex;flex-wrap:wrap;gap:8px;align-items:center"><a href="/" style="color:inherit;text-decoration:underline;text-underline-offset:3px">ホーム</a><span aria-hidden="true">›</span><span aria-current="page">セキュリティ</span></nav>
-<div class="eyebrow">KURO INFORMATION</div><h1>セキュリティ</h1><p class="updated">最終更新日：2026年11月8日</p>
-<p class="intro">KUROは、利用者が安心してサービスを利用できるよう、セキュリティ設定の見直しと安全な運用に取り組みます。</p>
-<section><h2>現在の取り組み</h2><ul><li>HTTPSによる暗号化通信を利用</li><li>ホスティング側でセキュリティ関連HTTPヘッダーを設定</li><li>認証・データ保存にSupabaseを利用</li><li>不正利用や不審なリンクへの注意喚起</li><li>公開ページ・依存サービス・アクセス制御の継続的な確認</li></ul></section>
+<div class="eyebrow">KURO INFORMATION</div><h1>セキュリティ</h1><p class="updated">最終更新日：2026年12月19日</p>
+<p class="intro">KUROLABは、公式ポータルおよびKURO SNS・KURO GAMES・KURO MARKETなどの各サービスについて、サービスごとの構成に応じたアクセス制御、通信保護、不正利用防止、障害対応に取り組みます。</p>
+<section><h2>現在の取り組み</h2><ul><li>対応する公式サイト・APIではHTTPSによる暗号化通信を利用</li><li>Cloudflare Pages・Workers等を、Web配信・API処理・セキュリティ制御の基盤として利用</li><li>Supabaseを共通アカウント認証・プロフィール情報等に利用し、サービスごとに権限を確認</li><li>Cloudflare D1・Supabase・Turso等を、サービスの役割に応じて使い分け</li><li>画像・動画などのメディアは、機能に応じてCloudinaryやSupabase Storage等を利用</li><li>公開ページ・依存サービス・アクセス制御の継続的な確認と、不正利用・不審なリンクへの対応</li></ul><p>利用する基盤や保存先はサービス・機能によって異なります。詳しい情報の取り扱いは<a href="/privacy/">プライバシーポリシー</a>をご確認ください。</p></section>
 <section><h2>利用者自身でできること</h2><ul><li>他サービスと異なる推測されにくいパスワードを設定する</li><li>パスワードやメールの確認コードを他人に共有しない</li><li>不審なリンクやファイルを開かない</li><li>共有端末では利用後にログアウトする</li><li>プロフィールや投稿に個人情報を載せない</li></ul></section>
 <section><h2>セキュリティ上の問題を見つけた場合</h2><p>不具合やセキュリティ上の懸念を見つけた場合は、<a href="/contact/">お問い合わせページ</a>から、問題の概要、発生したページ、再現に必要な最小限の情報をお知らせください。パスワード、認証コード、他人の個人情報などは送らないでください。</p></section>
 <section><h2>検査・報告に関するお願い</h2><p>許可なく他人のアカウントやデータにアクセスしたり、サービスへの負荷を与える検査を行ったりしないでください。問題の確認は、他の利用者やサービスに影響を与えない範囲でお願いします。</p></section>
