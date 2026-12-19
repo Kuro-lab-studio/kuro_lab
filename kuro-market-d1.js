@@ -584,7 +584,7 @@ async function repairLegacyMarketOrders(db, sharedRow) {
         keptByIndex.set(entry.index, order);
         continue;
       }
-      const key = symbol + "|" + side;
+      const key = symbol + "|" + side + (order?.treasurySale === true ? "|treasury" : "|regular");
       if (seen.has(key)) {
         removedDuplicates++;
         continue;
