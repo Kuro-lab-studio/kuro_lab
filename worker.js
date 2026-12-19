@@ -29,6 +29,15 @@ import { handleKuroD1GameActivity } from "./kuro-game-activity-d1.js";
 import { SevensD1Error, runKuroD1SevensGameAction, ensureKuroD1SevensMatchRoom } from "./kuro-sevens-game-d1.js";
 import { readKuroD1SevensLeaderboard } from "./kuro-sevens-leaderboard-d1.js";
 
+const KURO_MARKET_COMPANY_PUBLIC_WRITE_ACTIONS = new Set([
+  "found", "rename_symbol", "payroll_extra", "payroll_run", "earnings_register",
+  "buyback", "retire", "issue", "save", "split", "dividend"
+]);
+
+function isKuroMarketCompanyPublicWriteAction(action) {
+  return KURO_MARKET_COMPANY_PUBLIC_WRITE_ACTIONS.has(String(action || ""));
+}
+
 function queueKuroMarketPublicSnapshot(ctx, env) {
   const task = publishKuroMarketPublicSnapshot(env).catch(error => {
     console.error("KURO MARKET Turso public snapshot publish failed", String(error?.message || error).slice(0, 180));
@@ -6010,8 +6019,17 @@ export default {
 
     if (url.pathname === "/api/kuro-market/company") {
       try {
+        // The company endpoint also handles reads and employee-management actions.
+        // Parse the cloned request while the handler consumes the original body so
+        // only successful writes that alter the public market snapshot publish it.
+        const companyBodyPromise = request.method === "POST"
+          ? request.clone().json().catch(() => null)
+          : Promise.resolve(null);
         const response = await handleKuroMarketRequest(request, env);
-        if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
+        const companyBody = await companyBodyPromise;
+        const publicStateChanged = response.headers.get("X-Kuro-Market-Public-Changed") === "1" ||
+          (request.method === "POST" && isKuroMarketCompanyPublicWriteAction(companyBody?.action));
+        if (response.ok && publicStateChanged) queueKuroMarketPublicSnapshot(ctx, env);
         return response;
       } catch (error) {
         console.error("KURO Market company API failed", error?.message || error);
