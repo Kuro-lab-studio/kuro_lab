@@ -14,6 +14,9 @@ KURO Lab（KURO Lab / クロラボ）は、オリジナルのWebサービスや�
   https://kurogame.cc.cd/
 
 
+- **KUROLAB STATUS** — サービス・インフラの稼働状況と障害情報  
+  https://kurolab.cc.cd/status/
+
 ## サイト情報
 
 - 開発者プロフィール： https://kurolab.cc.cd/developer/
