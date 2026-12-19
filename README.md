@@ -12,6 +12,8 @@ KUROLAB（KURO Lab／クロラボ）は、オリジナルのWebサービスや�
   https://kurolab.cc.cd/tools/
 - **KURO GAMES** — インストール不要で遊べる無料ブラウザゲームの一覧  
   https://kurogame.cc.cd/
+- **KURO MARKET** — 企業情報・株式市場・商品ショップを備えたマーケットサービス  
+  https://kurolab.cc.cd/market/
 
 
 - **KUROLAB STATUS** — サービス・インフラの稼働状況と障害情報  
