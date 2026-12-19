@@ -28,6 +28,7 @@ import { handleKuroD1Studio, handleKuroD1GameSettings, normalizeKuroGameSettings
 import { handleKuroD1GameActivity } from "./kuro-game-activity-d1.js";
 import { SevensD1Error, runKuroD1SevensGameAction, ensureKuroD1SevensMatchRoom } from "./kuro-sevens-game-d1.js";
 import { readKuroD1SevensLeaderboard } from "./kuro-sevens-leaderboard-d1.js";
+import { handleKuroStatusRequest, runKuroStatusMonitor } from "./status-monitor.js";
 
 const KURO_MARKET_COMPANY_PUBLIC_WRITE_ACTIONS = new Set([
   "found", "rename_symbol", "payroll_extra", "payroll_run", "earnings_register",
@@ -5732,6 +5733,10 @@ function applyKuroDevelopmentCredit(html, requestPath = "") {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/status/")) {
+      const statusResponse = await handleKuroStatusRequest(request, env);
+      if (statusResponse) return statusResponse;
+    }
     if (url.hostname === "admin.kurolab.cc.cd" &&
         (url.pathname === "/" || url.pathname === "/index.html")) {
       return new Response(null, {
@@ -6702,6 +6707,11 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
+        try {
+          await runKuroStatusMonitor(env, Number(controller?.scheduledTime) || Date.now());
+        } catch (statusMonitorError) {
+          console.error("[KUROLAB STATUS] scheduled monitor failed", String(statusMonitorError?.message || statusMonitorError).slice(0, 180));
+        }
         // One-shot operator bootstrap. The trigger is a secret binding managed only
         // from the Cloudflare account. It prepares a schema-only empty Turso database,
         // verifies it, and activates it; it never copies or deletes legacy D1 rows.
