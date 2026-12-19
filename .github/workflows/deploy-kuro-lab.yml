@@ -30,20 +30,22 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Detect content-only changes
+      - name: Detect content-only changes since the last successful full test
         id: scope
         shell: bash
         env:
-          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" != "push" ]]; then
             echo "content_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          base="$BEFORE_SHA"
-          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            base="$(git rev-parse HEAD^)"
+          base="$(gh run list --workflow test.yml --branch main --status success --json headSha --limit 1 --jq '.[0].headSha // empty')"
+          if [[ -z "$base" ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "No locally available successful full-test commit; require the full test suite."
+            echo "content_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           mapfile -t changed < <(git diff --name-only "$base" "$GITHUB_SHA")
           content_only=true
@@ -59,7 +61,7 @@ jobs:
             esac
           done
           echo "content_only=$content_only" >> "$GITHUB_OUTPUT"
-          echo "Content-only deployment: $content_only"
+          echo "Content-only since last successful full test ($base): $content_only"
           printf '%s\\n' "${changed[@]}"
 
   test:
