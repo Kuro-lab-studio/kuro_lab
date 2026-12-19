@@ -625,7 +625,7 @@
 </form><div class="hint">この画面は管理者専用です。一般アカウントではアクセスできません。</div>
 </section>
 <div id="appView" hidden>
-<header class="top"><div class="wrap" style="display:flex;align-items:center;justify-content:space-between"><div class="brand"><img class="mark" src="/assets/brand/logo/kurolab_icon_toumei_160.png?v=20261121logosfix" width="38" height="38" alt="KURO Lab"><div>KURO Lab<small>ADMIN CONSOLE</small></div></div><div class="top-right"><span id="account"></span><a class="btn" href="/admin-center/">管理ハブ</a><a class="btn" href="/admin-center/status.html">稼働状況管理</a><a class="btn" href="/admin/security.html">Security Monitor</a><a class="btn" href="/game-studio/projects.html">KuroGames Studio</a><a class="btn" href="/admin/migration.html">D1移行診断</a><select class="product-select" id="productSelect" aria-label="管理対象"><option value="lab">KURO Lab</option><option value="sns">KURO SNS</option><option value="ops">運営管理（共通・全体）</option></select><button class="btn" id="notifyButton">通知を許可</button><button class="btn" id="logoutButton">ログアウト</button></div></div></header>
+<header class="top"><div class="wrap" style="display:flex;align-items:center;justify-content:space-between"><div class="brand"><img class="mark" src="/assets/brand/logo/kurolab_icon_toumei_160.png?v=20261121logosfix" width="38" height="38" alt="KURO Lab"><div>KURO Lab<small>ADMIN CONSOLE</small></div></div><div class="top-right"><span id="account"></span><a class="btn" href="/admin-center/">管理ハブ</a><a class="btn" href="/admin/security.html">Security Monitor</a><a class="btn" href="/game-studio/projects.html">KuroGames Studio</a><a class="btn" href="/admin/migration.html">D1移行診断</a><select class="product-select" id="productSelect" aria-label="管理対象"><option value="lab">KURO Lab</option><option value="sns">KURO SNS</option><option value="ops">運営管理（共通・全体）</option></select><button class="btn" id="notifyButton">通知を許可</button><button class="btn" id="logoutButton">ログアウト</button></div></div></header>
 <main id="labAdminSection" class="wrap main">
 <div class="eyebrow">Workspace / Requests</div>
 <div class="heading"><div><h1>リクエストBOX</h1><p>利用者から届いたリクエストを確認・管理します。</p></div><div class="statusline" id="connection">接続中…</div></div>
@@ -659,6 +659,7 @@
    <button data-ops-tab="realtime"><b>02</b><span>リアルタイム監視</span></button>
    <button data-ops-tab="logs"><b>03</b><span>ログセンター</span></button>
    <button data-ops-tab="analytics"><b>04</b><span>利用・アクセス分析</span></button>
+   <button data-ops-tab="status"><b>17</b><span>サービス稼働状況</span></button>
   </div>
   <div class="ops-nav-group" data-nav-group="accounts"><div class="ops-nav-group-toggle"><span>03 / ユーザー・アカウント</span></div>
    <button data-ops-tab="users"><b>05</b><span>ユーザー管理</span></button>
@@ -1391,6 +1392,15 @@
    <div class="toolbar"><div><strong>ユーザー別エラーログ</strong><div class="sns-muted">対象ユーザーのUUIDを入力。直近30日・最大100件。</div></div></div>
    <form id="opsUserErrorsForm" class="ops-form ops-error-search"><input id="opsErrorUserId" placeholder="ユーザーID（UUID）" required><button class="btn primary">エラーを検索</button></form>
    <div class="list" id="opsUserErrors"><div class="empty">ユーザーIDを入力して検索してください。</div></div>
+  </section>
+ </div>
+ <div id="opsStatusView" hidden>
+  <div class="ops-overview-head">
+   <div><strong>KUROLAB サービス稼働状況</strong><div class="sns-muted">KUROLAB・KURO SNS・KURO GAMES・KURO MARKETおよび関連基盤の監視と障害情報を管理します。</div></div>
+   <a class="btn" href="/status/" target="_blank" rel="noopener">公開ステータスページ</a>
+  </div>
+  <section class="panel" style="overflow:hidden;padding:0">
+   <iframe id="opsStatusFrame" src="/admin-center/status.html?embed=1" title="KUROLAB サービス稼働状況管理" loading="lazy" referrerpolicy="same-origin" style="display:block;width:100%;height:1500px;min-height:1100px;border:0;background:var(--panel)"></iframe>
   </section>
  </div>
 </main>
@@ -2773,10 +2783,10 @@ async function deactivateOpsStoreItem(itemId,button){
 
 function setOpsView(view){
  opsView=view;
- const shellNames={overview:"overview",users:"accounts.users",audit:"moderation.audit",reports:"moderation.reports","suspension-appeals":"accounts.suspension_appeals","ip-bans":"moderation.ip_bans",announcements:"content.announcements","game-banners":"content.kurogames_home_banners",messages:"content.broadcast",ai:"kurogames.ai_brain",flags:"config.feature_flags",coins:"economy.kuro_coin",levels:"kurogames.levels",store:"kurogames.store",analytics:"analytics.usage",realtime:"system.realtime",logs:"system.logs"}
+ const shellNames={overview:"overview",users:"accounts.users",audit:"moderation.audit",reports:"moderation.reports","suspension-appeals":"accounts.suspension_appeals","ip-bans":"moderation.ip_bans",announcements:"content.announcements","game-banners":"content.kurogames_home_banners",messages:"content.broadcast",ai:"kurogames.ai_brain",flags:"config.feature_flags",coins:"economy.kuro_coin",levels:"kurogames.levels",store:"kurogames.store",analytics:"analytics.usage",realtime:"system.realtime",logs:"system.logs",status:"system.status"}
  const shellName=$("#opsShellName");if(shellName)shellName.textContent=shellNames[view]||view;
  const shellClock=$("#opsShellClock");if(shellClock)shellClock.textContent="LOCAL "+new Date().toLocaleTimeString("ja-JP");
- ["overview","users","audit","reports","suspension-appeals","ip-bans","announcements","game-banners","messages","ai","flags","coins","levels","store","analytics","realtime","logs"].forEach(name=>{
+ ["overview","users","audit","reports","suspension-appeals","ip-bans","announcements","game-banners","messages","ai","flags","coins","levels","store","analytics","realtime","logs","status"].forEach(name=>{
   const target=$("#ops"+name.charAt(0).toUpperCase()+name.slice(1)+"View");
   if(target)target.hidden=name!==view;
   const button=$("#opsTabs [data-ops-tab='"+name+"']");
@@ -4623,6 +4633,7 @@ const OPS_TAB_INFO=[
  {id:"realtime",label:"リアルタイム監視",group:"監視・分析",keywords:"オンライン 接続 状態 監視"},
  {id:"logs",label:"ログセンター",group:"監視・分析",keywords:"ログ エラー 通信 記録"},
  {id:"analytics",label:"利用・アクセス分析",group:"監視・分析",keywords:"分析 DAU MAU アクセス 統計"},
+ {id:"status",label:"サービス稼働状況",group:"監視・分析",keywords:"ステータス 稼働状況 障害 メンテナンス 監視 サービス"},
  {id:"reports",label:"通報・審査",group:"SNS・モデレーション",keywords:"通報 報告 審査 投稿"},
  {id:"suspension-appeals",label:"一時停止の問い合わせ",group:"ユーザー・アカウント",keywords:"停止 異議申し立て 問い合わせ"},
  {id:"ip-bans",label:"IP BAN管理",group:"SNS・モデレーション",keywords:"IP BAN ブロック 制限"},
