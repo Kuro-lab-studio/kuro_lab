@@ -344,7 +344,7 @@ async function readIncidents(db) {
 
 export async function verifyKuroStatusAdmin(request) {
   const authorization = request.headers.get("authorization") || "";
-  if (!/^Bearer\\s+\\S{1,8192}$/i.test(authorization)) return null;
+  if (!/^Bearer\s+\S{1,8192}$/i.test(authorization)) return null;
   const headers = new Headers({
     "Authorization": authorization,
     "Accept": "application/json",
@@ -429,7 +429,7 @@ async function handleAdminRequest(request, env, db, url) {
     return responseJson({ ok: true, id });
   }
 
-  const match = url.pathname.match(/^\\/api\\/status\\/admin\\/incidents\\/([a-f0-9-]{36})$/i);
+  const match = url.pathname.match(/^\/api\/status\/admin\/incidents\/([a-f0-9-]{36})$/i);
   if (match && request.method === "PATCH") {
     const body = await parseJson(request);
     const existing = await db.prepare(
