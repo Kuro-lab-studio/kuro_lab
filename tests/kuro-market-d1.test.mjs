@@ -234,7 +234,7 @@ function sellerAccount(userId, { cash, shares, orderQuantity, price, orderId }) 
 }
 
 test("legacy companies receive a permanent identity number once and retain it on later reads", async () => {
-  const db = fakeDb({ legacyIdentityState: true });
+  const db = fakeDb({ legacyIdentityState: true, state: { ...STATE, corp: { KRTC: { cash: 1000, treasury: 0, auth: 1000000, log: [] } } } });
   await withAuthFetch(async () => {
     const first = await handleKuroMarketRequest(
       request("/api/kuro-market/state"),
