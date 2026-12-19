@@ -2080,7 +2080,7 @@ async function loadOpsUsersEquippedCosmetics(users,requestId){
  const batches=[];for(let i=0;i<missing.length;i+=100)batches.push(missing.slice(i,i+100));
  const results=await Promise.all(batches.map(async batch=>{
   const ids=batch.map(user=>user.id);
-  const response=await fetch("https://api.kurogame.cc.cd/api/kuro-economy/public-cosmetics?userIds="+encodeURIComponent(ids.join(",")),{method:"GET",cache:"default",headers:{accept:"application/json"}});
+  const response=await fetch("/api/kurogame-public/public-cosmetics?userIds="+encodeURIComponent(ids.join(",")),{method:"GET",cache:"default",headers:{accept:"application/json"}});
   const payload=await response.json().catch(()=>({}));
   if(!response.ok||!payload||!payload.users)throw new Error(payload?.error||"装備アイコンを取得できませんでした。");
   return payload.users;
@@ -2453,7 +2453,7 @@ function renderOpsCoinAdjustHistory(rows){
   return '<tr><td>'+esc(row.created_at?date(row.created_at):"—")+'</td><td>'+esc(labels[row.transaction_type]||row.transaction_type||"取引")+'</td><td>'+esc(row.description||"—")+'</td><td style="font-weight:850;color:'+(amount>=0?"#46c69a":"#ef7777")+'">'+signed+' P</td><td>'+coinFormat(row.balance_after)+' P</td></tr>';
  }).join("")+'</tbody></table>';
 }
-function opsAvatarImageUrl(value){try{const url=new URL(String(value||""),location.origin),publicPrefix="/storage/v1/object/public/";let storagePath="";if(url.origin==="https://cprvpphlfpmiegjiutjn.supabase.co"&&url.pathname.startsWith(publicPrefix))storagePath=url.pathname+url.search;else{const proxyPrefix="/api/supabase-proxy/storage/v1/object/public/",proxyIndex=url.pathname.indexOf(proxyPrefix);if(proxyIndex>=0)storagePath=url.pathname.slice(proxyIndex+"/api/supabase-proxy".length)+url.search;else if(url.pathname.startsWith(publicPrefix))storagePath=url.pathname+url.search;}if(storagePath.startsWith(publicPrefix))return "https://api.kurogame.cc.cd/api/kuro-storage-relay?resource="+encodeURIComponent(storagePath);return url.href;}catch(_){return "";}}
+function opsAvatarImageUrl(value){try{const url=new URL(String(value||""),location.origin),publicPrefix="/storage/v1/object/public/";let storagePath="";if(url.origin==="https://cprvpphlfpmiegjiutjn.supabase.co"&&url.pathname.startsWith(publicPrefix))storagePath=url.pathname+url.search;else{const proxyPrefix="/api/supabase-proxy/storage/v1/object/public/",proxyIndex=url.pathname.indexOf(proxyPrefix);if(proxyIndex>=0)storagePath=url.pathname.slice(proxyIndex+"/api/supabase-proxy".length)+url.search;else if(url.pathname.startsWith(publicPrefix))storagePath=url.pathname+url.search;}if(storagePath.startsWith(publicPrefix))return "/api/kurogame-public/storage-relay?resource="+encodeURIComponent(storagePath);return url.href;}catch(_){return "";}}
 function opsRenderUserAvatar(host,user){
  if(!host)return;
  const profile=user&&typeof user==="object"?user:{};
@@ -2814,7 +2814,7 @@ async function opsAdminContentInvoke(body){
  if(!accessToken)throw new Error("管理者ログインが必要です。再ログインしてください。");
  let response;
  try{
-  response=await fetch("https://api.kurogame.cc.cd/api/kuro-d1/admin-content",{
+  response=await fetch("/api/kurogame-admin/admin-content",{
    method:"POST",credentials:"same-origin",cache:"no-store",
    headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
    body:JSON.stringify(body)
@@ -2947,7 +2947,7 @@ async function loadOpsReports(){
   if(!accessToken)throw new Error("管理者ログインが必要です。再ログインしてください。");
   const snsQuery=new URLSearchParams({limit:"100"});
   if(status!=="all")snsQuery.set("status",status==="open"?"received":status);
-  const snsPromise=fetch("https://api.kurosns.cc.cd/api/reports?"+snsQuery.toString(),{
+  const snsPromise=fetch("/kurosns-api/api/reports?"+snsQuery.toString(),{
    headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},
    credentials:"omit",cache:"no-store"
   }).then(async response=>{
@@ -2996,7 +2996,7 @@ async function loadOpsReportDetail(key,button){
   const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
   if(!accessToken)throw new Error("管理者ログインが必要です。");
   const id=String(key).slice(4);
-  const response=await fetch("https://api.kurosns.cc.cd/api/reports/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},credentials:"omit",cache:"no-store"});
+  const response=await fetch("/kurosns-api/api/reports/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},credentials:"omit",cache:"no-store"});
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(data.error||"対象内容を取得できませんでした（HTTP "+response.status+"）");
   const target=data.target||{},report=data.report||{};
@@ -3020,7 +3020,7 @@ async function deleteOpsReportContent(key,button){
   const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
   if(!accessToken)throw new Error("管理者ログインが必要です。");
   const id=String(key).slice(4);
-  const response=await fetch("https://api.kurosns.cc.cd/api/reports/"+encodeURIComponent(id)+"/action",{
+  const response=await fetch("/kurosns-api/api/reports/"+encodeURIComponent(id)+"/action",{
    method:"POST",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
    body:JSON.stringify({action:"delete_content",resolutionNote:note}),credentials:"omit"
   });
@@ -3037,7 +3037,7 @@ async function saveOpsReport(id,button){
   if(String(id).startsWith("sns:")){
    const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
    if(!accessToken)throw new Error("管理者ログインが必要です。");
-   const response=await fetch("https://api.kurosns.cc.cd/api/reports/"+encodeURIComponent(String(id).slice(4)),{
+   const response=await fetch("/kurosns-api/api/reports/"+encodeURIComponent(String(id).slice(4)),{
     method:"PATCH",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
     body:JSON.stringify({status,resolutionNote:note}),credentials:"omit"
    });
@@ -3357,7 +3357,7 @@ function renderOpsAiSettings(){
 async function loadOpsAiSettings(accessToken){
  const status=$("#opsAiSettingsStatus");
  status.textContent="設定を取得しています…";
- const response=await fetch("/api/kuro-d1/ai-admin-settings",{
+ const response=await fetch("/api/kurogame-admin/ai-admin-settings",{
   method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"
  });
  const data=await response.json().catch(()=>({}));
@@ -3376,7 +3376,7 @@ async function loadOpsAiSettingsAudit(accessToken){
  try{
   if(!accessToken){const session=await db.auth.getSession();if(session.error)throw session.error;accessToken=session.data?.session?.access_token;}
   if(!accessToken)throw new Error("管理者セッションを確認できません。");
-  const response=await fetch("/api/kuro-d1/ai-admin-settings?view=audit",{method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"});
+  const response=await fetch("/api/kurogame-admin/ai-admin-settings?view=audit",{method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"});
   const data=await response.json().catch(()=>({}));
   if(!response.ok||data?.error)throw new Error(data?.error||"AI設定履歴を取得できません。");
   const rows=Array.isArray(data.audit)?data.audit:[];
@@ -3422,7 +3422,7 @@ async function saveOpsAiSettings(){
  };
  button.disabled=true;status.textContent="保存中…";
  try{
-  const response=await fetch("/api/kuro-d1/ai-admin-settings",{
+  const response=await fetch("/api/kurogame-admin/ai-admin-settings",{
    method:"PUT",credentials:"same-origin",cache:"no-store",
    headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
    body:JSON.stringify({settings})
@@ -3519,7 +3519,7 @@ async function saveOpsAiReleaseProfile(profileType, options={}) {
   options.accessToken=session.data?.session?.access_token;
  }
  if(!options.accessToken)throw new Error("管理者セッションを確認できません。");
- const response=await fetch("/api/kuro-d1/ai-admin-release",{
+ const response=await fetch("/api/kurogame-admin/ai-admin-release",{
   method:"POST",credentials:"same-origin",cache:"no-store",
   headers:{Authorization:"Bearer "+options.accessToken,"Content-Type":"application/json",Accept:"application/json"},
   body:JSON.stringify({action:"save_profile",...profile})
@@ -3535,7 +3535,7 @@ async function loadOpsAiReleaseJobs(accessToken){
  try{
   if(!accessToken){const session=await db.auth.getSession();if(session.error)throw session.error;accessToken=session.data?.session?.access_token;}
   if(!accessToken)throw new Error("管理者セッションを確認できません。");
-  const response=await fetch("/api/kuro-d1/ai-admin-release",{method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"});
+  const response=await fetch("/api/kurogame-admin/ai-admin-release",{method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"});
   const data=await response.json().catch(()=>({}));
   if(!response.ok||data?.error)throw new Error(data?.error||"AI放出ジョブを取得できません。");
   applyOpsAiReleaseProfiles(data.profiles);
@@ -3628,7 +3628,7 @@ async function loadOpsAiReleaseMatches(accessToken){
  try{
   if(!accessToken){const session=await db.auth.getSession();if(session.error)throw session.error;accessToken=session.data?.session?.access_token;}
   if(!accessToken)throw new Error("管理者セッションを確認できません。");
-  const response=await fetch("/api/kuro-d1/ai-admin-release?view=matches",{method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"});
+  const response=await fetch("/api/kurogame-admin/ai-admin-release?view=matches",{method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"});
   const data=await response.json().catch(()=>({}));
   if(!response.ok||data?.error)throw new Error(data?.error||"AI試合状態を取得できません。");
   const matches=Array.isArray(data.matches)?data.matches:[];
@@ -3659,7 +3659,7 @@ async function clearOpsAiCompletedMatches(){
  const accessToken=session.data?.session?.access_token;if(!accessToken)throw new Error("管理者セッションを確認できません。");
  button.disabled=true;status.textContent="終了済みの試合を整理しています…";
  try{
-  const response=await fetch("/api/kuro-d1/ai-admin-release",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({action:"clear_completed_matches"})});
+  const response=await fetch("/api/kurogame-admin/ai-admin-release",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({action:"clear_completed_matches"})});
   const data=await response.json().catch(()=>({}));
   if(!response.ok||data?.error)throw new Error(data?.error||"終了済み試合を削除できませんでした。");
   status.textContent=String(data.deleted||0)+"件の終了済み試合を削除しました。ランキング・戦績は保持されています。";
@@ -3681,7 +3681,7 @@ async function createOpsAiRelease(profileType){
  try{
   await saveOpsAiReleaseProfile(profileType,{accessToken,silent:true});
   const current=readOpsAiReleaseProfile(profileType);
-  const response=await fetch("/api/kuro-d1/ai-admin-release",{
+  const response=await fetch("/api/kurogame-admin/ai-admin-release",{
    method:"POST",credentials:"same-origin",cache:"no-store",
    headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},
    body:JSON.stringify({action:"create",...current})
@@ -3699,7 +3699,7 @@ async function opsAiReleaseAction(action,jobId,button){
  const accessToken=session.data?.session?.access_token;if(!accessToken)throw new Error("管理者セッションを確認できません。");
  button.disabled=true;
  try{
-  const response=await fetch("/api/kuro-d1/ai-admin-release",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({action,jobId})});
+  const response=await fetch("/api/kurogame-admin/ai-admin-release",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({action,jobId})});
   const data=await response.json().catch(()=>({}));if(!response.ok||data?.error)throw new Error(data?.error||"AI放出ジョブを更新できません。");
   await loadOpsAiReleaseJobs(accessToken);
  }finally{button.disabled=false;}
@@ -3923,7 +3923,7 @@ async function loadOpsAiMonitor(accessToken) {
    accessToken=session.data?.session?.access_token;
   }
   if(!accessToken)throw new Error("管理者セッションを確認できません。");
-  const response=await fetch("/api/kuro-d1/ai-admin-monitor?range="+encodeURIComponent(opsAiMonitorRange),{
+  const response=await fetch("/api/kurogame-admin/ai-admin-monitor?range="+encodeURIComponent(opsAiMonitorRange),{
    method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"
   });
   const data=await response.json().catch(()=>({}));
@@ -3949,7 +3949,7 @@ async function loadOpsAi(){
   if(sessionError)throw sessionError;
   const accessToken=sessionData?.session?.access_token;
   if(!accessToken)throw new Error("管理者セッションを確認できません。再ログインしてください。");
-  const response=await fetch("/api/kuro-d1/ai-admin-status",{
+  const response=await fetch("/api/kurogame-admin/ai-admin-status",{
    method:"GET",headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},cache:"no-store"
   });
   const data=await response.json().catch(()=>({}));
