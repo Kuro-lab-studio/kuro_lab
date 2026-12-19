@@ -292,7 +292,7 @@ Deno.serve(async (req: Request) => {
     if ((ADMIN_ROLE_LEVEL[callerRole.role] || 0) < ADMIN_ROLE_LEVEL[requiredRole]) {
       return reply({ error: "この操作に必要な管理階級がありません。", required_role: requiredRole, current_role: callerRole.role }, 403, origin);
     }
-    if (action === "check_admin_access") {
+    if (action === "check_admin_access" || action === "check_admin_content_access") {
       return reply({ isAdmin: true, userId: callerId, role: callerRole.role, source: "supabase" }, 200, origin);
     }
 
