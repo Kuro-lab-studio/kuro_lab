@@ -2007,6 +2007,9 @@ function mergeCompanyScopedState(submitted, current, symbol) {
   }
   const submittedCorp = { ...submitted.corp[symbol] };
   const currentCorp = current.corp?.[symbol] || {};
+  // The immutable company identity is server-owned. Ignore stale or missing IDs
+  // from old browser state and always preserve the ID already attached to this company.
+  if (currentCorp.companyId) submittedCorp.companyId = currentCorp.companyId;
   // Cash and treasury shares are ledger-controlled. Never accept balances supplied
   // by the company console; only verified trade, shop, dividend and buyback APIs
   // may change them.
