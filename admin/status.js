@@ -61,12 +61,7 @@
     if (!response.ok || !data) throw new Error(data?.error || "管理APIの処理に失敗しました。");
     return data;
   }
-  async function publicApi(url) {
-    const response = await fetch(url, { credentials: "same-origin", cache: "no-store", headers: { "Accept": "application/json" } });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data) throw new Error(data?.error || "稼働状況を取得できませんでした。");
-    return data;
-  }
+
   function renderSummary(data) {
     const components = data.components || [];
     const active = components.filter(item => !["unconfigured"].includes(item.status));
@@ -146,8 +141,8 @@
     $("#reload").disabled = true;
     try {
       const values = await Promise.all([
-        publicApi("/api/status/summary"),
-        publicApi("/api/status/incidents"),
+        adminApi("/api/status/admin/summary", { method: "GET" }),
+        adminApi("/api/status/admin/incidents", { method: "GET" }),
         adminApi("/api/status/admin/audit", { method: "GET" })
       ]);
       renderSummary(values[0]);

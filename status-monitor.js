@@ -72,6 +72,37 @@ export const KURO_STATUS_COMPONENTS = [
   { id: "cloudinary-provider", name: "Cloudinary 共通基盤", group: "外部インフラ", kind: "statuspage", url: "https://status.cloudinary.com/api/v2/status.json", description: "Cloudinary全体の公開ステータス。個別アカウントの配信計測ではありません。" }
 ];
 
+ // 公開ステータスに掲載するのは利用者が直接使うサービスだけ。
+ // DB・外部プロバイダー・内部処理・通信経路は管理側の監視にのみ残す。
+export const KURO_STATUS_PUBLIC_COMPONENT_IDS = Object.freeze([
+  "portal", "sns", "games", "market", "chat"
+]);
+const KURO_STATUS_PUBLIC_COMPONENT_ID_SET = new Set(KURO_STATUS_PUBLIC_COMPONENT_IDS);
+const KURO_STATUS_PUBLIC_DESCRIPTIONS = Object.freeze({
+  portal: "KUROLAB公式サイトへのアクセス状況",
+  sns: "KURO SNSへのアクセス状況",
+  games: "KURO GAMESへのアクセス状況",
+  market: "KURO MARKETへのアクセス状況",
+  chat: "KURO Chatへのアクセス状況"
+});
+
+export function isKuroStatusComponentPublic(componentId) {
+  return KURO_STATUS_PUBLIC_COMPONENT_ID_SET.has(String(componentId || ""));
+}
+
+export function filterPublicKuroStatusIncidents(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(row =>
+    row && (row.component_id == null || row.component_id === "" ||
+      isKuroStatusComponentPublic(row.component_id))
+  );
+}
+
+export function filterPublicKuroStatusHistory(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(row =>
+    row && isKuroStatusComponentPublic(row.component_id)
+  );
+}
+
 const COMPONENT_BY_ID = new Map(KURO_STATUS_COMPONENTS.map(component => [component.id, component]));
 const jsonHeaders = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 let schemaReady = false;
@@ -298,7 +329,7 @@ export async function runKuroStatusMonitor(env, scheduledTime = Date.now()) {
   return { checked: probes.length, completed_at: completedAt };
 }
 
-async function readSummary(db) {
+async function readSummary(db, { publicOnly = false } = {}) {
   const [stateResult, metaResult, uptimeResult] = await Promise.all([
     db.prepare("SELECT * FROM kuro_status_component_state ORDER BY component_id").all(),
     db.prepare("SELECT last_started_at,last_completed_at,last_error FROM kuro_status_monitor_meta WHERE id=1").first(),
@@ -315,31 +346,54 @@ async function readSummary(db) {
   const states = new Map(rowsOf(stateResult).map(row => [row.component_id, row]));
   const uptime = new Map(rowsOf(uptimeResult).map(row => [row.component_id, row]));
   const meta = metaResult || {};
-  const overall = summarizeKuroStatus([...states.values()], meta.last_completed_at);
-  const components = KURO_STATUS_COMPONENTS.map(component => {
+  const catalog = publicOnly
+    ? KURO_STATUS_COMPONENTS.filter(component => isKuroStatusComponentPublic(component.id))
+    : KURO_STATUS_COMPONENTS;
+
+  const components = catalog.map(component => {
     const state = states.get(component.id) || {};
     const stats = uptime.get(component.id) || {};
     const total = Number(stats.total_checks) || 0;
     const available = Number(stats.available_checks) || 0;
-    return {
-      ...component,
+    const publicPresentation = publicOnly ? {
+      id: component.id,
+      name: component.name,
+      group: "サービス",
+      description: KURO_STATUS_PUBLIC_DESCRIPTIONS[component.id] || "サービスの稼働状況"
+    } : component;
+    const item = {
+      ...publicPresentation,
       status: state.status || "unknown",
       last_checked_at: state.last_checked_at || null,
       last_success_at: state.last_success_at || null,
       last_latency_ms: state.last_latency_ms == null ? null : Number(state.last_latency_ms),
-      last_error: state.last_error || null,
       uptime_24h: total ? Math.round((available / total) * 10000) / 100 : null,
       average_latency_ms: stats.average_latency_ms == null ? null : Math.round(Number(stats.average_latency_ms))
     };
+    // 内部の詳細エラーや監視設定値は公開レスポンスに含めない。
+    if (!publicOnly) item.last_error = state.last_error || null;
+    return item;
   });
-  return { overall, monitoring: { ...overall, last_started_at: meta.last_started_at || null, last_error: meta.last_error || null }, components };
+
+  // 公開ページの全体状態は、公開対象サービスだけを使って算出する。
+  const overall = summarizeKuroStatus(
+    components.map(component => ({ status: component.status })),
+    meta.last_completed_at
+  );
+  const monitoring = {
+    ...overall,
+    last_started_at: meta.last_started_at || null
+  };
+  if (!publicOnly) monitoring.last_error = meta.last_error || null;
+  return { overall, monitoring, components };
 }
 
-async function readIncidents(db) {
+async function readIncidents(db, { publicOnly = false } = {}) {
   const result = await db.prepare(
     "SELECT id,component_id,service_name,title,message,severity,status,source,started_at,updated_at,resolved_at FROM kuro_status_incidents ORDER BY started_at DESC LIMIT 50"
   ).all();
-  return rowsOf(result);
+  const incidents = rowsOf(result);
+  return publicOnly ? filterPublicKuroStatusIncidents(incidents) : incidents;
 }
 
 export async function verifyKuroStatusAdmin(request) {
@@ -399,6 +453,14 @@ async function readAdminAudit(db) {
 async function handleAdminRequest(request, env, db, url) {
   const admin = await verifyKuroStatusAdmin(request);
   if (!admin) return responseJson({ error: "KUROADMINの管理者権限が必要です。再ログインして権限を確認してください。" }, 403);
+
+  if (url.pathname === "/api/status/admin/summary" && request.method === "GET") {
+    return responseJson(await readSummary(db));
+  }
+
+  if (url.pathname === "/api/status/admin/incidents" && request.method === "GET") {
+    return responseJson({ incidents: await readIncidents(db) });
+  }
 
   if (url.pathname === "/api/status/admin/audit" && request.method === "GET") {
     return responseJson({ items: await readAdminAudit(db) });
@@ -480,10 +542,10 @@ export async function handleKuroStatusRequest(request, env) {
     if (!db?.prepare) return responseJson({ error: "Status storage is unavailable", code: "STATUS_STORAGE_UNAVAILABLE" }, 503);
     await ensureStatusSchema(db);
     if (url.pathname === "/api/status/summary" && request.method === "GET") {
-      return responseJson(await readSummary(db));
+      return responseJson(await readSummary(db, { publicOnly: true }));
     }
     if (url.pathname === "/api/status/incidents" && request.method === "GET") {
-      return responseJson({ incidents: await readIncidents(db) });
+      return responseJson({ incidents: await readIncidents(db, { publicOnly: true }) });
     }
     if (url.pathname === "/api/status/history" && request.method === "GET") {
       const range = url.searchParams.get("range") === "7d" ? "7d" : "24h";
@@ -501,9 +563,9 @@ export async function handleKuroStatusRequest(request, env) {
          GROUP BY component_id,bucket
          ORDER BY bucket ASC`
       ).bind(since).all();
-      return responseJson({ range, items: rowsOf(result) });
+      return responseJson({ range, items: filterPublicKuroStatusHistory(rowsOf(result)) });
     }
-    if (url.pathname === "/api/status/admin/audit" || url.pathname === "/api/status/admin/incidents" || /^\/api\/status\/admin\/incidents\//.test(url.pathname)) {
+    if (url.pathname === "/api/status/admin/summary" || url.pathname === "/api/status/admin/audit" || url.pathname === "/api/status/admin/incidents" || /^\/api\/status\/admin\/incidents\//.test(url.pathname)) {
       return await handleAdminRequest(request, env, db, url);
     }
     return responseJson({ error: "Not found" }, 404);

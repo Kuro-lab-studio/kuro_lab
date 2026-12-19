@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f5f7fb">
-  <meta name="description" content="KUROLABが提供するサービス、データベース、外部インフラの稼働状況と障害情報を確認できます。">
+  <meta name="description" content="KUROLABが提供する各サービスの稼働状況と障害・メンテナンス情報を確認できます。">
   <title>稼働状況 | KUROLAB STATUS</title>
   <link rel="icon" href="/assets/brand/logo/kurolab_icon_maru_48.png">
-  <link rel="stylesheet" href="/status/status.css?v=20261219-status1">
-  <script defer src="/status/status.js?v=20261219-status1"></script>
+  <link rel="stylesheet" href="/status/status.css?v=20261219-public-services">
+  <script defer src="/status/status.js?v=20261219-public-services"></script>
 </head>
 <body>
   <div class="status-shell">
@@ -31,7 +31,7 @@
         <div class="hero-row">
           <div>
             <h1>KUROLAB 稼働状況</h1>
-            <p>サービス・サーバー基盤・データベースの状態をお知らせします。</p>
+            <p>KUROLABが提供する各サービスの稼働状況をお知らせします。</p>
           </div>
           <div id="overall-status" class="overall-pill status-unknown" role="status" aria-live="polite">
             <span class="status-dot"></span><span>確認中</span>
@@ -53,7 +53,7 @@
 
       <section class="section">
         <div class="section-heading">
-          <div><div class="eyebrow">COMPONENT STATUS</div><h2>サービス・システム別の状況</h2></div>
+          <div><div class="eyebrow">SERVICE STATUS</div><h2>提供サービスの状況</h2></div>
           <span id="component-count" class="muted-label">監視対象を確認中</span>
         </div>
         <div id="components" class="component-groups">
@@ -76,33 +76,6 @@
           <span><i class="legend-outage"></i>障害</span>
           <span><i class="legend-unknown"></i>データなし</span>
         </div>
-      </section>
-
-      <section class="section">
-        <div class="section-heading"><div><div class="eyebrow">INFRASTRUCTURE</div><h2>サーバー・インフラ情報</h2></div></div>
-        <div class="infra-grid">
-          <article class="infra-card">
-            <div class="infra-icon">⌁</div><h3>応答速度</h3>
-            <p>各サイト・データベースへの監視リクエストの応答時間を記録します。</p>
-            <strong>実測値をサービス別に表示</strong>
-          </article>
-          <article class="infra-card">
-            <div class="infra-icon">▤</div><h3>データベース</h3>
-            <p>D1および現在有効なマーケットデータベースへ読み取り専用の接続確認を行います。</p>
-            <strong>SELECT 1 による接続確認</strong>
-          </article>
-          <article class="infra-card">
-            <div class="infra-icon">◫</div><h3>CPU・メモリ・ディスク</h3>
-            <p>KUROLAB本体はCloudflare Workersのサーバーレス構成です。一般的な仮想サーバーのCPU使用率・RAM・ディスク残量は、この構成から直接取得できません。</p>
-            <strong>ホスト単位の値は非対応</strong>
-          </article>
-          <article class="infra-card">
-            <div class="infra-icon">◉</div><h3>外部インフラ</h3>
-            <p>Cloudflare・Supabase・Cloudinaryは、各社が公開している共通ステータスを参照します。</p>
-            <strong>個別契約・アカウントの内部値ではありません</strong>
-          </article>
-        </div>
-        <p class="infra-note">表示される稼働率はこのページの監視チェックに基づく参考値です。サービスの全機能やユーザーごとの利用可否を保証するものではありません。</p>
       </section>
 
       <section class="section">
