@@ -2575,6 +2575,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     });
     return json({
       ok: true, oldSymbol: renamed.oldSymbol, newSymbol: renamed.newSymbol,
+      updatedAccounts: renamed.updatedAccounts,
       ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1"
     }, 200, origin);
   }
