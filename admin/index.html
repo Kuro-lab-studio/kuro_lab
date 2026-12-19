@@ -8,6 +8,7 @@
 <title>KURO Lab Admin</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/security/kuro-security-gate.js?v=20261128gate3"></script>
+<script defer src="/admin/status.js?v=20261219-statusnative1"></script>
 <style>
 :root{color-scheme:dark;--bg:#0b1220;--panel:#111c2d;--panel2:#172438;--line:#26364d;--text:#edf4ff;--muted:#8ea2bd;--blue:#48a9e8;--green:#46c69a;--amber:#e7b65c;--red:#ef7777}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% -10%,#183252 0,transparent 42%),var(--bg);color:var(--text);font:15px/1.6 Inter,"Noto Sans JP",system-ui,sans-serif;min-height:100vh}button,input,select{font:inherit}button{cursor:pointer}.wrap{width:min(1180px,calc(100% - 36px));margin:auto}.top{height:76px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.02em}.mark{width:38px;height:38px;border-radius:0;background:transparent;display:block;object-fit:contain;flex:0 0 38px}.brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.18em}.top-right{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:13px}.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:10px;padding:9px 13px}.btn.primary{background:var(--blue);color:#061321;border-color:transparent;font-weight:750}.btn:disabled{opacity:.55;cursor:wait}.main{padding:34px 0 70px}.eyebrow{color:var(--blue);font-size:11px;font-weight:800;letter-spacing:.17em;text-transform:uppercase}.heading{display:flex;justify-content:space-between;align-items:end;gap:18px;margin:7px 0 24px}.heading h1{margin:0;font-size:clamp(25px,4vw,34px);letter-spacing:-.04em}.heading p{margin:5px 0 0;color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}.stat,.panel{background:linear-gradient(145deg,rgba(23,36,56,.96),rgba(15,26,42,.96));border:1px solid var(--line);border-radius:16px}.stat{padding:17px 19px}.stat span{color:var(--muted);font-size:12px}.stat strong{display:block;font-size:29px;margin-top:4px;font-variant-numeric:tabular-nums}.toolbar{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}.filters{display:flex;gap:8px;flex-wrap:wrap}.filters button{border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--muted);padding:7px 11px}.filters button.active{background:#1c3b59;border-color:#2e6c9c;color:#dff3ff}.search{background:#0b1524;border:1px solid var(--line);border-radius:9px;color:var(--text);padding:9px 12px;min-width:min(260px,100%);outline:none}.list{display:grid;gap:10px;padding:14px}.item{background:rgba(7,15,27,.45);border:1px solid var(--line);border-radius:13px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px}.meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;color:var(--muted);font-size:12px}.pill{border-radius:999px;padding:3px 9px;font-size:11px;font-weight:750}.pending{background:#4b3a1c;color:#f3d28d}.reviewing{background:#173d5b;color:#9bd9ff}.done{background:#164638;color:#9ce5c8}.message{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0;font-size:14px}.actions{display:flex;align-items:center;gap:8px}.actions select{background:#0b1524;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px}.empty,.error{padding:34px;text-align:center;color:var(--muted)}.error{color:#ffaaaa}.login{width:min(430px,calc(100% - 32px));margin:10vh auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:28px;box-shadow:0 24px 80px #0005}.login h1{margin:5px 0 4px}.login p{color:var(--muted);margin:0 0 22px}.field{display:grid;gap:7px;margin:14px 0}.field label{font-size:12px;color:var(--muted)}.field input{width:100%;background:#0b1524;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;outline:none}.login .btn{width:100%;margin-top:8px;padding:12px}.hint{font-size:12px;color:var(--muted);margin-top:14px}.statusline{font-size:12px;color:var(--muted)}.mode-select{background:#0b1524;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px 10px;max-width:230px}[hidden]{display:none!important}@media(max-width:680px){.wrap{width:min(100% - 24px,1180px)}.stats{gap:8px}.stat{padding:12px}.stat strong{font-size:24px}.heading{align-items:start;flex-direction:column}.item{grid-template-columns:1fr;gap:12px}.actions{justify-content:space-between}.top-right #account{display:none}.toolbar{align-items:stretch}.search{width:100%}}
@@ -1122,6 +1123,61 @@
 #opsAiView [data-ai-section][hidden]{display:none!important}
 @media(max-width:900px){#opsAiView .ops-ai-lab-grid{grid-template-columns:1fr}#opsAiView .ops-ai-agent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){#opsAiView .ops-ai-agent-grid{grid-template-columns:1fr}#opsAiView .ops-ai-nav button{flex:1 1 42%;}}
+
+/* Integrated service status manager */
+#opsStatusView .ops-status-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#opsStatusView .summary{display:grid;grid-template-columns:1.3fr repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+#opsStatusView .metric{min-width:0;padding:13px 15px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(145deg,rgba(23,36,56,.96),rgba(15,26,42,.96))}
+#opsStatusView .metric span{display:block;color:var(--muted);font-size:11px;font-weight:750}
+#opsStatusView .metric strong{display:block;margin-top:3px;font-size:22px;font-variant-numeric:tabular-nums}
+#opsStatusView .metric.overall strong{font-size:18px}
+#opsStatusView .section{margin:12px 0;padding:16px;border:1px solid var(--line);border-radius:13px;background:linear-gradient(145deg,rgba(23,36,56,.96),rgba(15,26,42,.96))}
+#opsStatusView .section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+#opsStatusView .section h2{margin:0;font-size:14px}
+#opsStatusView .muted{color:var(--muted);font-size:11px}
+#opsStatusView .component-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+#opsStatusView .component{min-width:0;padding:12px;border:1px solid var(--line);border-radius:11px;background:rgba(7,15,27,.4)}
+#opsStatusView .component-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+#opsStatusView .component strong{font-size:12px}
+#opsStatusView .component p{margin:6px 0 0;color:var(--muted);font-size:11px;line-height:1.65;overflow-wrap:anywhere}
+#opsStatusView .status-pill{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid #42516b;border-radius:99px;background:#1a2638;color:#c4d2e8;font-size:10px;font-weight:850;white-space:nowrap}
+#opsStatusView .status-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:#91a0b7}
+#opsStatusView .status-pill.operational{border-color:#285b4e;background:#112a25;color:#8ee7c8}
+#opsStatusView .status-pill.operational:before{background:var(--green)}
+#opsStatusView .status-pill.degraded{border-color:#6a542d;background:#302613;color:#f3d18b}
+#opsStatusView .status-pill.degraded:before{background:var(--amber)}
+#opsStatusView .status-pill.outage{border-color:#703b48;background:#321922;color:#ffadb6}
+#opsStatusView .status-pill.outage:before{background:var(--red)}
+#opsStatusView .status-pill.unknown,#opsStatusView .status-pill.unconfigured{color:#a4b1c6}
+#opsStatusView .grid-two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(280px,.85fr);gap:12px}
+#opsStatusView .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#opsStatusView .field{display:grid;gap:6px;min-width:0}
+#opsStatusView .field.full{grid-column:1/-1}
+#opsStatusView .field label{color:var(--muted);font-size:11px;font-weight:750}
+#opsStatusView .field input,#opsStatusView .field select,#opsStatusView .field textarea,#opsStatusView .edit-form input,#opsStatusView .edit-form select,#opsStatusView .edit-form textarea{width:100%;min-width:0;padding:9px 10px;border:1px solid #35435d;border-radius:9px;outline:none;background:#0a1220;color:var(--text);font-size:12px}
+#opsStatusView .field textarea,#opsStatusView .edit-form textarea{min-height:82px;resize:vertical}
+#opsStatusView .field input:focus,#opsStatusView .field select:focus,#opsStatusView .field textarea:focus,#opsStatusView .edit-form input:focus,#opsStatusView .edit-form select:focus,#opsStatusView .edit-form textarea:focus{border-color:#579bd0;box-shadow:0 0 0 3px #579bd022}
+#opsStatusView .form-actions{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#opsStatusView .result{font-size:11px;color:var(--muted)}
+#opsStatusView .result.error{color:#ffaaaa}
+#opsStatusView .result.ok{color:#7be0b7}
+#opsStatusView .incident-list{display:grid;gap:9px}
+#opsStatusView .incident{min-width:0;padding:13px;border:1px solid var(--line);border-radius:11px;background:rgba(7,15,27,.4)}
+#opsStatusView .incident-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+#opsStatusView .incident-top strong{font-size:12px;overflow-wrap:anywhere}
+#opsStatusView .incident-meta{margin:6px 0 10px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+#opsStatusView .edit-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#opsStatusView .edit-form .wide{grid-column:1/-1}
+#opsStatusView .edit-actions{display:flex;justify-content:flex-end;gap:8px;grid-column:1/-1}
+#opsStatusView .audit-list{display:grid;gap:8px}
+#opsStatusView .audit-row{padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:rgba(7,15,27,.4)}
+#opsStatusView .audit-row strong{font-size:11px}
+#opsStatusView .audit-row p{margin:4px 0 0;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+#opsStatusView .empty{padding:20px;border:1px dashed #3a4860;border-radius:10px;color:var(--muted);font-size:11px;text-align:center}
+#opsStatusView .auth-error{margin:12px 0;padding:13px;border:1px solid #71404b;border-radius:11px;background:#281820;color:#ffb2ba;font-size:12px}
+@media(max-width:900px){#opsStatusView .component-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#opsStatusView .grid-two{grid-template-columns:1fr}}
+@media(max-width:620px){#opsStatusView .summary{grid-template-columns:repeat(2,minmax(0,1fr))}#opsStatusView .metric{padding:10px}#opsStatusView .metric strong{font-size:19px}#opsStatusView .component-grid{grid-template-columns:1fr}#opsStatusView .section{padding:12px}#opsStatusView .form-grid,#opsStatusView .edit-form{grid-template-columns:1fr}#opsStatusView .field.full,#opsStatusView .form-actions,#opsStatusView .edit-form .wide,#opsStatusView .edit-actions{grid-column:1}}
+
 </style>
 <div id="opsAiView" hidden>
   <div class="ops-overview-head">
@@ -1396,12 +1452,43 @@
  </div>
  <div id="opsStatusView" hidden>
   <div class="ops-overview-head">
-   <div><strong>KUROLAB サービス稼働状況</strong><div class="sns-muted">KUROLAB・KURO SNS・KURO GAMES・KURO MARKETおよび関連基盤の監視と障害情報を管理します。</div></div>
-   <a class="btn" href="/status/" target="_blank" rel="noopener">公開ステータスページ</a>
+   <div><strong>KUROLAB サービス稼働状況</strong><div class="sns-muted">サービス・データベース・外部基盤の監視、障害・メンテナンスの公開、変更履歴を管理します。</div></div>
+   <div class="ops-status-tools"><a class="btn" href="/status/" target="_blank" rel="noopener">公開ステータスページ ↗</a><button id="reload" class="btn" type="button">状態を更新</button></div>
   </div>
-  <section class="panel" style="overflow:hidden;padding:0">
-   <iframe id="opsStatusFrame" src="/admin-center/status.html?embed=1" title="KUROLAB サービス稼働状況管理" loading="lazy" referrerpolicy="same-origin" style="display:block;width:100%;height:1500px;min-height:1100px;border:0;background:var(--panel)"></iframe>
-  </section>
+  <div id="auth-error" class="auth-error" hidden role="alert"></div>
+  <div id="dashboard" hidden>
+   <section class="summary" aria-label="稼働状況の概要">
+    <div class="metric overall"><span>全体ステータス</span><strong id="overall-status">確認中</strong></div>
+    <div class="metric"><span>監視対象</span><strong id="component-count">—</strong></div>
+    <div class="metric"><span>稼働中</span><strong id="healthy-count">—</strong></div>
+    <div class="metric"><span>要確認</span><strong id="attention-count">—</strong></div>
+   </section>
+   <section class="section">
+    <div class="section-head"><div><h2>サービス・インフラ監視</h2><div id="monitor-updated" class="muted">監視データを読み込んでいます…</div></div></div>
+    <div id="component-grid" class="component-grid"><div class="empty">読み込み中…</div></div>
+   </section>
+   <div class="grid-two">
+    <section class="section">
+     <div class="section-head"><div><h2>障害・メンテナンスを登録</h2><div class="muted">登録内容は公開ステータスページに反映されます。</div></div></div>
+     <form id="incident-form" class="form-grid">
+      <div class="field"><label for="incident-component">対象サービス</label><select id="incident-component"><option value="">KUROLAB 全体</option><option value="portal">KUROLAB 公式サイト</option><option value="sns">KURO SNS</option><option value="games">KURO GAMES</option><option value="market">KURO MARKET</option><option value="chat">KURO Chat</option><option value="app-db">共通アプリデータベース</option><option value="admin-db">管理データベース</option><option value="store-db">ストアデータベース</option><option value="market-db">マーケット稼働データベース</option><option value="cloudflare-provider">Cloudflare</option><option value="supabase-provider">Supabase</option><option value="cloudinary-provider">Cloudinary</option></select></div>
+      <div class="field"><label for="incident-severity">重要度</label><select id="incident-severity"><option value="warning">警告</option><option value="critical">重大な障害</option><option value="maintenance">メンテナンス</option><option value="info">お知らせ</option></select></div>
+      <div class="field"><label for="incident-status">進捗状況</label><select id="incident-status"><option value="investigating">調査中</option><option value="monitoring">監視中・メンテナンス中</option></select></div>
+      <div class="field"><label for="incident-title">タイトル</label><input id="incident-title" maxlength="120" required placeholder="例：一部機能の応答遅延"></div>
+      <div class="field full"><label for="incident-message">詳細・利用者への案内</label><textarea id="incident-message" maxlength="2000" required placeholder="発生している事象、影響範囲、対応状況など"></textarea></div>
+      <div class="form-actions"><button class="btn primary" id="incident-submit" type="submit">公開する</button><span class="result" id="form-result" role="status"></span></div>
+     </form>
+    </section>
+    <section class="section">
+     <div class="section-head"><div><h2>管理操作履歴</h2><div class="muted">登録・編集した管理者と変更日時を記録します。</div></div></div>
+     <div id="audit-list" class="audit-list"><div class="empty">読み込み中…</div></div>
+    </section>
+   </div>
+   <section class="section">
+    <div class="section-head"><div><h2>障害・メンテナンス一覧</h2><div class="muted">対象サービス・重要度・詳細・進捗を編集できます。</div></div></div>
+    <div id="incident-list" class="incident-list"><div class="empty">読み込み中…</div></div>
+   </section>
+  </div>
  </div>
 </main>
 
@@ -1525,6 +1612,7 @@ async function cloudflareFetch(input,init={}){
  return new Response([204,205,304].includes(status)?null:responseBody,{status,headers:result.headers||{}});
 }
 const db=window.supabase.createClient(SUPABASE_URL,PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},global:{fetch:cloudflareFetch}});
+window.KuroAdminDB=db;
 
 const PRODUCT_KEY="kuro-admin-product";
 // A direct product query takes priority. Opening /admin/ without a query always
@@ -1535,7 +1623,7 @@ const productSelect=$("#productSelect");
 function syncProductSelector(){if(productSelect)productSelect.value=activeProduct;}
 
 let rows=[],filter="all",channel=null,seen=new Set(),firstLoad=true;
-let opsUsers=[],opsAuditLogs=[],opsAnnouncements=[],opsMessages=[],opsFlags=[],opsView='overview',editingAnnouncementId=null,opsUsersPage=1,opsUsersTotal=null,opsCanManageAdmins=false,opsCurrentRole=null,opsUsersCosmeticsRequestId=0;
+let opsUsers=[],opsAuditLogs=[],opsAnnouncements=[],opsMessages=[],opsFlags=[],opsView=(new URLSearchParams(location.search).get('view')==='status'?'status':'overview'),editingAnnouncementId=null,opsUsersPage=1,opsUsersTotal=null,opsCanManageAdmins=false,opsCurrentRole=null,opsUsersCosmeticsRequestId=0;
 let opsUserDetailId=null,opsUserDetailData=null;
 let opsLogEntries=[],opsLogPaused=false,opsLogFilter="all",opsLogSeenKeys=new Set();
 let snsProfiles=[],snsPosts=[],snsReplies=[],snsChatMessages=[],snsTab="posts",snsUserFilterId=null,refreshTimer=null;
@@ -2808,6 +2896,7 @@ function setOpsView(view){
  if(view==="store")loadOpsStoreItems();
  if(view==="analytics")loadOpsAnalytics();
  if(view==="logs")loadOpsLogs(true);
+ if(view==="status"&&window.KuroAdminStatus)window.KuroAdminStatus.load();
 }
 const opsReadTtl=new Map([["get_admin_overview",300000],["get_usage_analytics",300000],["get_realtime_monitor",60000],["get_user_economy_detail",120000],["get_coin_user_detail",120000],["list_users",300000]]);
 function opsClone(value){try{return structuredClone(value);}catch(_){return value;}}

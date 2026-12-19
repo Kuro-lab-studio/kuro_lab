@@ -179,14 +179,14 @@ main{padding:32px 0 60px}
       <a class="quick-link tool-link" data-tool-id="admin-ops" href="/admin/?product=ops">◈ 共通・全体の運営管理 ↗</a>
       <a class="quick-link tool-link" data-tool-id="admin-sns" href="/admin/?product=sns">◎ KURO SNS管理 ↗</a>
       <a class="quick-link tool-link" data-tool-id="admin-lab" href="/admin/?product=lab">⌂ KURO Lab管理 ↗</a>
-      <a class="quick-link tool-link" data-tool-id="status-dashboard" href="/admin-center/status.html">◉ 稼働状況管理 ↗</a>
+      <a class="quick-link tool-link" data-tool-id="status-dashboard" href="/admin/?product=ops&view=status">◉ 稼働状況管理 ↗</a>
      </div>
     </article>
 
     <article class="tool-card admin featured" data-group="admin" data-feature="status" data-search="稼働状況 status monitoring uptime incident 障害 メンテナンス サービス SNS GAMES MARKET Chat Cloudflare Supabase Cloudinary D1 Turso">
      <div class="card-top"><div class="tool-icon" aria-hidden="true">◉</div><div class="card-title"><div class="card-kicker">SERVICE HEALTH / INCIDENT CONTROL</div><h3>KUROLAB 稼働状況管理</h3></div><button class="favorite-btn" type="button" data-favorite="status-dashboard" aria-label="稼働状況管理をお気に入りに登録">☆</button></div>
      <div class="card-title"><p>KUROLAB・KURO SNS・KURO GAMES・KURO MARKETと、データベース・外部基盤の稼働状況、障害、メンテナンス、操作履歴を一元管理します。</p></div>
-     <div class="card-footer"><a class="launch tool-link" data-tool-id="status-dashboard" href="/admin-center/status.html">稼働状況管理を開く <span>↗</span></a><span class="card-meta">STATUS OPERATIONS</span></div>
+     <div class="card-footer"><a class="launch tool-link" data-tool-id="status-dashboard" href="/admin/?product=ops&view=status">稼働状況管理を開く <span>↗</span></a><span class="card-meta">STATUS OPERATIONS</span></div>
     </article>
 
     <article class="tool-card" data-group="market" data-search="経済 market KCO コイン ポイント 為替 株式 企業 市場 取引 残高">
@@ -268,7 +268,7 @@ const FAVORITES_KEY="kuro-admin-center-favorites-v1";
 const RECENT_KEY="kuro-admin-center-recent-v1";
 const toolInfo={
  admin:{name:"KURO Admin",url:"/admin/?product=ops",icon:"◈",group:"admin"},
- "status-dashboard":{name:"KUROLAB 稼働状況管理",url:"/admin-center/status.html",icon:"◉",group:"admin"},
+ "status-dashboard":{name:"KUROLAB 稼働状況管理",url:"/admin/?product=ops&view=status",icon:"◉",group:"admin"},
  "admin-ops":{name:"KURO Admin 運営管理",url:"/admin/?product=ops",icon:"◈",group:"admin"},
  "admin-sns":{name:"KURO SNS 運営管理",url:"/admin/?product=sns",icon:"◎",group:"admin"},
  "admin-lab":{name:"KURO Lab 管理",url:"/admin/?product=lab",icon:"⌂",group:"admin"},
@@ -319,7 +319,7 @@ async function checkAdmin(user){
 async function enter(user){
  try{await window.KuroSecurityGate.verify(db,"center");await checkAdmin(user);
   const returnTo=new URLSearchParams(location.search).get("returnTo");
-  if(["/market/admin.html","/admin-center/status.html"].includes(returnTo)){location.replace(returnTo);return;}
+  if(["/market/admin.html","/admin/?product=ops&view=status"].includes(returnTo)){location.replace(returnTo);return;}
   showApp(user);}
  catch(error){
   // 管理センターの認証失敗で、KURO Lab / Games / SNS の他タブ・他端末まで
