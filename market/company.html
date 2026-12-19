@@ -176,7 +176,7 @@ function rd(){return S?JSON.parse(JSON.stringify(S)):null}
 function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.corp[sym];
  if(!k)k=s.corp[sym]={info:{legal:c.n+' 株式会社',ceo:'',founded:'',hq:'',biz:'',emp:0,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:0,fin:[],ir:[],log:[]};
  k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.site.iconImageUrl=String(k.site.iconImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
-let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1;
+let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1,companySaveQueue=Promise.resolve();
 let myEmploymentBySymbol=new Map();
 let companyWorkData={viewerUserId:'',employees:[],invites:[],payroll:[]},companyWorkSearchResults=[],companyWorkQuery='';
 const authed=()=>window.companyAdminVerified===true&&window.companySessionVerified===true&&window.companySessionSymbol===SYM&&sessionStorage.getItem(SKO)==='1'&&!!S&&S.cos.some(c=>c.s===SYM);
@@ -203,18 +203,23 @@ function marketStatePayload(s,symbol){
  return{cos:[company],corp:{[symbol]:corp}};
 }
 async function save(s,a){
- const t=new Date().toLocaleString('ja-JP'),k=ens(s,SYM);
- if(k){k.log.unshift({t,a});k.log=k.log.slice(0,200)}
- try{
-  const result=await window.kuroMarketCompanyApi('POST',{
-   action:'save',symbol:SYM,state:marketStatePayload(s,SYM),
-   configVersion:marketSharedVersion,message:a
-  });
-  marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
-  const account=S?{cash:S.cash,hold:S.hold,wal:S.wal,ord:S.ord,hist:S.hist,fxh:S.fxh}:{};
-  S={...(result.state||{}),...account};
-  return true;
- }catch(error){toast(error?.message||'会社データをサーバーへ保存できませんでした',1);return false}
+ const perform=async()=>{
+  const t=new Date().toLocaleString('ja-JP'),k=ens(s,SYM);
+  if(k){k.log.unshift({t,a});k.log=k.log.slice(0,200)}
+  try{
+   const result=await window.kuroMarketCompanyApi('POST',{
+    action:'save',symbol:SYM,state:marketStatePayload(s,SYM),
+    configVersion:marketSharedVersion,message:a
+   });
+   marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
+   const account=S?{cash:S.cash,hold:S.hold,wal:S.wal,ord:S.ord,hist:S.hist,fxh:S.fxh}:{};
+   S={...(result.state||{}),...account};
+   return true;
+  }catch(error){toast(error?.message||'会社データをサーバーへ保存できませんでした',1);return false}
+ };
+ const pending=companySaveQueue.then(perform,perform);
+ companySaveQueue=pending.then(()=>undefined,()=>undefined);
+ return await pending;
 }
 function addLog(a){
  if(!S||!SYM||!authed())return;
