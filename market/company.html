@@ -1371,7 +1371,7 @@ window.KuroCompanyAdminBridge={getState:()=>S,setState:value=>{S=value},getSymbo
    ...(method==="POST"?{body:JSON.stringify({...payload,symbol,companySessionToken:companyToken})}:{})
   });
   const result=await response.json().catch(()=>null);
-  if(!response.ok)throw new Error(result?.error||(method==="POST"?"会社データを保存できませんでした。":"会社データを読み込めませんでした。"));
+  if(!response.ok)throw new Error(result?.error||(method==="POST"?`会社データの保存に失敗しました（HTTP ${response.status}）。`:`会社データの読み込みに失敗しました（HTTP ${response.status}）。`));
   return result;
  };
  window.loadPublicMarketState=async function(){
