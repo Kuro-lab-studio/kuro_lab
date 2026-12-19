@@ -1765,6 +1765,60 @@ function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new 
     previousShares, issuedShares, primaryAvailableShares
   };
 }
+function cancelUnpurchasedCompanyShareIssue(state, symbol, quantity, timestamp = new Date().toLocaleString("ja-JP")) {
+  const company = state.cos.find(item => item.s === symbol);
+  const corp = state.corp?.[symbol];
+  const q = Math.floor(Number(quantity));
+  if (!company || !corp || typeof corp !== "object" || Array.isArray(corp)) {
+    throw Object.assign(new Error("会社情報が見つかりません。"), { status: 404 });
+  }
+  if (!Number.isSafeInteger(q) || q < 1 || q > 1e15) {
+    throw Object.assign(new Error("取消株数は1株以上の整数で入力してください。"), { status: 400 });
+  }
+  const lots = normalizePrimaryIssueLots(corp, company, symbol);
+  const available = Math.max(0, Math.floor(Number(corp.primaryAvailableShares) || 0));
+  const previousShares = Math.max(0, Math.floor(Number(company.sh) || 0));
+  if (available > previousShares || q > available) {
+    throw Object.assign(new Error("取消できる未購入の新株が不足しています。株主が購入済みの株式や流通株式は取り消せません。"), { status: 400 });
+  }
+
+  // Cancel the newest unsold issue lots first; preserve remaining lots and prices.
+  let remaining = q;
+  const cancelledLots = [];
+  for (let index = lots.length - 1; index >= 0 && remaining > 0; index--) {
+    const lot = lots[index];
+    const cancelled = Math.min(remaining, Math.max(0, Math.floor(Number(lot.quantity) || 0)));
+    if (!(cancelled > 0)) continue;
+    lot.quantity -= cancelled;
+    remaining -= cancelled;
+    cancelledLots.push({ id: lot.id, quantity: cancelled, price: Number(lot.price) });
+  }
+  if (remaining !== 0) {
+    throw Object.assign(new Error("新株募集ロットと未購入株式数が一致しません。再読み込みしてからやり直してください。"), { status: 409 });
+  }
+
+  corp.primaryIssueLots = lots.filter(lot => lot.quantity > 0);
+  corp.primaryAvailableShares = corp.primaryIssueLots.reduce((sum, lot) => sum + lot.quantity, 0);
+  company.sh = previousShares - q;
+  corp.log = Array.isArray(corp.log) ? corp.log : [];
+  corp.log.unshift({
+    t: timestamp,
+    a: "未購入の新株を取消：" + q.toLocaleString("ja-JP") + "株（発行済株式数 " +
+      previousShares.toLocaleString("ja-JP") + "株 → " + company.sh.toLocaleString("ja-JP") + "株）"
+  });
+  corp.log = corp.log.slice(0, 200);
+  const news = Array.isArray(state.news) ? state.news : (state.news = []);
+  news.unshift(["本日", company.n + "（" + symbol + "）が未購入の新株 " +
+    q.toLocaleString("ja-JP") + " 株を取り消し。発行済株式数は " +
+    company.sh.toLocaleString("ja-JP") + " 株になりました。"]);
+  state.news = news.slice(0, 20);
+  return {
+    quantity: q, cancelledQuantity: q, previousShares, remainingShares: company.sh,
+    previousPrimaryAvailableShares: available,
+    primaryAvailableShares: corp.primaryAvailableShares,
+    cancelledLots
+  };
+}
 async function ensureCompanyEarningsLedgerSchema(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS market_company_operating_ledger (
     id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, source TEXT NOT NULL,
@@ -3054,6 +3108,25 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     });
     return json({
       ok: true, retired: quantity,
+      ...sharedStateForClient(await getSharedRow(db)),
+      source: "cloudflare-d1"
+    }, 200, origin);
+  }
+  if (body.action === "cancel_primary_issue") {
+    const cancellation = cancelUnpurchasedCompanyShareIssue(current, symbol, body.quantity);
+    const now = new Date().toISOString();
+    const update = await db.prepare(
+      "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+    ).bind(JSON.stringify(current), now, auth.user.id,
+      Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)).run();
+    if (Number(update?.meta?.changes || 0) !== 1) {
+      throw Object.assign(new Error("新株取消中に会社データが更新されました。最新情報を読み込んでやり直してください。"), { status: 409 });
+    }
+    await adminAudit(db, auth.user.id, "company_primary_issue_cancelled", null, {
+      symbol, ...cancellation
+    });
+    return json({
+      ok: true, cancellation,
       ...sharedStateForClient(await getSharedRow(db)),
       source: "cloudflare-d1"
     }, 200, origin);

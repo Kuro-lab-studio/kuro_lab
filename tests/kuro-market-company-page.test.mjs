@@ -459,6 +459,15 @@ test("company share issue form calls the atomic market API", () => {
   assert.match(source, /会社への入金は購入成立時に反映/);
 });
 
+test("company console exposes an API-backed cancellation form for unsold new shares", () => {
+  assert.ok(html.includes("未購入の新株を取り消す"));
+  assert.ok(html.includes('id="pi_cancel_q"'));
+  const source = functionSource(html, "cancelPrimaryIssue", "buyback");
+  assert.match(source, /action:'cancel_primary_issue'/);
+  assert.match(source, /primaryAvailableShares/);
+  assert.match(worker, /body\.action === "cancel_primary_issue"/);
+});
+
 test("ordinary company saves do not scan every shareholder account", () => {
   const start = worker.indexOf('if (body.action === "save") {');
   const end = worker.indexOf('if (body.action === "split") {', start + 1);
@@ -841,7 +850,7 @@ test("company API republishes the Turso public snapshot only for successful publ
 
   for (const action of [
     "found", "rename_symbol", "payroll_extra", "payroll_run", "earnings_register",
-    "buyback", "treasury_sale", "retire", "issue", "save", "split", "dividend"
+    "buyback", "treasury_sale", "retire", "issue", "cancel_primary_issue", "save", "split", "dividend"
   ]) {
     assert.equal(sandbox.isKuroMarketCompanyPublicWriteAction(action), true, action);
   }

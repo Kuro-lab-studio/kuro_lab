@@ -311,6 +311,86 @@ test("company ticker rename preserves user shares, open orders, chart history, a
   assert.ok(db.calls.some(call => call.method === "batch"), "symbol and account references commit in one transaction");
 });
 
+test("company can cancel only unsold primary issue shares and preserve all other share balances", async () => {
+  const companySessionToken = "kuro-company-session-token-for-primary-cancel-test-0001";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const now = new Date().toISOString();
+  const holder = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+    holdings_json: JSON.stringify({ KRTC: { q: 200, a: 10 } }),
+    wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+    version: 1, created_at: now, updated_at: now
+  };
+  const state = structuredClone(STATE);
+  state.cos[0].sh = 1000;
+  state.corp = { KRTC: {
+    cash: 900, treasury: 20, auth: 5000,
+    primaryAvailableShares: 60, secondaryAvailableShares: 720,
+    primaryIssuePrice: 12,
+    primaryIssueLots: [
+      { id: "older-lot", quantity: 30, price: 10, createdAt: "2026-12-01" },
+      { id: "newer-lot", quantity: 30, price: 12, createdAt: "2026-12-02" }
+    ],
+    log: []
+  } };
+  const db = fakeDb({ state, accounts: [holder], companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "cancel_primary_issue", symbol: "KRTC", quantity: 40, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.cancellation.cancelledQuantity, 40);
+    assert.equal(result.cancellation.previousShares, 1000);
+    assert.equal(result.cancellation.remainingShares, 960);
+    assert.equal(result.cancellation.previousPrimaryAvailableShares, 60);
+    assert.equal(result.cancellation.primaryAvailableShares, 20);
+  });
+  const saved = JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json);
+  assert.equal(saved.cos[0].sh, 960);
+  assert.equal(saved.corp.KRTC.primaryAvailableShares, 20);
+  assert.deepEqual(saved.corp.KRTC.primaryIssueLots, [
+    { id: "older-lot", quantity: 20, price: 10, createdAt: "2026-12-01" }
+  ], "newest unsold issue lot is cancelled first");
+  assert.equal(saved.corp.KRTC.secondaryAvailableShares, 720);
+  assert.equal(saved.corp.KRTC.treasury, 20);
+  assert.equal(saved.corp.KRTC.cash, 900);
+  assert.match(saved.corp.KRTC.log[0].a, /未購入の新株を取消/);
+  assert.match(saved.news[0][1], /未購入の新株 40 株を取り消し/);
+  assert.deepEqual(JSON.parse(holder.holdings_json), { KRTC: { q: 200, a: 10 } });
+  assert.ok(db.calls.some(call =>
+    call.sql?.includes("INSERT INTO market_admin_audit") &&
+    call.values?.[2] === "company_primary_issue_cancelled"
+  ), "the cancellation is recorded in the server audit log");
+});
+
+test("company cannot cancel primary shares that have already been purchased", async () => {
+  const companySessionToken = "kuro-company-session-token-for-primary-cancel-test-0002";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const state = structuredClone(STATE);
+  state.cos[0].sh = 1000;
+  state.corp = { KRTC: {
+    cash: 900, treasury: 20, auth: 5000,
+    primaryAvailableShares: 60, secondaryAvailableShares: 720,
+    primaryIssuePrice: 12,
+    primaryIssueLots: [{ id: "only-lot", quantity: 60, price: 12 }],
+    log: []
+  } };
+  const db = fakeDb({ state, companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "cancel_primary_issue", symbol: "KRTC", quantity: 61, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 400);
+    assert.match(result.error, /未購入の新株/);
+  });
+  const saved = JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json);
+  assert.equal(saved.cos[0].sh, 1000);
+  assert.equal(saved.corp.KRTC.primaryAvailableShares, 60);
+  assert.equal(db.calls.some(call => /UPDATE market_shared_state SET state_json=/.test(call.sql || "")), false);
+});
+
 test("company buyback API executes real seller orders, caps fills by company cash, and updates both sides atomically", async () => {
   const companySessionToken = "kuro-company-session-token-for-buyback-test-0001";
   const companySessionHash = await companySessionHashFor(companySessionToken);
