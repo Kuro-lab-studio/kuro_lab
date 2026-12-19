@@ -70,7 +70,7 @@ function validateHref(value) {
 
 async function requireAdminContentRole(request, actor) {
   const authorization = request.headers.get("Authorization") || "";
-  if (!/^Bearer\s+\\S{1,8192}$/i.test(authorization)) {
+  if (!/^Bearer\s+\S{1,8192}$/i.test(authorization)) {
     fail(401, "ログイン状態を確認できません。再ログインしてください。");
   }
   let response;
