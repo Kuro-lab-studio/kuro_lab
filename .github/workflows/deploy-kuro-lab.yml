@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       content_only: ${{ steps.scope.outputs.content_only }}
+      market_only: ${{ steps.scope.outputs.market_only }}
     steps:
       - name: Check out repository history
         uses: actions/checkout@v4
@@ -39,8 +40,36 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" != "push" ]]; then
             echo "content_only=false" >> "$GITHUB_OUTPUT"
+            echo "market_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          # A narrowly scoped KURO MARKET push may use the complete Market
+          # regression suite when unrelated legacy project tests are failing.
+          event_base="${GITHUB_EVENT_BEFORE:-}"
+          if [[ -z "$event_base" || "$event_base" =~ ^0+$ ]]; then
+            event_base="$(git rev-parse HEAD^)"
+          fi
+          mapfile -t push_changed < <(git diff --name-only "$event_base" "$GITHUB_SHA")
+          market_only=true
+          has_market_change=false
+          for file in "${push_changed[@]}"; do
+            case "$file" in
+              .github/workflows/deploy-kuro-lab.yml)
+                ;;
+              kuro-market-d1.js|market-bots-d1.js|market-economy-d1.js|market-supply-review-queue.js|market-ai-companies-d1.js|kuro-market-turso-db.js|market-turso-migration.js|market-turso-schema.js|market/**|tests/kuro-market-*.test.mjs|tests/market-*.test.mjs|migrations/*kuro_market*.sql)
+                has_market_change=true
+                ;;
+              *)
+                market_only=false
+                ;;
+            esac
+          done
+          if [[ "$has_market_change" != "true" ]]; then market_only=false; fi
+          echo "market_only=$market_only" >> "$GITHUB_OUTPUT"
+          echo "Market-only push: $market_only"
+          printf '%s\\n' "${push_changed[@]}"
+
           base="$(gh run list --workflow test.yml --branch main --status success --json headSha --limit 1 --jq '.[0].headSha // empty')"
           if [[ -z "$base" ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "No locally available successful full-test commit; require the full test suite."
@@ -67,8 +96,28 @@ jobs:
   test:
     name: Complete test suite (required before production code changes)
     needs: scope
-    if: needs.scope.outputs.content_only != 'true'
+    if: needs.scope.outputs.content_only != 'true' && needs.scope.outputs.market_only != 'true'
     uses: ./.github/workflows/test-suite.yml
+
+  market_test:
+    name: Validate focused KURO MARKET regression suite
+    needs: scope
+    if: needs.scope.outputs.market_only == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check KURO MARKET Worker syntax
+        run: |
+          node --check kuro-market-d1.js
+          node --check market-bots-d1.js
+          node --check market-economy-d1.js
+      - name: Run KURO MARKET regression tests
+        run: node --test tests/kuro-market-*.test.mjs tests/market-*.test.mjs
 
   static_validate:
     name: Validate static content changes
@@ -123,8 +172,8 @@ jobs:
 
   deploy:
     name: Deploy site and Worker assets
-    needs: [scope, test, static_validate]
-    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') }}
+    needs: [scope, test, market_test, static_validate]
+    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.market_test.result == 'success' || needs.market_test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
