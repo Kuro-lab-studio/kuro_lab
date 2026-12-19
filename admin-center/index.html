@@ -156,6 +156,7 @@ main{padding:32px 0 60px}
     <nav class="filter-list" aria-label="管理ツールのカテゴリ">
      <button class="filter-btn active" type="button" data-filter="all"><span class="filter-icon">▦</span>すべてのツール</button>
      <button class="filter-btn" type="button" data-filter="admin"><span class="filter-icon">◈</span>運営管理</button>
+     <button class="filter-btn" type="button" data-filter="status"><span class="filter-icon">◉</span>稼働状況管理</button>
      <button class="filter-btn" type="button" data-filter="security"><span class="filter-icon">🛡</span>セキュリティ</button>
      <button class="filter-btn" type="button" data-filter="studio"><span class="filter-icon">⌘</span>制作スタジオ</button>
      <button class="filter-btn" type="button" data-filter="shop"><span class="filter-icon">◇</span>ショップ管理</button>
@@ -178,7 +179,14 @@ main{padding:32px 0 60px}
       <a class="quick-link tool-link" data-tool-id="admin-ops" href="/admin/?product=ops">◈ 共通・全体の運営管理 ↗</a>
       <a class="quick-link tool-link" data-tool-id="admin-sns" href="/admin/?product=sns">◎ KURO SNS管理 ↗</a>
       <a class="quick-link tool-link" data-tool-id="admin-lab" href="/admin/?product=lab">⌂ KURO Lab管理 ↗</a>
+      <a class="quick-link tool-link" data-tool-id="status-dashboard" href="/admin-center/status.html">◉ 稼働状況管理 ↗</a>
      </div>
+    </article>
+
+    <article class="tool-card admin featured" data-group="admin" data-feature="status" data-search="稼働状況 status monitoring uptime incident 障害 メンテナンス サービス SNS GAMES MARKET Chat Cloudflare Supabase Cloudinary D1 Turso">
+     <div class="card-top"><div class="tool-icon" aria-hidden="true">◉</div><div class="card-title"><div class="card-kicker">SERVICE HEALTH / INCIDENT CONTROL</div><h3>KUROLAB 稼働状況管理</h3></div><button class="favorite-btn" type="button" data-favorite="status-dashboard" aria-label="稼働状況管理をお気に入りに登録">☆</button></div>
+     <div class="card-title"><p>KUROLAB・KURO SNS・KURO GAMES・KURO MARKETと、データベース・外部基盤の稼働状況、障害、メンテナンス、操作履歴を一元管理します。</p></div>
+     <div class="card-footer"><a class="launch tool-link" data-tool-id="status-dashboard" href="/admin-center/status.html">稼働状況管理を開く <span>↗</span></a><span class="card-meta">STATUS OPERATIONS</span></div>
     </article>
 
     <article class="tool-card" data-group="market" data-search="経済 market KCO コイン ポイント 為替 株式 企業 市場 取引 残高">
@@ -260,6 +268,7 @@ const FAVORITES_KEY="kuro-admin-center-favorites-v1";
 const RECENT_KEY="kuro-admin-center-recent-v1";
 const toolInfo={
  admin:{name:"KURO Admin",url:"/admin/?product=ops",icon:"◈",group:"admin"},
+ "status-dashboard":{name:"KUROLAB 稼働状況管理",url:"/admin-center/status.html",icon:"◉",group:"admin"},
  "admin-ops":{name:"KURO Admin 運営管理",url:"/admin/?product=ops",icon:"◈",group:"admin"},
  "admin-sns":{name:"KURO SNS 運営管理",url:"/admin/?product=sns",icon:"◎",group:"admin"},
  "admin-lab":{name:"KURO Lab 管理",url:"/admin/?product=lab",icon:"⌂",group:"admin"},
@@ -275,7 +284,7 @@ const cardFavoriteMap={"admin":"admin","studio":"game-studio","shop":"shop-studi
 let activeFilter="all";
 function safeRead(key,fallback){try{const value=JSON.parse(localStorage.getItem(key)||"null");return Array.isArray(value)?value:fallback;}catch(_){return fallback;}}
 function saveArray(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch(_){}}
-let favorites=safeRead(FAVORITES_KEY,[]).filter(x=>["admin","game-studio","shop-studio","security-monitor","market-admin"].includes(x));
+let favorites=safeRead(FAVORITES_KEY,[]).filter(x=>["admin","game-studio","shop-studio","security-monitor","market-admin","status-dashboard"].includes(x));
 let recent=safeRead(RECENT_KEY,[]).filter(x=>typeof x==="string"&&toolInfo[x]);
 function esc(value){return String(value??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 function showLogin(message){
@@ -310,7 +319,7 @@ async function checkAdmin(user){
 async function enter(user){
  try{await window.KuroSecurityGate.verify(db,"center");await checkAdmin(user);
   const returnTo=new URLSearchParams(location.search).get("returnTo");
-  if(returnTo==="/market/admin.html"){location.replace(returnTo);return;}
+  if(["/market/admin.html","/admin-center/status.html"].includes(returnTo)){location.replace(returnTo);return;}
   showApp(user);}
  catch(error){
   // 管理センターの認証失敗で、KURO Lab / Games / SNS の他タブ・他端末まで
@@ -369,10 +378,11 @@ function applyFilter(){
  let visible=0;
  document.querySelectorAll(".tool-card").forEach(card=>{
   const group=card.dataset.group;
-  const favoriteId=cardFavoriteMap[group];
-  const ids=group==="admin"?["admin","admin-ops","admin-sns","admin-lab"]:group==="studio"?["game-projects","game-editor","game-online","game-manual"]:group==="shop"?["shop-studio"]:group==="security"?["security-monitor"]:group==="market"?["market-admin"]:[];
+  const favoriteId=card.querySelector("[data-favorite]")?.dataset.favorite||cardFavoriteMap[group];
+  const ids=group==="admin"?["admin","admin-ops","admin-sns","admin-lab","status-dashboard"]:group==="studio"?["game-projects","game-editor","game-online","game-manual"]:group==="shop"?["shop-studio"]:group==="security"?["security-monitor"]:group==="market"?["market-admin"]:[];
   const matchQuery=!q||(card.innerText+" "+card.dataset.search).toLocaleLowerCase().includes(q);
   let matchFilter=activeFilter==="all"||activeFilter===group;
+  if(activeFilter==="status")matchFilter=card.dataset.feature==="status";
   if(activeFilter==="favorites")matchFilter=favorites.includes(favoriteId);
   if(activeFilter==="recent")matchFilter=recent.some(id=>ids.includes(id));
   const show=matchQuery&&matchFilter;
@@ -383,7 +393,7 @@ function applyFilter(){
   const empty=document.createElement("div");empty.className="no-results";empty.id="noResults";empty.textContent="該当する管理ツールがありません。検索語やカテゴリを変更してください。";
   $("#toolGrid").appendChild(empty);
  }
- const descriptions={all:"利用する管理機能を選択してください。",admin:"ユーザー・サービスの運営管理ツールです。",security:"アクセス異常と管理ツールのセキュリティ履歴を確認します。",studio:"ゲーム制作に関するツールです。",shop:"ショップ商品を管理するツールです。",market:"KURO MARKETの経済・市場管理ツールです。",favorites:"お気に入りに登録した管理ツールです。",recent:"最近開いた管理ツールです。"};
+ const descriptions={all:"利用する管理機能を選択してください。",admin:"ユーザー・サービスの運営管理ツールです。",status:"サービス・データベース・外部基盤の稼働状況と障害対応を管理します。",security:"アクセス異常と管理ツールのセキュリティ履歴を確認します。",studio:"ゲーム制作に関するツールです。",shop:"ショップ商品を管理するツールです。",market:"KURO MARKETの経済・市場管理ツールです。",favorites:"お気に入りに登録した管理ツールです。",recent:"最近開いた管理ツールです。"};
  $("#catalogDescription").textContent=descriptions[activeFilter]||descriptions.all;
 }
 document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListener("click",()=>{
