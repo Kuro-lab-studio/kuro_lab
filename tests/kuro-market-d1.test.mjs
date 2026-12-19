@@ -215,6 +215,49 @@ function sellerAccount(userId, { cash, shares, orderQuantity, price, orderId }) 
   };
 }
 
+test("company ticker rename preserves user shares, open orders, chart history, and moves the company record", async () => {
+  const companySessionToken = "kuro-company-session-token-for-symbol-rename-0001";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const now = new Date().toISOString();
+  const account = {
+    user_id: USER_ID, cash: 2500,
+    holdings_json: JSON.stringify({ KRTC: { q: 12, a: 100 } }),
+    wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "rename-order", side: "sell", sym: "KRTC", q: 3, lp: 120 }]),
+    history_json: JSON.stringify([{ t: now, side: "buy", sym: "KRTC", companySymbol: "KRTC", q: 12, p: 100 }]),
+    fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+  const state = structuredClone(STATE);
+  state.corp = { KRTC: { cash: 1500, treasury: 0, auth: 1000000, info: { ceo: "代表者" }, log: [] } };
+  state.priceHistory = { KRTC: [[Date.now() - 1000, 120, 4]] };
+  state.priceBars = { KRTC: { "1000": [[Date.now() - 1000, 120, 121, 119, 120, 4]] } };
+  const db = fakeDb({ account, state, companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "rename_symbol", symbol: "KRTC", newSymbol: "KLAB", companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.oldSymbol, "KRTC");
+    assert.equal(result.newSymbol, "KLAB");
+    assert.equal(result.updatedAccounts, 1);
+  });
+  const shared = await db.prepare("SELECT id,state_json,version,config_version FROM market_shared_state").first();
+  const saved = JSON.parse(shared.state_json);
+  assert.equal(saved.cos[0].s, "KLAB");
+  assert.equal(saved.corp.KLAB.cash, 1500);
+  assert.equal(saved.corp.KRTC, undefined);
+  assert.ok(saved.priceHistory.KLAB);
+  assert.equal(saved.priceHistory.KRTC, undefined);
+  assert.ok(saved.priceBars.KLAB);
+  const nextAccount = await db.prepare("SELECT * FROM market_user_accounts").first();
+  assert.deepEqual(JSON.parse(nextAccount.holdings_json), { KLAB: { q: 12, a: 100 } });
+  assert.equal(JSON.parse(nextAccount.orders_json)[0].sym, "KLAB");
+  assert.equal(JSON.parse(nextAccount.history_json)[0].sym, "KLAB");
+  assert.equal(JSON.parse(nextAccount.history_json)[0].companySymbol, "KLAB");
+  assert.ok(db.calls.some(call => call.method === "batch"), "symbol and account references commit in one transaction");
+});
+
 test("company buyback API executes real seller orders, caps fills by company cash, and updates both sides atomically", async () => {
   const companySessionToken = "kuro-company-session-token-for-buyback-test-0001";
   const companySessionHash = await companySessionHashFor(companySessionToken);
