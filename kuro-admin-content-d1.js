@@ -93,7 +93,10 @@ async function requireAdminContentRole(request, actor) {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const status = response.status === 401 ? 401 : response.status === 403 ? 403 : 503;
-    fail(status, result?.error || "KUROLAB管理者権限を確認できません。");
+    const roleHint = response.status === 403 && result?.current_role
+      ? "（現在の権限: " + String(result.current_role) + " / 必要な権限: " + String(result.required_role || "admin") + "）"
+      : "";
+    fail(status, String(result?.error || "KUROLAB管理者権限を確認できません。") + roleHint);
   }
   const role = String(result?.role || "").trim().toLowerCase();
   if (result?.isAdmin !== true ||
