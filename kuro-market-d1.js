@@ -590,7 +590,7 @@ async function repairLegacyMarketOrders(db, sharedRow) {
         continue;
       }
       seen.add(key);
-      if (side === "sell") {
+      if (side === "sell" && order?.treasurySale !== true) {
         const held = Math.max(0, Math.floor(Number(account.hold?.[symbol]?.q) || 0));
         const allowed = Math.min(quantity, held);
         if (allowed < quantity) trimmedSellOrders++;
@@ -1269,7 +1269,10 @@ async function getClientOrderBook(db, state) {
       const symbol = String(order?.sym || "").trim().toUpperCase();
       if (!symbol || !grouped[symbol]) continue;
       if (!remainingBySymbol.has(symbol)) {
-        remainingBySymbol.set(symbol, Math.max(0, Math.floor(Number(account.hold?.[symbol]?.q) || 0)));
+        const treasuryAvailable = orders
+          .filter(item => item?.treasurySale === true && String(item?.sym || "").toUpperCase() === symbol)
+          .reduce((sum, item) => sum + Math.max(0, Math.floor(Number(item?.q) || 0)), 0);
+        remainingBySymbol.set(symbol, Math.max(0, Math.floor(Number(account.hold?.[symbol]?.q) || 0)) + treasuryAvailable);
       }
       const quantity = Math.floor(Number(order?.q));
       if (!Number.isSafeInteger(quantity) || quantity <= 0) continue;
