@@ -3190,14 +3190,12 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const recipientUserId = String(body.recipientUserId || "").trim();
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000000 || !isMarketLimitPrice(price) || price > 1e12 || !/^[0-9a-f-]{36}$/i.test(recipientUserId)) throw Object.assign(new Error("割当先・株数・発行価格を確認してください。"), { status: 400 });
     if (current.halt) throw Object.assign(new Error("市場停止中は新株の直接割当を実行できません。"), { status: 423 });
-    const recipientProfile = await db.prepare("SELECT id FROM profiles WHERE id=? LIMIT 1").bind(recipientUserId).first();
-    if (!recipientProfile) throw Object.assign(new Error("割当先のKUROLABユーザーが見つかりません。"), { status: 404 });
     const accounts = await marketAccountAll(db);
     const recipientRow = accounts.find(row => String(row.user_id || "") === recipientUserId);
     if (!recipientRow) throw Object.assign(new Error("割当先のマーケット口座が見つかりません。"), { status: 409 });
     const recipient = accountFromRow(recipientRow);
     const amount = Math.round(price * quantity * 100) / 100;
-    const fee = Math.round(amount * MARKET_FEE * 100) / 100;
+    const fee = amount * MARKET_FEE;
     if (!Number.isFinite(amount) || amount <= 0 || recipient.cash < amount + fee) throw Object.assign(new Error("割当先のKCO残高が不足しています。"), { status: 400 });
     const issue = applyCompanyShareIssue(current, symbol, quantity, price);
     const corp = current.corp?.[symbol];
