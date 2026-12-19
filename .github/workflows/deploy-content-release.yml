@@ -1,0 +1,102 @@
+name: Deploy KUROLAB content-only release
+
+on:
+  push:
+    branches:
+      - content-release-20261219
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kurolab-content-only-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate information pages only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate release scope and static information
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+
+          const base = '49a4fd0a73cf0718657902c8a09b2c65b310b8c6';
+          const head = process.env.GITHUB_SHA;
+          const changed = execFileSync('git', ['diff', '--name-only', base, head], { encoding: 'utf8' })
+            .split(String.fromCharCode(10)).filter(Boolean);
+          const allowed = new Set([
+            '.github/workflows/deploy-content-release.yml',
+            'about/index.html',
+            'contact/index.html',
+            'faq/index.html',
+            'features/index.html',
+            'guide/index.html',
+            'guidelines/index.html',
+            'privacy/index.html',
+            'security/index.html',
+            'terms/index.html'
+          ]);
+          const unexpected = changed.filter(file => !allowed.has(file));
+          if (unexpected.length) throw new Error('Content-only release contains non-approved paths: ' + unexpected.join(', '));
+          const required = [...allowed].filter(file => file !== '.github/workflows/deploy-content-release.yml');
+          const missing = required.filter(file => !changed.includes(file));
+          if (missing.length) throw new Error('Missing expected information pages: ' + missing.join(', '));
+
+          for (const file of required) {
+            const html = fs.readFileSync(file, 'utf8');
+            const lower = html.toLowerCase();
+            for (const token of ['<!doctype html', '</html>', '</head>', '</body>']) {
+              if (!lower.includes(token)) throw new Error(file + ': missing ' + token);
+            }
+            const marker = 'type="application/ld+json"';
+            let cursor = 0;
+            while ((cursor = html.indexOf(marker, cursor)) !== -1) {
+              const start = html.indexOf('>', cursor);
+              const end = html.indexOf('</script>', start + 1);
+              if (start < 0 || end < 0) throw new Error(file + ': malformed JSON-LD block');
+              JSON.parse(html.slice(start + 1, end).trim());
+              cursor = end + 9;
+            }
+          }
+
+          const privacy = fs.readFileSync('privacy/index.html', 'utf8');
+          for (const provider of ['Cloudflare', 'Supabase', 'Turso', 'Cloudinary']) {
+            if (!privacy.includes(provider)) throw new Error('Privacy policy is missing current provider: ' + provider);
+          }
+          const sitemap = fs.readFileSync('sitemap.xml', 'utf8');
+          if (sitemap.includes('https://kurolab.cc.cd/kurosns/')) {
+            throw new Error('Legacy KURO SNS selector must not be in the KUROLAB sitemap');
+          }
+          console.log('Validated 9 information pages, JSON-LD blocks, privacy provider list, sitemap, and release scope.');
+          NODE
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+
+  deploy:
+    name: Deploy unchanged Worker code with updated static information pages
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy KUROLAB Worker and static assets
+        run: npx --yes wrangler@4 deploy --config wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
