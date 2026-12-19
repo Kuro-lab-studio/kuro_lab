@@ -223,7 +223,7 @@ function ensureMarketCompanyIdentities(state) {
   state.corp = state.corp && typeof state.corp === "object" && !Array.isArray(state.corp)
     ? state.corp : {};
   let sequence = Math.max(0, Math.floor(Number(state.companyIdentitySeq) || 0));
-  const identityPattern = /^KCO-(\\d{6,})$/;
+  const identityPattern = /^KCO-(\d{6,})$/;
   for (const company of state.cos) {
     const match = String(company?.companyId || "").match(identityPattern);
     if (match) {
@@ -264,7 +264,7 @@ function marketCompanyIdentityMigrationNeeded(state) {
   let maximum = 0;
   for (const company of Array.isArray(state.cos) ? state.cos : []) {
     const id = String(company?.companyId || "");
-    const match = id.match(/^KCO-(\\d{6,})$/);
+    const match = id.match(/^KCO-(\d{6,})$/);
     const sequence = match ? Number(match[1]) : 0;
     if (!match || !Number.isSafeInteger(sequence) || ids.has(id)) return true;
     ids.add(id);
