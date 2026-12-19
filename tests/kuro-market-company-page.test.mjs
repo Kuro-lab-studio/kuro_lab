@@ -91,7 +91,7 @@ test("company ticker code can be changed from company information settings", () 
 test("company console serializes saves to avoid stale config-version conflicts", () => {
   assert.match(html, /companySaveQueue=Promise\.resolve\(\)/);
   const start = html.indexOf("async function save(s,a){");
-  const end = html.indexOf("\\nfunction addLog(a){", start);
+  const end = html.indexOf("\nfunction addLog(a){", start);
   assert.ok(start >= 0 && end > start);
   const saveSource = html.slice(start, end);
   assert.match(saveSource, /companySaveQueue\.then\(perform,perform\)/);
