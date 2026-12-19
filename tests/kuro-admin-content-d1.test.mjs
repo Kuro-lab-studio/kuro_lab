@@ -48,14 +48,24 @@ function fakeDb({ first = null, all = null, run = null } = {}) {
   };
 }
 
-async function withAuthFetch(run) {
+async function withAuthFetch(run, { role = "admin", roleStatus = 200 } = {}) {
   const original = globalThis.fetch;
-  globalThis.fetch = async input => {
+  globalThis.fetch = async (input, init = {}) => {
     const url = String(input?.url || input);
     if (url.includes("/auth/v1/user")) {
       return new Response(JSON.stringify({ id: USER_ID, is_anonymous: false }), {
         status: 200, headers: { "Content-Type": "application/json" }
       });
+    }
+    if (url.includes("/functions/v1/admin-console")) {
+      const body = JSON.parse(String(init.body || "{}"));
+      assert.equal(body.action, "check_admin_content_access");
+      return new Response(JSON.stringify({
+        isAdmin: roleStatus === 200,
+        userId: USER_ID,
+        role,
+        error: roleStatus === 403 ? "権限がありません" : undefined
+      }), { status: roleStatus, headers: { "Content-Type": "application/json" } });
     }
     throw new Error("Unexpected fetch in test: " + url);
   };
@@ -304,4 +314,16 @@ test("D1 admin content unpublishes a portal announcement and records an Admin au
     assert.ok(backendDb.calls.some(call => /UPDATE portal_announcements SET published=0/.test(call.sql)));
     assert.ok(adminDb.calls.some(call => /INSERT INTO admin_audit_logs/.test(call.sql)));
   });
+});
+
+
+test("D1 admin content checks the live Supabase role and rejects Moderator", async () => {
+  await withAuthFetch(async () => {
+    const backendDb = fakeDb();
+    const response = await handleKuroD1AdminContent(makeRequest("list_game_banners"), envWith(fakeDb(), backendDb));
+    const result = await response.json();
+    assert.equal(response.status, 403);
+    assert.match(result.error, /権限/);
+    assert.equal(backendDb.calls.length, 0);
+  }, { role: "moderator", roleStatus: 403 });
 });
