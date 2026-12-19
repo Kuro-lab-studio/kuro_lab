@@ -490,7 +490,7 @@ test("company console exposes a treasury share sale form and submits it through 
   assert.match(source, /action:'treasury_sale'/);
   assert.match(source, /quantity:q,price:pr/);
   assert.match(source, /自己株式の保有数を超えて売却できません/);
-  assert.match(source, /売却手数料0\.1%/);
+  assert.match(source, /手数料0\.1%控除後/);
 });
 
 test("legacy listings recover missing opening quote from their existing market quote", () => {
