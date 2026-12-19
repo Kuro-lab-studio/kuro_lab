@@ -31,7 +31,7 @@ import { readKuroD1SevensLeaderboard } from "./kuro-sevens-leaderboard-d1.js";
 
 const KURO_MARKET_COMPANY_PUBLIC_WRITE_ACTIONS = new Set([
   "found", "rename_symbol", "payroll_extra", "payroll_run", "earnings_register",
-  "buyback", "retire", "issue", "save", "split", "dividend"
+  "buyback", "treasury_sale", "retire", "issue", "save", "split", "dividend"
 ]);
 
 function isKuroMarketCompanyPublicWriteAction(action) {
