@@ -2285,6 +2285,175 @@ async function handleKuroMarketCompanySiteImageRequest(request, env, db, origin)
   return json({ ok: true, url: imageUrl }, 200, origin);
 }
 
+
+async function marketCompanyRenameTableExists(db, tableName) {
+  const row = await db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name=? LIMIT 1"
+  ).bind(tableName).first();
+  return Boolean(row?.name);
+}
+async function prepareMarketCompanySymbolReferenceUpdates(db, oldSymbol, newSymbol) {
+  const definitions = [
+    { table: "market_company_credentials", column: "company_symbol",
+      sql: "UPDATE market_company_credentials SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_company_sessions", column: "company_symbol",
+      sql: "UPDATE market_company_sessions SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_company_auth_attempts", column: "company_symbol",
+      sql: "UPDATE market_company_auth_attempts SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_company_employees", column: "company_symbol",
+      sql: "UPDATE market_company_employees SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_company_work_invites", column: "company_symbol",
+      sql: "UPDATE market_company_work_invites SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_company_payroll_ledger", column: "company_symbol",
+      sql: "UPDATE market_company_payroll_ledger SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_company_operating_ledger", column: "company_symbol",
+      sql: "UPDATE market_company_operating_ledger SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_company_operating_ledger_meta", column: "company_symbol",
+      sql: "UPDATE market_company_operating_ledger_meta SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_shop_company_sales", column: "company_symbol",
+      sql: "UPDATE market_shop_company_sales SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_shop_company_supply", column: "company_symbol",
+      sql: "UPDATE market_shop_company_supply SET company_symbol=? WHERE company_symbol=?" },
+    { table: "market_ai_companies", column: "symbol",
+      sql: "UPDATE market_ai_companies SET symbol=? WHERE symbol=?" },
+    { table: "market_ai_company_decisions", column: "symbol",
+      sql: "UPDATE market_ai_company_decisions SET symbol=? WHERE symbol=?" },
+    { table: "market_ai_company_actions", column: "symbol",
+      sql: "UPDATE market_ai_company_actions SET symbol=?,details_json=REPLACE(details_json,?,?) WHERE symbol=?" },
+    { table: "market_bot_trades", column: "symbol",
+      sql: "UPDATE market_bot_trades SET symbol=? WHERE symbol=?" },
+    { table: "market_supply_review_queue", column: "symbol",
+      sql: "UPDATE market_supply_review_queue SET symbol=?,payload_json=REPLACE(payload_json,?,?) WHERE symbol=?" }
+  ];
+  const optionalOperations = [];
+  for (const item of definitions) {
+    if (!await marketCompanyRenameTableExists(db, item.table)) continue;
+    const occupied = await db.prepare(
+      "SELECT 1 AS occupied FROM " + item.table + " WHERE " + item.column + "=? LIMIT 1"
+    ).bind(newSymbol).first();
+    if (occupied) {
+      throw Object.assign(
+        new Error("変更先の銘柄コードは、過去の会社データまたは履歴ですでに使用されています。別のコードを指定してください。"),
+        { status: 409 }
+      );
+    }
+    if (item.table === "market_ai_company_actions" || item.table === "market_supply_review_queue") {
+      const from = '"symbol":"' + oldSymbol + '"';
+      const to = '"symbol":"' + newSymbol + '"';
+      optionalOperations.push(db.prepare(item.sql).bind(newSymbol, from, to, oldSymbol));
+    } else {
+      optionalOperations.push(db.prepare(item.sql).bind(newSymbol, oldSymbol));
+    }
+  }
+  return optionalOperations;
+}
+async function renameMarketCompanySymbol(db, sharedRow, current, company, oldSymbol, newSymbol, userId) {
+  if (!/^[A-Z0-9]{2,6}$/.test(newSymbol)) {
+    throw Object.assign(new Error("銘柄コードは半角英数字2〜6文字で入力してください。"), { status: 400 });
+  }
+  if (oldSymbol === newSymbol) {
+    throw Object.assign(new Error("変更後の銘柄コードが現在と同じです。"), { status: 400 });
+  }
+  if (current.cos.some(item => String(item?.s || "").toUpperCase() === newSymbol) ||
+      Object.prototype.hasOwnProperty.call(current.corp || {}, newSymbol) ||
+      Object.prototype.hasOwnProperty.call(current.priceHistory || {}, newSymbol) ||
+      Object.prototype.hasOwnProperty.call(current.priceBars || {}, newSymbol)) {
+    throw Object.assign(new Error("その銘柄コードはすでに使用されています。"), { status: 409 });
+  }
+
+  const accounts = await marketAccountAll(db);
+  const accountUpdates = [];
+  const now = new Date().toISOString();
+  for (const row of accounts) {
+    const account = accountFromRow(row);
+    const holdings = account.hold && typeof account.hold === "object" && !Array.isArray(account.hold)
+      ? account.hold : {};
+    const orders = Array.isArray(account.ord) ? account.ord : [];
+    const history = Array.isArray(account.hist) ? account.hist : [];
+    const destinationHolding = holdings[newSymbol];
+    if (Number(destinationHolding?.q || 0) > 0 ||
+        orders.some(order => String(order?.sym || "").toUpperCase() === newSymbol) ||
+        history.some(entry => [entry?.sym, entry?.symbol, entry?.companySymbol]
+          .some(value => String(value || "").toUpperCase() === newSymbol))) {
+      throw Object.assign(new Error("変更先コードには既存の保有・注文・取引履歴があります。別のコードを指定してください。"), { status: 409 });
+    }
+    let changed = false;
+    if (Object.prototype.hasOwnProperty.call(holdings, oldSymbol)) {
+      if (!Object.prototype.hasOwnProperty.call(holdings, newSymbol)) holdings[newSymbol] = holdings[oldSymbol];
+      delete holdings[oldSymbol];
+      changed = true;
+    }
+    for (const order of orders) {
+      if (String(order?.sym || "").toUpperCase() === oldSymbol) {
+        order.sym = newSymbol;
+        changed = true;
+      }
+    }
+    for (const entry of history) {
+      if (!entry || typeof entry !== "object") continue;
+      for (const key of ["sym", "symbol", "companySymbol"]) {
+        if (String(entry[key] || "").toUpperCase() === oldSymbol) {
+          entry[key] = newSymbol;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      const updated = marketAccountRowFromModel(row, row.user_id, account, now);
+      accountUpdates.push(await marketAccountPrepareUpdate(db, updated, Number(row.version) || 1));
+    }
+  }
+
+  const optionalOperations = await prepareMarketCompanySymbolReferenceUpdates(db, oldSymbol, newSymbol);
+  let botPortfolioUpdate = null;
+  if (await marketCompanyRenameTableExists(db, "market_bot_portfolio")) {
+    const portfolio = await db.prepare(
+      "SELECT holdings_json,version FROM market_bot_portfolio WHERE id=1 LIMIT 1"
+    ).first();
+    if (portfolio) {
+      const botHoldings = parseJson(portfolio.holdings_json, {});
+      if (Number(botHoldings?.[newSymbol]?.q || 0) > 0) {
+        throw Object.assign(new Error("変更先コードには市場BOTの保有株式があります。別のコードを指定してください。"), { status: 409 });
+      }
+      if (Object.prototype.hasOwnProperty.call(botHoldings, oldSymbol)) {
+        botHoldings[newSymbol] = botHoldings[oldSymbol];
+        delete botHoldings[oldSymbol];
+        botPortfolioUpdate = db.prepare(
+          "UPDATE market_bot_portfolio SET holdings_json=?,version=version+1,updated_at=? WHERE id=1 AND version=?"
+        ).bind(JSON.stringify(botHoldings), now, Number(portfolio.version) || 1);
+      }
+    }
+  }
+
+  const next = JSON.parse(JSON.stringify(current));
+  const nextCompany = { ...company, s: newSymbol };
+  next.cos = next.cos.map(item => item.s === oldSymbol ? nextCompany : item);
+  next.corp = next.corp && typeof next.corp === "object" ? next.corp : {};
+  next.corp[newSymbol] = next.corp[oldSymbol];
+  delete next.corp[oldSymbol];
+  next.priceHistory = next.priceHistory && typeof next.priceHistory === "object" ? next.priceHistory : {};
+  if (Object.prototype.hasOwnProperty.call(next.priceHistory, oldSymbol)) {
+    next.priceHistory[newSymbol] = next.priceHistory[oldSymbol];
+    delete next.priceHistory[oldSymbol];
+  }
+  next.priceBars = next.priceBars && typeof next.priceBars === "object" ? next.priceBars : {};
+  if (Object.prototype.hasOwnProperty.call(next.priceBars, oldSymbol)) {
+    next.priceBars[newSymbol] = next.priceBars[oldSymbol];
+    delete next.priceBars[oldSymbol];
+  }
+
+  const sharedUpdate = db.prepare(
+    "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+  ).bind(
+    JSON.stringify(next), now, userId,
+    Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)
+  );
+  const requiredOperations = [sharedUpdate, ...accountUpdates];
+  if (botPortfolioUpdate) requiredOperations.push(botPortfolioUpdate);
+  await guardedBatchWithOptional(db, requiredOperations, optionalOperations);
+  return { oldSymbol, newSymbol, state: next, updatedAccounts: accountUpdates.length };
+}
+
 async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const url = new URL(request.url);
   let body = {};
@@ -2364,6 +2533,21 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const company = current.cos.find(item => item.s === symbol);
   if (!company) throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
 
+
+  if (body.action === "rename_symbol") {
+    const newSymbol = String(body.newSymbol || "").trim().toUpperCase();
+    const renamed = await renameMarketCompanySymbol(
+      db, sharedRow, current, company, symbol, newSymbol, auth.user.id
+    );
+    await adminAudit(db, auth.user.id, "company_symbol_changed", auth.user.id, {
+      oldSymbol: renamed.oldSymbol, newSymbol: renamed.newSymbol,
+      updatedAccounts: renamed.updatedAccounts
+    });
+    return json({
+      ok: true, oldSymbol: renamed.oldSymbol, newSymbol: renamed.newSymbol,
+      ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1"
+    }, 200, origin);
+  }
   if (body.action === "employees_list") {
     await ensureCompanyWorkSchema(db);
     return json({ ok:true, viewerUserId:auth.user.id, ...await companyEmployeeRows(db,symbol,env?.KURO_BACKEND_DB), source:"cloudflare-turso" },200,origin);
