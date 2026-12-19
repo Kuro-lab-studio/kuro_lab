@@ -819,3 +819,33 @@ test("earnings page clearly separates company declarations from verified revenue
   assert.match(earningsHtml, /未検証申告のみ/);
   assert.match(earningsHtml, /ランキング・合計・EPS・PERには反映しません/);
 });
+
+
+test("company API republishes the Turso public snapshot only for successful public-state writes", () => {
+  const helperStart = workerEntrySource.indexOf("const KURO_MARKET_COMPANY_PUBLIC_WRITE_ACTIONS");
+  const helperEnd = workerEntrySource.indexOf("function queueKuroMarketPublicSnapshot", helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  const sandbox = {};
+  vm.runInNewContext(workerEntrySource.slice(helperStart, helperEnd), sandbox);
+
+  for (const action of [
+    "found", "rename_symbol", "payroll_extra", "payroll_run", "earnings_register",
+    "buyback", "retire", "issue", "save", "split", "dividend"
+  ]) {
+    assert.equal(sandbox.isKuroMarketCompanyPublicWriteAction(action), true, action);
+  }
+  for (const action of [
+    "employees_list", "employee_self_register", "employee_search", "employee_invite",
+    "employee_update", "employee_terminate", "employee_cancel_invite", "earnings_preview"
+  ]) {
+    assert.equal(sandbox.isKuroMarketCompanyPublicWriteAction(action), false, action);
+  }
+
+  const routeStart = workerEntrySource.indexOf('if (url.pathname === "/api/kuro-market/company")');
+  const routeEnd = workerEntrySource.indexOf('if (url.pathname === "/api/kuro-market/bots")', routeStart);
+  assert.ok(routeStart >= 0 && routeEnd > routeStart);
+  const route = workerEntrySource.slice(routeStart, routeEnd);
+  assert.match(route, /request\.clone\(\)\.json\(\)/);
+  assert.match(route, /response\.ok && publicStateChanged/);
+  assert.match(route, /isKuroMarketCompanyPublicWriteAction\(companyBody\?\.action\)/);
+});
