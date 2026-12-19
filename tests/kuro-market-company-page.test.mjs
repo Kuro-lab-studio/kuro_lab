@@ -88,6 +88,44 @@ test("company ticker code can be changed from company information settings", () 
   assert.match(worker, /market_shop_company_sales/);
 });
 
+test("company console serializes saves to avoid stale config-version conflicts", () => {
+  assert.match(html, /companySaveQueue=Promise\.resolve\(\)/);
+  const start = html.indexOf("async function save(s,a){");
+  const end = html.indexOf("\\nfunction addLog(a){", start);
+  assert.ok(start >= 0 && end > start);
+  const saveSource = html.slice(start, end);
+  assert.match(saveSource, /companySaveQueue\.then\(perform,perform\)/);
+  assert.match(saveSource, /marketSharedVersion/);
+});
+
+test("company ID is restored from the server-owned record during profile saves", () => {
+  const source = functionSource(worker, "mergeCompanyScopedState", "validateCompanyState");
+  const sandbox = {};
+  vm.runInNewContext(source + "; this.mergeCompanyScopedState = mergeCompanyScopedState;", sandbox);
+  const current = {
+    cos: [{ s: "AB", n: "Old name", sec: "Technology", sh: 1000, companyId: "KCO-000123" }],
+    corp: { AB: {
+      companyId: "KCO-000123", cash: 100, treasury: 0, auth: 4000,
+      primaryAvailableShares: 0, secondaryAvailableShares: 0,
+      primaryIssueLots: [], primaryIssuePrice: 10, fin: [], business: { offers: [] }
+    } },
+    priceHistory: {}
+  };
+  const submitted = {
+    cos: [{ s: "AB", n: "New name", sec: "Technology", sh: 1000 }],
+    corp: { AB: {
+      companyId: "KCO-999999", cash: 999, treasury: 9, auth: 4000,
+      primaryAvailableShares: 9, secondaryAvailableShares: 0,
+      primaryIssueLots: [], primaryIssuePrice: 10, fin: [], business: { offers: [] }
+    } }
+  };
+  const merged = sandbox.mergeCompanyScopedState(submitted, current, "AB");
+  assert.equal(merged.cos[0].companyId, "KCO-000123");
+  assert.equal(merged.corp.AB.companyId, "KCO-000123");
+  assert.equal(merged.corp.AB.cash, 100);
+  assert.equal(merged.corp.AB.treasury, 0);
+});
+
 test("company information and policy fields have independent save actions", () => {
   for (const id of ["i_legal", "i_ceo", "i_found", "i_hq", "i_sec", "i_url", "i_biz"]) {
     assert.match(html, new RegExp(id + ":\\["));
