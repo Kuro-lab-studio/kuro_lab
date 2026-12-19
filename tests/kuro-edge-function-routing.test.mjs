@@ -95,7 +95,7 @@ test("Admin home banner management writes Backend D1 through the authenticated W
   assert.match(worker, /import \{ handleKuroD1AdminContent \} from "\.\/kuro-admin-content-d1\.js"/);
   assert.match(worker, /url\.pathname === "\/api\/kuro-d1\/admin-content"/);
   assert.match(worker, /handleKuroD1AdminContent\(request, env\)/);
-  assert.match(content, /handleKuroD1SecurityGate\(gateRequest, env\)/);
+  assert.match(content, /requireAdminContentRole\(request, actor\)/);\n  assert.match(content, /functions\\/v1\\/admin-console/);\n  assert.match(content, /check_admin_content_access/);
   assert.match(content, /env\?\.KURO_BACKEND_DB/);
   assert.match(content, /INSERT INTO admin_audit_logs/);
   assert.match(admin, /callD1AdminContent\(req, body\)/);
