@@ -5655,7 +5655,7 @@ async function handleKuroGameAdminRelay(request) {
   }
 
   const authorization = request.headers.get("Authorization") || "";
-  if (!/^Bearer\s+\\S{1,8192}$/i.test(authorization)) {
+  if (!/^Bearer\s+\S{1,8192}$/i.test(authorization)) {
     return json({ error: "ログイン状態を確認できません。再ログインしてください。" }, 401);
   }
 
@@ -6159,7 +6159,7 @@ export default {
 
     if (url.pathname === "/api/kuro-d1/coin-summary") {
       const authorization = request.headers.get("Authorization") || "";
-      if (!/^Bearer\s+\\S+/i.test(authorization)) return json({ error: "unauthorized" }, 401);
+      if (!/^Bearer\s+\S+/i.test(authorization)) return json({ error: "unauthorized" }, 401);
       try {
         const upstream = await fetch(SUPABASE_URL + "/functions/v1/kuro-market-points", {
           method: "POST",
