@@ -10,7 +10,7 @@ function tursoHttpUrl(value) {
   return parsed.toString();
 }
 function hranaText(value) { return { type: "text", value: String(value) }; }
-function hranaInteger(value) { return { type: "integer", value: String(Math.max(1, Math.trunc(Number(value) || 1))) }; }
+function hranaInteger(value) { return { type: "integer", value: String(Math.max(1, Math.trunc(Number(value) || 1)) ) }; }
 async function runTursoPipeline(url, token, requests) {
   const response = await fetch(url, {
     method: "POST",
@@ -31,6 +31,27 @@ function hranaCellText(value) {
   if (typeof value === "string") return value;
   if (value && value.type === "text") return String(value.value || "");
   return "";
+}
+
+function snapshotTimestamp(snapshot) {
+  const timestamp = Date.parse(String(snapshot?.updatedAt || ""));
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+// Market state versions can restart at 1 after a database reset or restore.
+// updatedAt is therefore the primary ordering key; version only breaks ties.
+// This also prevents a delayed pre-reset publish from replacing a newer snapshot.
+export function isKuroMarketSnapshotAtLeastAsFresh(candidate, current) {
+  if (!candidate) return false;
+  if (!current) return true;
+  const candidateTime = snapshotTimestamp(candidate);
+  const currentTime = snapshotTimestamp(current);
+  if (candidateTime !== null && currentTime !== null && candidateTime !== currentTime) {
+    return candidateTime > currentTime;
+  }
+  if (candidateTime !== null && currentTime === null) return true;
+  if (candidateTime === null && currentTime !== null) return false;
+  return Number(candidate.version || 0) >= Number(current.version || 0);
 }
 
 export function getKuroMarketPublicConfig(env) {
@@ -69,8 +90,9 @@ export async function readKuroMarketPublicSnapshot(env, options = {}) {
   if (!serialized) return null;
   const snapshot = JSON.parse(serialized);
   if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) return null;
-  // Concurrent reads may complete out of order; retain the newest revision.
-  if (!cachedPublicSnapshot || Number(snapshot.version || 0) >= Number(cachedPublicSnapshot.version || 0)) {
+  // Concurrent reads may complete out of order; retain the newest publication,
+  // even when the canonical market version has restarted after a restore.
+  if (isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)) {
     cachedPublicSnapshot = snapshot;
     cachedPublicSnapshotAt = Date.now();
   }
@@ -83,19 +105,22 @@ export async function publishKuroMarketPublicSnapshot(env) {
   if (!url || !token || !db) return { skipped: true, reason: "turso_not_configured" };
   const snapshot = await buildKuroMarketPublicSnapshot(db);
   if (!snapshot) return { skipped: true, reason: "market_state_missing" };
+  // Use the canonical market state's update time. It stays monotonic through
+  // normal writes and is newer than a retained snapshot after a DB reset.
+  snapshot.updatedAt = String(snapshot.updatedAt || new Date().toISOString());
   const serialized = JSON.stringify(snapshot);
   if (serialized.length > 5_000_000) throw new Error("Public market snapshot exceeded the size limit");
   await runTursoPipeline(url, token, [
     { type: "execute", stmt: { sql: "CREATE TABLE IF NOT EXISTS market_public_snapshot (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL)", want_rows: false } },
     { type: "execute", stmt: {
-      sql: "INSERT INTO market_public_snapshot (id, version, updated_at, payload) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at, payload=excluded.payload WHERE excluded.version > market_public_snapshot.version",
-      args: [hranaInteger(snapshot.version), hranaText(snapshot.updatedAt || new Date().toISOString()), hranaText(serialized)],
+      sql: "INSERT INTO market_public_snapshot (id, version, updated_at, payload) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at, payload=excluded.payload WHERE excluded.updated_at > market_public_snapshot.updated_at OR (excluded.updated_at = market_public_snapshot.updated_at AND excluded.version >= market_public_snapshot.version)",
+      args: [hranaInteger(snapshot.version), hranaText(snapshot.updatedAt), hranaText(serialized)],
       want_rows: false
     }}
   ]);
   // Keep this Worker isolate's read cache aligned with the snapshot just committed.
-  // Never let an older or same-revision publication replace a newer cached book.
-  if (!cachedPublicSnapshot || Number(snapshot.version) > Number(cachedPublicSnapshot.version || 0)) {
+  // A reset may legitimately publish a lower version with a newer update time.
+  if (isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)) {
     cachedPublicSnapshot = snapshot;
     cachedPublicSnapshotAt = Date.now();
   }
