@@ -76,6 +76,8 @@ test("company page inline JavaScript parses and loads the shared chart core", ()
 });
 
 test("company ticker code can be changed from company information settings", () => {
+  assert.match(html, /企業認識番号（変更不可）/);
+  assert.match(html, /c\.companyId/);
   assert.match(html, /id="i_symbol"/);
   assert.match(html, /銘柄コードを変更/);
   assert.match(html, /async function saveCompanySymbol\(\)/);
