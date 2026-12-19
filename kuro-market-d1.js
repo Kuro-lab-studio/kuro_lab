@@ -1537,7 +1537,7 @@ async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
       updates.push(await marketAccountPrepareUpdate(db, nextRow, Number(row.version)));
     }
   } else {
-    const root = '$."' + symbol + '"';
+    const root = "$." + symbol;
     const quantityPath = root + ".q";
     const averagePath = root + ".a";
     updates.push(db.prepare(`
@@ -1567,7 +1567,7 @@ async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
     ));
   }
 
-  const botRoot = '$."' + symbol + '"';
+  const botRoot = "$." + symbol;
   const botQuantityPath = botRoot + ".q";
   const botAveragePath = botRoot + ".a";
   updates.push(db.prepare(`
