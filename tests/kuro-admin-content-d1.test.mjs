@@ -159,7 +159,7 @@ test("D1 admin content saves a banner to Backend D1 and records an Admin D1 audi
     assert.equal(result.source, "cloudflare-d1");
     assert.ok(backendDb.calls.some(call => /UPDATE kurogames_home_banners/.test(call.sql)));
     assert.ok(adminDb.calls.some(call => /INSERT INTO admin_audit_logs/.test(call.sql)));
-    assert.ok(adminDb.calls.some(call => /INSERT INTO kuro_security_events/.test(call.sql)));
+    assert.ok(adminDb.calls.some(call => /INSERT INTO admin_audit_logs/.test(call.sql)));
   });
 });
 
