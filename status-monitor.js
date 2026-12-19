@@ -503,7 +503,7 @@ export async function handleKuroStatusRequest(request, env) {
       ).bind(since).all();
       return responseJson({ range, items: rowsOf(result) });
     }
-    if (url.pathname === "/api/status/admin/incidents" || /^\/api\/status\/admin\/incidents\//.test(url.pathname)) {
+    if (url.pathname === "/api/status/admin/audit" || url.pathname === "/api/status/admin/incidents" || /^\/api\/status\/admin\/incidents\//.test(url.pathname)) {
       return await handleAdminRequest(request, env, db, url);
     }
     return responseJson({ error: "Not found" }, 404);
