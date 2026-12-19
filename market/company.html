@@ -1411,19 +1411,39 @@ window.KuroCompanyAdminBridge={getState:()=>S,setState:value=>{S=value},getSymbo
   if(!result?.url)throw new Error(result?.error||"Cloudinaryから画像URLが返されませんでした。");
   return result;
  };
+ const companyReadRequests=new Map();
  window.kuroMarketCompanyApi=async function(method,payload={}){
+  const requestMethod=String(method||"GET").toUpperCase();
   const token=await getCompanyAccessToken(),symbol=String(payload.symbol||bridge.getSymbol()||"").toUpperCase();
   const companyToken=payload.companySessionToken||(symbol?sessionStorage.getItem("kuro_market_company_session_"+symbol)||"":"");
-  const headers={Authorization:"Bearer "+token,Accept:"application/json"};
-  if(companyToken)headers["X-KURO-Company-Session"]=companyToken;
-  const response=await fetch("/api/kuro-market/company?symbol="+encodeURIComponent(symbol),{
-   method,headers:{...headers,...(method==="POST"?{"Content-Type":"application/json"}:{})},
-   credentials:"same-origin",cache:"no-store",
-   ...(method==="POST"?{body:JSON.stringify({...payload,symbol,companySessionToken:companyToken})}:{})
-  });
-  const result=await response.json().catch(()=>null);
-  if(!response.ok)throw new Error(result?.error||(method==="POST"?`会社データの保存に失敗しました（HTTP ${response.status}）。`:`会社データの読み込みに失敗しました（HTTP ${response.status}）。`));
-  return result;
+  const requestKey=requestMethod+"|"+symbol;
+  if(requestMethod==="GET"&&companyReadRequests.has(requestKey))return companyReadRequests.get(requestKey);
+  const task=(async()=>{
+   const headers={Authorization:"Bearer "+token,Accept:"application/json"};
+   if(companyToken)headers["X-KURO-Company-Session"]=companyToken;
+   const url="/api/kuro-market/company?symbol="+encodeURIComponent(symbol);
+   const options={
+    method:requestMethod,headers:{...headers,...(requestMethod==="POST"?{"Content-Type":"application/json"}:{})},
+    credentials:"same-origin",cache:"no-store",
+    ...(requestMethod==="POST"?{body:JSON.stringify({...payload,symbol,companySessionToken:companyToken})}:{})
+   };
+   let response,result;
+   for(let attempt=0;attempt<(requestMethod==="GET"?2:1);attempt++){
+    response=await fetch(url,options);
+    result=await response.json().catch(()=>null);
+    if(response.ok||response.status!==409||attempt>0)break;
+    // GET is read-only. A single short retry recovers transient version conflicts
+    // while avoiding repeated requests or hiding persistent authorization/data errors.
+    await new Promise(resolve=>setTimeout(resolve,180));
+   }
+   if(!response.ok)throw new Error(result?.error||(requestMethod==="POST"?`会社データの保存に失敗しました（HTTP ${response.status}）。`:`会社データの読み込みに失敗しました（HTTP ${response.status}）。`));
+   return result;
+  })();
+  if(requestMethod==="GET"){
+   companyReadRequests.set(requestKey,task);
+   try{return await task;}finally{if(companyReadRequests.get(requestKey)===task)companyReadRequests.delete(requestKey);}
+  }
+  return task;
  };
  window.loadPublicMarketState=async function(){
   const token=await getCompanyAccessToken();
