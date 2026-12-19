@@ -3194,7 +3194,7 @@ async function deleteOpsReportContent(key,button){
  const reasonLabels={spam:"スパム",harassment:"誹謗中傷・嫌がらせ",inappropriate:"不適切な内容",rights:"権利侵害",personal_information:"個人情報",other:"その他"};
  if(!reasonLabels[reasonCode]){alert("削除理由を選択してください。");return;}
  if(reasonCode==="other"&&!reasonDetail){alert("「その他」の場合は削除理由の補足を入力してください。");return;}
- if(!confirm("投稿主に次の理由を通知して、通報対象を削除します。\\n削除理由："+reasonLabels[reasonCode]+(reasonDetail?"\\n補足："+reasonDetail:"")+"\\nこの操作は元に戻せません。実行しますか？"))return;
+ if(!confirm("投稿主に次の理由を通知して、通報対象を削除します。\n削除理由："+reasonLabels[reasonCode]+(reasonDetail?"\n補足："+reasonDetail:"")+"\nこの操作は元に戻せません。実行しますか？"))return;
  button.disabled=true;
  try{
   const sessionResult=await db.auth.getSession(),accessToken=sessionResult.data.session?.access_token;
