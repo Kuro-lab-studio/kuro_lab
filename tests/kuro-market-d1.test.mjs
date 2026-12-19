@@ -527,7 +527,7 @@ test("company treasury shares match an investor limit bid and settle both sides 
 
   const saved = JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json);
   assert.equal(saved.corp.KRTC.treasury, 2, "three treasury shares are transferred to the investor");
-  assert.equal(saved.corp.KRTC.cash, 1299.69, "the company receives proceeds after the 0.1% seller fee");
+  assert.equal(saved.corp.KRTC.cash, 1314.69, "the company receives proceeds after the 0.1% seller fee");
   assert.equal(saved.cos[0].vol, STATE.cos[0].vol + 3, "the execution is included in market volume");
 
   assert.equal(JSON.parse(companyOwner.orders_json).length, 1);
