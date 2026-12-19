@@ -1,0 +1,38 @@
+.kuro-development-credit {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  width: 100%;
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  border-top: 1px solid rgba(127, 127, 127, .22);
+  background: transparent;
+  color: inherit;
+  opacity: .78;
+  font: 500 12px/1.65 inherit;
+  text-align: center;
+}
+.kuro-development-credit strong {
+  margin-left: 3px;
+  font-weight: 800;
+  letter-spacing: .035em;
+}
+.kuro-development-credit a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.kuro-development-credit a:hover {
+  opacity: 1;
+}
+@media (max-width: 560px) {
+  .kuro-development-credit {
+    gap: 4px 12px;
+    padding: 11px 12px;
+    font-size: 11px;
+  }
+}
