@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow,noarchive">
 <title>KURO MARKET 管理コンソール</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="/security/kuro-security-gate.js?v=20261128gate3"></script>
+<!-- 管理権限はSupabase admin-consoleで一元検証 -->
 <style>
 html{visibility:hidden}
 html.market-admin-authorized,html.market-admin-denied{visibility:visible}
@@ -192,7 +192,7 @@ window.marketAdminAuthReady=(async()=>{
   return new Response([204,205,304].includes(result.status)?null:body,{status:result.status,headers:result.headers||{}});
  }
  try{
-  if(!window.supabase||!window.KuroSecurityGate)throw new Error("管理者認証モジュールを読み込めませんでした。");
+  if(!window.supabase)throw new Error("Supabase認証モジュールを読み込めませんでした。");
   const db=window.supabase.createClient(SUPABASE_URL,PUBLISHABLE_KEY,{
    auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},global:{fetch:cloudflareFetch}
   });
@@ -202,7 +202,7 @@ window.marketAdminAuthReady=(async()=>{
    location.replace("/?auth=1&next="+encodeURIComponent(location.pathname+location.search+location.hash));
    return false;
   }
-  await window.KuroSecurityGate.verify(db,"center");
+  // 管理者権限の正本はSupabase admin_users。D1の複製状態に依存する別ゲートは通さない。
   let adminCheck=await db.functions.invoke("admin-console",{body:{action:"check_admin_access"}});
   if(adminCheck.error&&Number(adminCheck.error.context?.status)===401){
    const refreshed=await db.auth.refreshSession();
