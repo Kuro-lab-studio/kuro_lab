@@ -46,3 +46,17 @@ CREATE TABLE IF NOT EXISTS kuro_status_monitor_meta (
   last_completed_at TEXT,
   last_error TEXT
 );
+
+ 
+-- KUROADMIN status-management audit trail.
+CREATE TABLE IF NOT EXISTS kuro_status_admin_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  incident_id TEXT,
+  action TEXT NOT NULL,
+  actor_user_id TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  details TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kuro_status_admin_audit_created
+  ON kuro_status_admin_audit(created_at);
