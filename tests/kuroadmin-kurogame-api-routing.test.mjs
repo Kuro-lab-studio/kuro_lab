@@ -70,7 +70,8 @@ test("KUROLAB Worker exposes allowlisted KuroGame security and admin relay route
   }
   assert.match(legacyWorker, /upstreamUrl\.search = url\.search/);
   assert.match(legacyWorker, /async function handleKuroGameAdminRelay\(request\)/);
-  assert.match(legacyWorker, /new URL\("https:\/\/api\.kurogame\.cc\.cd" \+ route\.path\)/);\n  assert.match(legacyWorker, /fetch\(upstreamUrl\.toString\(\)/);
+  assert.match(legacyWorker, /new URL\("https:\/\/api\.kurogame\.cc\.cd" \+ route\.path\)/);
+  assert.match(legacyWorker, /fetch\(upstreamUrl\.toString\(\)/);
   const relay = legacyWorker.indexOf("if (KUROGAME_ADMIN_RELAY_ENDPOINTS.has(url.pathname))");
   const retired = legacyWorker.indexOf("if (KUROGAME_MOVED_API_PATHS.has(url.pathname)");
   assert.ok(relay >= 0 && retired > relay, "same-origin relay must run before legacy moved-API retirement");
