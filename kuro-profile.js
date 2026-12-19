@@ -171,7 +171,7 @@
           return;
         }
         stopChatRefresh();
-        var chatUrl = new URL("/sns/", window.location.origin);
+        var chatUrl = new URL("https://kurosns.cc.cd/", window.location.origin);
         chatUrl.searchParams.set("chat", targetId);
         window.location.assign(chatUrl.href);
         return;
