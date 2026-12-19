@@ -20,13 +20,104 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  scope:
+    name: Classify changed files
+    runs-on: ubuntu-latest
+    outputs:
+      content_only: ${{ steps.scope.outputs.content_only }}
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect content-only changes
+        id: scope
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "push" ]]; then
+            echo "content_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="$BEFORE_SHA"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git rev-parse HEAD^)"
+          fi
+          mapfile -t changed < <(git diff --name-only "$base" "$GITHUB_SHA")
+          content_only=true
+          if (("${#changed[@]}" == 0)); then content_only=false; fi
+          for file in "${changed[@]}"; do
+            case "$file" in
+              *.html|*.css|*.xml|*.md|*.txt|*.svg|*.png|*.jpg|*.jpeg|*.webp|*.avif|*.gif|*.ico|*.webmanifest|robots.txt|CNAME|_headers|_redirects)
+                ;;
+              *)
+                content_only=false
+                break
+                ;;
+            esac
+          done
+          echo "content_only=$content_only" >> "$GITHUB_OUTPUT"
+          echo "Content-only deployment: $content_only"
+          printf '%s\\n' "${changed[@]}"
+
   test:
-    name: Complete test suite (required before production)
+    name: Complete test suite (required before production code changes)
+    needs: scope
+    if: needs.scope.outputs.content_only != 'true'
     uses: ./.github/workflows/test-suite.yml
+
+  static_validate:
+    name: Validate static content changes
+    needs: scope
+    if: needs.scope.outputs.content_only == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Validate HTML, structured metadata, and sitemap
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          const base = process.env.GITHUB_EVENT_BEFORE || '';
+          const head = process.env.GITHUB_SHA;
+          const files = execFileSync('git', ['diff', '--name-only', base || 'HEAD^', head], { encoding: 'utf8' })
+            .split('\\n').filter(Boolean);
+          for (const file of files.filter(name => name.endsWith('.html'))) {
+            const html = fs.readFileSync(file, 'utf8');
+            for (const [label, pattern] of [
+              ['doctype', /<!doctype html/i],
+              ['html close', /<\\/html>/i],
+              ['head close', /<\\/head>/i],
+              ['body close', /<\\/body>/i]
+            ]) {
+              if (!pattern.test(html)) throw new Error(`${file}: missing ${label}`);
+            }
+            for (const match of html.matchAll(/<script\\b[^>]*type=["']application\\/ld\\+json["'][^>]*>([\\s\\S]*?)<\\/script>/gi)) {
+              JSON.parse(match[1]);
+            }
+          }
+          if (fs.existsSync('sitemap.xml')) {
+            const xml = fs.readFileSync('sitemap.xml', 'utf8');
+            const locations = [...xml.matchAll(/<loc>([^<]+)<\\/loc>/g)].map(match => match[1]);
+            if (!locations.length) throw new Error('sitemap.xml contains no URLs');
+            for (const location of locations) new URL(location);
+            if (locations.includes('https://kurolab.cc.cd/kurosns/')) {
+              throw new Error('The legacy KURO SNS selector URL must not be indexed in the KUROLAB sitemap');
+            }
+          }
+          console.log(`Validated ${files.filter(name => name.endsWith('.html')).length} HTML files and sitemap metadata.`);
+          NODE
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
 
   deploy:
     name: Deploy site and Worker assets
-    needs: test
+    needs: [scope, test, static_validate]
+    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
