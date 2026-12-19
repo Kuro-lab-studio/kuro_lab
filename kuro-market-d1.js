@@ -274,6 +274,23 @@ function marketCompanyIdentityMigrationNeeded(state) {
   }
   return Number(state.companyIdentitySeq) < maximum;
 }
+function preserveMarketCompanyIdentities(nextState, currentState) {
+  if (!nextState || typeof nextState !== "object" || !currentState || typeof currentState !== "object") {
+    return ensureMarketCompanyIdentities(nextState);
+  }
+  const currentBySymbol = new Map((Array.isArray(currentState.cos) ? currentState.cos : [])
+    .filter(company => company && typeof company === "object" && company.companyId)
+    .map(company => [String(company.s || "").toUpperCase(), String(company.companyId)]));
+  for (const company of Array.isArray(nextState.cos) ? nextState.cos : []) {
+    const currentId = currentBySymbol.get(String(company?.s || "").toUpperCase());
+    if (currentId) company.companyId = currentId;
+  }
+  nextState.companyIdentitySeq = Math.max(
+    Number(nextState.companyIdentitySeq) || 0,
+    Number(currentState.companyIdentitySeq) || 0
+  );
+  return ensureMarketCompanyIdentities(nextState);
+}
 function defaultMarketState() {
   return {
     companyIdentityVersion: 1,
@@ -2981,7 +2998,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   }
   if (body.action === "save") {
     const submitted = normalizeMarketState(body.state);
-    const next = mergeCompanyScopedState(submitted, current, symbol);
+    const next = preserveMarketCompanyIdentities(
+      mergeCompanyScopedState(submitted, current, symbol), current
+    );
     validateCompanyState(next, current, symbol);
     const previousShares = Number(current.cos.find(item => item.s === symbol)?.sh || 0);
     const updatedShares = Number(next.cos.find(item => item.s === symbol)?.sh || 0);
@@ -5875,6 +5894,7 @@ export async function handleKuroMarketRequest(request, env) {
           throw Object.assign(new Error("バックアップ内のユーザー資産が正しくありません。"), { status: 400 });
         }
         const currentState = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+        preserveMarketCompanyIdentities(nextState, currentState);
         const requestedPriceChanges = new Map((Array.isArray(body.priceChanges) ? body.priceChanges : [])
           .filter(item => item && typeof item.symbol === "string")
           .map(item => [String(item.symbol).toUpperCase(), item]));
@@ -5983,7 +6003,7 @@ export async function handleKuroMarketRequest(request, env) {
       let responseState = sharedStateForClient(sharedRow);
       if (hasState) {
         const currentState = normalizeMarketState(parseJson(sharedRow.state_json, {}));
-        const nextState = normalizeMarketState(body.state);
+        const nextState = preserveMarketCompanyIdentities(normalizeMarketState(body.state), currentState);
         nextState.orderPolicyVersion = currentState.orderPolicyVersion;
         nextState.priceHistory = currentState.priceHistory;
         const requestedPriceChanges = new Map((Array.isArray(body.priceChanges) ? body.priceChanges : [])
