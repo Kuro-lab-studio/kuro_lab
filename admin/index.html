@@ -1178,6 +1178,82 @@
 @media(max-width:900px){#opsStatusView .component-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#opsStatusView .grid-two{grid-template-columns:1fr}}
 @media(max-width:620px){#opsStatusView .summary{grid-template-columns:repeat(2,minmax(0,1fr))}#opsStatusView .metric{padding:10px}#opsStatusView .metric strong{font-size:19px}#opsStatusView .component-grid{grid-template-columns:1fr}#opsStatusView .section{padding:12px}#opsStatusView .form-grid,#opsStatusView .edit-form{grid-template-columns:1fr}#opsStatusView .field.full,#opsStatusView .form-actions,#opsStatusView .edit-form .wide,#opsStatusView .edit-actions{grid-column:1}}
 
+
+/* High-contrast light theme for the integrated status manager */
+#opsStatusView{
+  color:#172033;
+  color-scheme:light;
+  --status-text:#172033;
+  --status-muted:#526176;
+  --status-border:#d8e0ea;
+  --status-surface:#ffffff;
+  --status-soft:#f4f7fb;
+}
+#opsStatusView .ops-overview-head{color:#172033}
+#opsStatusView .ops-overview-head .sns-muted{color:#526176}
+#opsStatusView .summary .metric,
+#opsStatusView .section{
+  color:#172033;
+  background:#fff;
+  border-color:#d8e0ea;
+  box-shadow:0 2px 8px rgba(20,38,65,.045);
+}
+#opsStatusView .metric span,
+#opsStatusView .muted,
+#opsStatusView .field label,
+#opsStatusView .incident-meta,
+#opsStatusView .component p,
+#opsStatusView .audit-row p{color:#526176}
+#opsStatusView .metric strong,
+#opsStatusView .section h2,
+#opsStatusView .component strong,
+#opsStatusView .incident-top strong,
+#opsStatusView .audit-row strong{color:#172033}
+#opsStatusView .component,
+#opsStatusView .incident,
+#opsStatusView .audit-row{
+  color:#172033;
+  background:#f7f9fc;
+  border-color:#dce4ee;
+}
+#opsStatusView .field input,
+#opsStatusView .field select,
+#opsStatusView .field textarea,
+#opsStatusView .edit-form input,
+#opsStatusView .edit-form select,
+#opsStatusView .edit-form textarea{
+  background:#fff;
+  color:#172033;
+  border-color:#c7d1df;
+  color-scheme:light;
+}
+#opsStatusView .field input::placeholder,
+#opsStatusView .field textarea::placeholder,
+#opsStatusView .edit-form input::placeholder,
+#opsStatusView .edit-form textarea::placeholder{color:#77869a;opacity:1}
+#opsStatusView .field input:focus,
+#opsStatusView .field select:focus,
+#opsStatusView .field textarea:focus,
+#opsStatusView .edit-form input:focus,
+#opsStatusView .edit-form select:focus,
+#opsStatusView .edit-form textarea:focus{
+  border-color:#2878c7;
+  box-shadow:0 0 0 3px rgba(40,120,199,.14);
+}
+#opsStatusView .status-pill{background:#eef2f7;color:#344256;border-color:#cbd5e1}
+#opsStatusView .status-pill.operational{background:#e8f7ef;color:#17633e;border-color:#a8dfc0}
+#opsStatusView .status-pill.degraded{background:#fff6df;color:#815400;border-color:#efd18a}
+#opsStatusView .status-pill.outage{background:#fff0f0;color:#a12632;border-color:#efb7bd}
+#opsStatusView .status-pill.unknown,
+#opsStatusView .status-pill.unconfigured{background:#eef2f7;color:#526176;border-color:#d1d9e4}
+#opsStatusView .empty{background:#f8fafc;color:#526176;border-color:#cbd5e1}
+#opsStatusView .auth-error{background:#fff1f2;color:#9f2533;border-color:#efb7bd}
+#opsStatusView .result{color:#526176}
+#opsStatusView .result.error{color:#a12632}
+#opsStatusView .result.ok{color:#17633e}
+#opsStatusView button:focus-visible,
+#opsStatusView a:focus-visible{outline:3px solid rgba(40,120,199,.45);outline-offset:2px}
+
 </style>
 <div id="opsAiView" hidden>
   <div class="ops-overview-head">
