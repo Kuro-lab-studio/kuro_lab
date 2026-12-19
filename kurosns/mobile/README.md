@@ -13,8 +13,8 @@ This directory is an independently maintained mobile application. The PC applica
 
 After this branch is merged and published:
 
-- Mobile web: `https://kurolab.cc.cd/kurosns/mobile/`
-- PC web: `https://kurolab.cc.cd/kurosns/`
+- Mobile web: `https://kurosns.cc.cd/mobile/`
+- PC web: `https://kurosns.cc.cd/`
 
 ## Capacitor
 
