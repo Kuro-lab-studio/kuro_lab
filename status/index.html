@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7fb">
+  <meta name="description" content="KUROLABが提供するサービス、データベース、外部インフラの稼働状況と障害情報を確認できます。">
+  <title>稼働状況 | KUROLAB STATUS</title>
+  <link rel="icon" href="/assets/brand/logo/kurolab_icon_maru_48.png">
+  <link rel="stylesheet" href="/status/status.css?v=20261219-status1">
+  <script defer src="/status/status.js?v=20261219-status1"></script>
+</head>
+<body>
+  <div class="status-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="KUROLAB ホーム">
+        <img src="/assets/brand/logo/kurolab_icon_maru_48.png" alt="" width="38" height="38">
+        <span><strong>KUROLAB</strong><small>STATUS</small></span>
+      </a>
+      <nav aria-label="サービス">
+        <a href="/">ホーム</a>
+        <a href="https://kurosns.cc.cd/">SNS</a>
+        <a href="https://kurogame.cc.cd/">GAMES</a>
+        <a href="/market/">MARKET</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="eyebrow">SERVICE HEALTH & INCIDENTS</div>
+        <div class="hero-row">
+          <div>
+            <h1>KUROLAB 稼働状況</h1>
+            <p>サービス・サーバー基盤・データベースの状態をお知らせします。</p>
+          </div>
+          <div id="overall-status" class="overall-pill status-unknown" role="status" aria-live="polite">
+            <span class="status-dot"></span><span>確認中</span>
+          </div>
+        </div>
+        <div class="hero-meta">
+          <span id="last-updated">監視データを読み込んでいます…</span>
+          <span class="auto-refresh"><i></i> 自動更新 60秒</span>
+        </div>
+      </section>
+
+      <section id="active-incidents-section" class="section incident-section" hidden>
+        <div class="section-heading">
+          <div><div class="eyebrow">ACTIVE INCIDENTS</div><h2>発生中の障害・メンテナンス</h2></div>
+          <span id="active-incident-count" class="count-pill">0件</span>
+        </div>
+        <div id="active-incidents" class="incident-list"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-heading">
+          <div><div class="eyebrow">COMPONENT STATUS</div><h2>サービス・システム別の状況</h2></div>
+          <span id="component-count" class="muted-label">監視対象を確認中</span>
+        </div>
+        <div id="components" class="component-groups">
+          <div class="loading-card">各サービスの状態を確認しています…</div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-heading history-heading">
+          <div><div class="eyebrow">UPTIME HISTORY</div><h2>稼働履歴</h2><p>監視チェック結果を時間ごとに表示します。</p></div>
+          <div class="range-switch" role="group" aria-label="履歴期間">
+            <button type="button" data-range="24h" class="active" aria-pressed="true">24時間</button>
+            <button type="button" data-range="7d" aria-pressed="false">7日間</button>
+          </div>
+        </div>
+        <div id="history" class="history-list"><div class="loading-card">履歴を読み込んでいます…</div></div>
+        <div class="legend">
+          <span><i class="legend-operational"></i>正常</span>
+          <span><i class="legend-degraded"></i>一部不安定</span>
+          <span><i class="legend-outage"></i>障害</span>
+          <span><i class="legend-unknown"></i>データなし</span>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-heading"><div><div class="eyebrow">INFRASTRUCTURE</div><h2>サーバー・インフラ情報</h2></div></div>
+        <div class="infra-grid">
+          <article class="infra-card">
+            <div class="infra-icon">⌁</div><h3>応答速度</h3>
+            <p>各サイト・データベースへの監視リクエストの応答時間を記録します。</p>
+            <strong>実測値をサービス別に表示</strong>
+          </article>
+          <article class="infra-card">
+            <div class="infra-icon">▤</div><h3>データベース</h3>
+            <p>D1および現在有効なマーケットデータベースへ読み取り専用の接続確認を行います。</p>
+            <strong>SELECT 1 による接続確認</strong>
+          </article>
+          <article class="infra-card">
+            <div class="infra-icon">◫</div><h3>CPU・メモリ・ディスク</h3>
+            <p>KUROLAB本体はCloudflare Workersのサーバーレス構成です。一般的な仮想サーバーのCPU使用率・RAM・ディスク残量は、この構成から直接取得できません。</p>
+            <strong>ホスト単位の値は非対応</strong>
+          </article>
+          <article class="infra-card">
+            <div class="infra-icon">◉</div><h3>外部インフラ</h3>
+            <p>Cloudflare・Supabase・Cloudinaryは、各社が公開している共通ステータスを参照します。</p>
+            <strong>個別契約・アカウントの内部値ではありません</strong>
+          </article>
+        </div>
+        <p class="infra-note">表示される稼働率はこのページの監視チェックに基づく参考値です。サービスの全機能やユーザーごとの利用可否を保証するものではありません。</p>
+      </section>
+
+      <section class="section">
+        <div class="section-heading"><div><div class="eyebrow">RECENT UPDATES</div><h2>障害・メンテナンス履歴</h2></div></div>
+        <div id="incident-history" class="incident-list"><div class="empty-state">履歴を読み込んでいます…</div></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-brand">KUROLAB STATUS</div>
+      <p>開発・運営：KUROLAB</p>
+      <div><a href="/">KUROLABトップ</a><a href="/about/">開発元について</a><a href="/status/admin/">管理者向け</a></div>
+      <small>© 2026 KUROLAB. Status information is based on automated checks.</small>
+    </footer>
+  </div>
+</body>
+</html>
