@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildKuroMarketPublicSnapshotFromRow } from "../kuro-market-d1.js";
-import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot } from "../kuro-market-turso.js";
+import {
+  getKuroMarketPublicConfig,
+  isKuroMarketSnapshotAtLeastAsFresh,
+  readKuroMarketPublicSnapshot
+} from "../kuro-market-turso.js";
 
 const source = readFileSync(new URL("../kuro-market-turso.js", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
@@ -73,9 +77,30 @@ test("browser reader calls only the same-origin cached Worker endpoint", () => {
   assert.match(source, /market_public_snapshot/);
 });
 
-test("market snapshot publication is monotonic and forced refresh bypasses Worker cache", () => {
-  assert.ok(source.includes("WHERE excluded.version > market_public_snapshot.version"),
-    "a delayed snapshot with an equal or older revision cannot overwrite the current book");
+test("snapshot ordering accepts a fresh post-reset revision and rejects delayed stale publishes", () => {
+  const beforeReset = {
+    version: 184,
+    updatedAt: "2026-12-18T23:59:58.000Z",
+    state: { halt: true, cos: [] }
+  };
+  const afterReset = {
+    version: 1,
+    updatedAt: "2026-12-19T00:01:00.000Z",
+    state: { halt: false, cos: [] }
+  };
+  assert.equal(isKuroMarketSnapshotAtLeastAsFresh(afterReset, beforeReset), true,
+    "a newer canonical update time wins even when the market version restarted");
+  assert.equal(isKuroMarketSnapshotAtLeastAsFresh(beforeReset, afterReset), false,
+    "a delayed pre-reset publication cannot replace the newer snapshot");
+  assert.equal(isKuroMarketSnapshotAtLeastAsFresh(
+    { version: 9, updatedAt: "2026-12-19T00:02:00.000Z" },
+    { version: 8, updatedAt: "2026-12-19T00:02:00.000Z" }
+  ), true, "the version resolves equal update timestamps");
+
+  assert.ok(source.includes("WHERE excluded.updated_at > market_public_snapshot.updated_at"),
+    "the persistent snapshot compares canonical update times before versions");
+  assert.ok(source.includes("isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)"),
+    "the isolate cache uses the same reset-aware freshness rule");
   assert.ok(source.includes("cachedPublicSnapshot = snapshot"),
     "the publisher refreshes the current Worker isolate cache after the database commit");
   assert.ok(worker.includes('const forceSnapshot = url.searchParams.get("force") === "1"'));
