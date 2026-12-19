@@ -3,8 +3,36 @@
   const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
   const PUBLISHABLE_KEY = "sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
   const $ = selector => document.querySelector(selector);
+  async function cloudflareFetch(input, init) {
+    const request = new Request(input, init || {});
+    const target = new URL(request.url);
+    if (target.origin !== SUPABASE_URL) return fetch(request);
+    const bodyBuffer = ["GET", "HEAD"].includes(request.method) ? new ArrayBuffer(0) : await request.clone().arrayBuffer();
+    const bytes = new Uint8Array(bodyBuffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const bodyBase64 = bytes.length ? btoa(binary) : "";
+    const headers = Object.fromEntries(request.headers.entries());
+    const proxyResponse = await fetch("/api/cloudflare-relay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: target.pathname + target.search, method: request.method, headers, bodyBase64, clientId: "admin-console" })
+    });
+    let result;
+    try { result = await proxyResponse.json(); }
+    catch (_) { throw new Error("CloudflareプロキシからJSON以外の応答が返されました。"); }
+    if (!proxyResponse.ok || !result || typeof result.status !== "number") throw new Error(result?.error || "Cloudflare経由の通信に失敗しました。");
+    let responseBody = result.bodyText ?? "";
+    if (result.isBinary && result.bodyBase64) {
+      const raw = atob(result.bodyBase64), out = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+      responseBody = out;
+    }
+    return new Response([204, 205, 304].includes(result.status) ? null : responseBody, { status: result.status, headers: result.headers || {} });
+  }
   const db = window.supabase.createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    global: { fetch: cloudflareFetch }
   });
   const roles = { support: "サポート", moderator: "モデレーター", admin: "管理者", owner: "オーナー" };
   const statusLabels = { operational: "稼働中", degraded: "一部不調", outage: "障害", unknown: "未確認", unconfigured: "未設定" };
