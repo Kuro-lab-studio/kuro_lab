@@ -233,11 +233,11 @@ function applyMaruFavicon(html, requestPath = "") {
       '<script id="kuro-retired-rail-guard-script">' +
       '(()=>{const ids=new Set(["5c1e658b-f6d3-412a-8b97-61d2c0457e95","0e20bd78-127f-4473-948c-67d7282e7c71"]);' +
       'const names=["回転寿司","回転ずし","かいてんずし","ブロックブラスト","blockblast"];' +
-      'const norm=s=>String(s||"").normalize("NFKC").replace(/[\\s_-]+/g,"").toLowerCase();' +
+      'const norm=s=>String(s||"").normalize("NFKC").replace(/[\s_-]+/g,"").toLowerCase();' +
       'const bad=a=>{let u;try{u=new URL(a.getAttribute("href")||"",location.href)}catch(_){return false}' +
       'const label=norm([a.textContent,a.getAttribute("title"),...Array.from(a.querySelectorAll("img"),i=>i.alt)].join(" "));' +
       'return ids.has((u.searchParams.get("id")||"").toLowerCase())||' +
-      '/^\\/game\\/(?:kaiten-sushi-typing|block-blast)(?:\\/|$)/i.test(u.pathname)||' +
+      '/^\/game\/(?:kaiten-sushi-typing|block-blast)(?:\/|$)/i.test(u.pathname)||' +
       'names.some(n=>label.includes(norm(n)));};' +
       'const clean=()=>{document.querySelectorAll("a[href]").forEach(a=>{if(bad(a)){(a.closest(".kuro-auto-game,.kuro-side-game,.thumb,.game-card")||a).remove()}});' +
       'document.querySelectorAll(".kuro-game-rail").forEach(r=>{if(!r.querySelector("a[href]"))r.hidden=true})};' +
@@ -638,7 +638,7 @@ const suspensionStatusCache = new Map();
 
 async function checkActiveSuspension(headers) {
   const authorization = headers.get("authorization") || "";
-  const bearer = authorization.match(/^Bearer\\s+(.+)$/i);
+  const bearer = authorization.match(/^Bearer\s+(.+)$/i);
   if (!bearer) return null;
   const token = bearer[1].trim();
   if (!token || token.length > 8192) return null;
@@ -4984,7 +4984,7 @@ async function handleKuroD1RecentScoreCount(request, env) {
   if (!validKuroPublicUserId(gameId)) return json({ error: "invalid_game_id" }, 400);
 
   const authorization = request.headers.get("Authorization") || "";
-  const token = authorization.match(/^Bearer\\s+(.+)$/i)?.[1]?.trim() || "";
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
   if (!token || token.length > 8192 || token.split(".").length !== 3) return json({ error: "unauthorized" }, 401);
   let authUser;
   try {
@@ -5027,7 +5027,7 @@ async function handleKuroD1PlayerGameStats(request, env) {
   if (!validKuroPublicUserId(userId)) return json({ error: "invalid_user_id" }, 400);
 
   const authorization = request.headers.get("Authorization") || "";
-  const token = authorization.match(/^Bearer\\s+(.+)$/i)?.[1]?.trim() || "";
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
   if (!token || token.length > 8192 || token.split(".").length !== 3) {
     return json({ error: "unauthorized" }, 401);
   }
@@ -5655,14 +5655,14 @@ async function handleKuroGameAdminRelay(request) {
   }
 
   const authorization = request.headers.get("Authorization") || "";
-  if (!/^Bearer\\s+\\S{1,8192}$/i.test(authorization)) {
+  if (!/^Bearer\s+\\S{1,8192}$/i.test(authorization)) {
     return json({ error: "ログイン状態を確認できません。再ログインしてください。" }, 401);
   }
 
   let body;
   if (method !== "GET" && method !== "HEAD") {
     const contentType = request.headers.get("Content-Type") || "";
-    if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) {
+    if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
       return json({ error: "JSON request body required" }, 415);
     }
     body = await request.arrayBuffer();
@@ -6159,7 +6159,7 @@ export default {
 
     if (url.pathname === "/api/kuro-d1/coin-summary") {
       const authorization = request.headers.get("Authorization") || "";
-      if (!/^Bearer\\s+\\S+/i.test(authorization)) return json({ error: "unauthorized" }, 401);
+      if (!/^Bearer\s+\\S+/i.test(authorization)) return json({ error: "unauthorized" }, 401);
       try {
         const upstream = await fetch(SUPABASE_URL + "/functions/v1/kuro-market-points", {
           method: "POST",
