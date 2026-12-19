@@ -263,6 +263,7 @@ const toolInfo={
  admin:{name:"KURO Admin",url:"/admin/?product=ops",icon:"◈",group:"admin"},
  "admin-ops":{name:"KURO Admin 運営管理",url:"/admin/?product=ops",icon:"◈",group:"admin"},
  "admin-sns":{name:"KURO SNS 運営管理",url:"/admin/?product=sns",icon:"◎",group:"admin"},
+ "sns-reports":{name:"KURO SNS 通報管理",url:"https://kurosns.cc.cd/admin/reports/",icon:"⚑",group:"admin"},
  "admin-lab":{name:"KURO Lab 管理",url:"/admin/?product=lab",icon:"⌂",group:"admin"},
  "game-projects":{name:"Game Studio プロジェクト",url:"/game-studio/projects.html",icon:"⌘",group:"studio"},
  "game-editor":{name:"Game Studio コードエディター",url:"/game-studio/code.html",icon:"✎",group:"studio"},
@@ -371,7 +372,7 @@ function applyFilter(){
  document.querySelectorAll(".tool-card").forEach(card=>{
   const group=card.dataset.group;
   const favoriteId=cardFavoriteMap[group];
-  const ids=group==="admin"?["admin","admin-ops","admin-sns","admin-lab"]:group==="studio"?["game-projects","game-editor","game-online","game-manual"]:group==="shop"?["shop-studio"]:group==="security"?["security-monitor"]:group==="market"?["market-admin"]:[];
+  const ids=group==="admin"?["admin","admin-ops","admin-sns","sns-reports","admin-lab"]:group==="studio"?["game-projects","game-editor","game-online","game-manual"]:group==="shop"?["shop-studio"]:group==="security"?["security-monitor"]:group==="market"?["market-admin"]:[];
   const matchQuery=!q||(card.innerText+" "+card.dataset.search).toLocaleLowerCase().includes(q);
   let matchFilter=activeFilter==="all"||activeFilter===group;
   if(activeFilter==="favorites")matchFilter=favorites.includes(favoriteId);
