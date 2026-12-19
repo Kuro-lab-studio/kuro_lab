@@ -2292,43 +2292,44 @@ async function marketCompanyRenameTableExists(db, tableName) {
   ).bind(tableName).first();
   return Boolean(row?.name);
 }
-async function prepareMarketCompanySymbolReferenceUpdates(db, oldSymbol, newSymbol) {
+async function prepareMarketCompanySymbolReferenceUpdates(db, authDb, oldSymbol, newSymbol) {
   const definitions = [
-    { table: "market_company_credentials", column: "company_symbol",
+    { db: "auth", table: "market_company_credentials", column: "company_symbol",
       sql: "UPDATE market_company_credentials SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_company_sessions", column: "company_symbol",
+    { db: "auth", table: "market_company_sessions", column: "company_symbol",
       sql: "UPDATE market_company_sessions SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_company_auth_attempts", column: "company_symbol",
+    { db: "auth", table: "market_company_auth_attempts", column: "company_symbol",
       sql: "UPDATE market_company_auth_attempts SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_company_employees", column: "company_symbol",
+    { db: "market", table: "market_company_employees", column: "company_symbol",
       sql: "UPDATE market_company_employees SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_company_work_invites", column: "company_symbol",
+    { db: "market", table: "market_company_work_invites", column: "company_symbol",
       sql: "UPDATE market_company_work_invites SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_company_payroll_ledger", column: "company_symbol",
+    { db: "market", table: "market_company_payroll_ledger", column: "company_symbol",
       sql: "UPDATE market_company_payroll_ledger SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_company_operating_ledger", column: "company_symbol",
+    { db: "market", table: "market_company_operating_ledger", column: "company_symbol",
       sql: "UPDATE market_company_operating_ledger SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_company_operating_ledger_meta", column: "company_symbol",
+    { db: "market", table: "market_company_operating_ledger_meta", column: "company_symbol",
       sql: "UPDATE market_company_operating_ledger_meta SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_shop_company_sales", column: "company_symbol",
+    { db: "market", table: "market_shop_company_sales", column: "company_symbol",
       sql: "UPDATE market_shop_company_sales SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_shop_company_supply", column: "company_symbol",
+    { db: "market", table: "market_shop_company_supply", column: "company_symbol",
       sql: "UPDATE market_shop_company_supply SET company_symbol=? WHERE company_symbol=?" },
-    { table: "market_ai_companies", column: "symbol",
+    { db: "market", table: "market_ai_companies", column: "symbol",
       sql: "UPDATE market_ai_companies SET symbol=? WHERE symbol=?" },
-    { table: "market_ai_company_decisions", column: "symbol",
+    { db: "market", table: "market_ai_company_decisions", column: "symbol",
       sql: "UPDATE market_ai_company_decisions SET symbol=? WHERE symbol=?" },
-    { table: "market_ai_company_actions", column: "symbol",
+    { db: "market", table: "market_ai_company_actions", column: "symbol",
       sql: "UPDATE market_ai_company_actions SET symbol=?,details_json=REPLACE(details_json,?,?) WHERE symbol=?" },
-    { table: "market_bot_trades", column: "symbol",
+    { db: "market", table: "market_bot_trades", column: "symbol",
       sql: "UPDATE market_bot_trades SET symbol=? WHERE symbol=?" },
-    { table: "market_supply_review_queue", column: "symbol",
+    { db: "market", table: "market_supply_review_queue", column: "symbol",
       sql: "UPDATE market_supply_review_queue SET symbol=?,payload_json=REPLACE(payload_json,?,?) WHERE symbol=?" }
   ];
-  const optionalOperations = [];
+  const marketOperations = [], authOperations = [], authRollbackOperations = [];
   for (const item of definitions) {
-    if (!await marketCompanyRenameTableExists(db, item.table)) continue;
-    const occupied = await db.prepare(
+    const targetDb = item.db === "auth" ? authDb : db;
+    if (!targetDb || !await marketCompanyRenameTableExists(targetDb, item.table)) continue;
+    const occupied = await targetDb.prepare(
       "SELECT 1 AS occupied FROM " + item.table + " WHERE " + item.column + "=? LIMIT 1"
     ).bind(newSymbol).first();
     if (occupied) {
@@ -2337,17 +2338,23 @@ async function prepareMarketCompanySymbolReferenceUpdates(db, oldSymbol, newSymb
         { status: 409 }
       );
     }
-    if (item.table === "market_ai_company_actions" || item.table === "market_supply_review_queue") {
-      const from = '"symbol":"' + oldSymbol + '"';
-      const to = '"symbol":"' + newSymbol + '"';
-      optionalOperations.push(db.prepare(item.sql).bind(newSymbol, from, to, oldSymbol));
+    const forwardValues = item.table === "market_ai_company_actions" || item.table === "market_supply_review_queue"
+      ? [newSymbol, '"symbol":"' + oldSymbol + '"', '"symbol":"' + newSymbol + '"', oldSymbol]
+      : [newSymbol, oldSymbol];
+    const reverseValues = item.table === "market_ai_company_actions" || item.table === "market_supply_review_queue"
+      ? [oldSymbol, '"symbol":"' + newSymbol + '"', '"symbol":"' + oldSymbol + '"', newSymbol]
+      : [oldSymbol, newSymbol];
+    const forward = targetDb.prepare(item.sql).bind(...forwardValues);
+    if (targetDb === db) {
+      marketOperations.push(forward);
     } else {
-      optionalOperations.push(db.prepare(item.sql).bind(newSymbol, oldSymbol));
+      authOperations.push(forward);
+      authRollbackOperations.push(targetDb.prepare(item.sql).bind(...reverseValues));
     }
   }
-  return optionalOperations;
+  return { marketOperations, authOperations, authRollbackOperations };
 }
-async function renameMarketCompanySymbol(db, sharedRow, current, company, oldSymbol, newSymbol, userId) {
+async function renameMarketCompanySymbol(db, authDb, sharedRow, current, company, oldSymbol, newSymbol, userId) {
   if (!/^[A-Z0-9]{2,6}$/.test(newSymbol)) {
     throw Object.assign(new Error("銘柄コードは半角英数字2〜6文字で入力してください。"), { status: 400 });
   }
@@ -2404,7 +2411,7 @@ async function renameMarketCompanySymbol(db, sharedRow, current, company, oldSym
     }
   }
 
-  const optionalOperations = await prepareMarketCompanySymbolReferenceUpdates(db, oldSymbol, newSymbol);
+  if (!authDb) throw Object.assign(new Error('会社認証データベースに接続できません。'), { status: 503 });\n  const referenceUpdates = await prepareMarketCompanySymbolReferenceUpdates(db, authDb, oldSymbol, newSymbol);\n  const optionalOperations = referenceUpdates.marketOperations;
   let botPortfolioUpdate = null;
   if (await marketCompanyRenameTableExists(db, "market_bot_portfolio")) {
     const portfolio = await db.prepare(
@@ -2450,7 +2457,27 @@ async function renameMarketCompanySymbol(db, sharedRow, current, company, oldSym
   );
   const requiredOperations = [sharedUpdate, ...accountUpdates];
   if (botPortfolioUpdate) requiredOperations.push(botPortfolioUpdate);
-  await guardedBatchWithOptional(db, requiredOperations, optionalOperations);
+  let authReferencesMoved = false;
+  try {
+    if (authDb !== db && referenceUpdates.authOperations.length) {
+      if (typeof authDb.batch !== "function") {
+        throw Object.assign(new Error("会社認証データベースの一括更新機能を利用できません。"), { status: 503 });
+      }
+      await authDb.batch(referenceUpdates.authOperations);
+      authReferencesMoved = true;
+    }
+    await guardedBatchWithOptional(db, requiredOperations, optionalOperations);
+  } catch (error) {
+    if (authReferencesMoved) {
+      try {
+        await authDb.batch(referenceUpdates.authRollbackOperations);
+      } catch (rollbackError) {
+        console.error("KURO Market company code rename auth rollback failed", rollbackError?.message || rollbackError);
+        throw Object.assign(new Error("市場データの更新に失敗し、会社ログイン情報の自動復元も完了できませんでした。管理者による確認が必要です。"), { status: 503 });
+      }
+    }
+    throw error;
+  }
   return { oldSymbol, newSymbol, state: next, updatedAccounts: accountUpdates.length };
 }
 
@@ -2536,8 +2563,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
 
   if (body.action === "rename_symbol") {
     const newSymbol = String(body.newSymbol || "").trim().toUpperCase();
+    const companyAuthDb = await getKuroMarketAuthDb(env);
     const renamed = await renameMarketCompanySymbol(
-      db, sharedRow, current, company, symbol, newSymbol, auth.user.id
+      db, companyAuthDb, sharedRow, current, company, symbol, newSymbol, auth.user.id
     );
     await adminAudit(db, auth.user.id, "company_symbol_changed", auth.user.id, {
       oldSymbol: renamed.oldSymbol, newSymbol: renamed.newSymbol,
