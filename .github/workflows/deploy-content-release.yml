@@ -1,4 +1,5 @@
 name: Deploy KUROLAB content-only release
+# Registered on the default branch before this production release.
 
 on:
   push:
