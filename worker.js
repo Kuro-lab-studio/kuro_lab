@@ -5701,6 +5701,34 @@ async function handleKuroGameAdminRelay(request) {
   }
 }
 
+const KURO_DEVELOPMENT_CREDIT_CSS =
+  '<link rel="stylesheet" href="/assets/css/kuro-development-credit.css?v=20261219">';
+const KURO_DEVELOPMENT_CREDIT_MARKUP =
+  '<div class="kuro-development-credit" role="contentinfo" aria-label="開発元情報">' +
+  '<span>開発元：<strong>KUROLAB</strong></span>' +
+  '<a href="https://kurolab.cc.cd/about/" aria-label="KUROLABの開発元・サービス情報">KUROLABについて</a>' +
+  '</div>';
+
+function applyKuroDevelopmentCredit(html, requestPath = "") {
+  let output = String(html || "");
+  const pathname = String(requestPath || "");
+
+  // Keep user-published game documents fully isolated from KUROLAB site chrome.
+  if (pathname.startsWith("/game-source/published/")) return output;
+  if (output.includes('class="kuro-development-credit"')) return output;
+
+  if (/<\/head>/i.test(output) && !output.includes('kuro-development-credit.css')) {
+    output = output.replace(/<\/head>/i, KURO_DEVELOPMENT_CREDIT_CSS + "</head>");
+  }
+
+  if (/<\/body>/i.test(output)) {
+    output = output.replace(/<\/body>/i, KURO_DEVELOPMENT_CREDIT_MARKUP + "</body>");
+  } else {
+    output += KURO_DEVELOPMENT_CREDIT_MARKUP;
+  }
+  return output;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -6588,7 +6616,10 @@ export default {
 
           if (liveContentType.startsWith("text/html")) {
             headers.set("Content-Security-Policy", "default-src 'self' https: data:; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https:; worker-src 'self' blob:; child-src 'self' blob:; style-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://fonts.googleapis.com https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com https: wss:; frame-src 'self' https://challenges.cloudflare.com https:; object-src 'none'; base-uri 'self'");
-            const liveHtml = applyMaruFavicon(await liveAssetResponse.text(), url.pathname);
+            const liveHtml = applyKuroDevelopmentCredit(
+              applyMaruFavicon(await liveAssetResponse.text(), url.pathname),
+              url.pathname
+            );
             return new Response(liveHtml, {
               status: liveAssetResponse.status,
               statusText: liveAssetResponse.statusText,
@@ -6619,7 +6650,12 @@ export default {
 
     if (assetType.toLowerCase().includes("text/html")) {
       const html = await assetResponse.clone().text();
-      const refreshedHtml = applyMaruFavicon(html, url.pathname);
+      const refreshedHtml = applyKuroDevelopmentCredit(
+        applyMaruFavicon(html, url.pathname),
+        url.pathname
+      );
+      fallbackHeaders.delete("content-length");
+      fallbackHeaders.delete("content-encoding");
       return new Response(refreshedHtml, {
         status: assetResponse.status,
         statusText: assetResponse.statusText,
