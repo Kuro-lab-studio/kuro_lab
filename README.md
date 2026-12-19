@@ -1,6 +1,6 @@
-# KURO Lab（クロラボ）
+# KUROLAB（クロラボ）
 
-KURO Lab（KURO Lab / クロラボ）は、オリジナルのWebサービスやブラウザゲームを企画・開発・運営するプロジェクトです。
+KUROLAB（KURO Lab／クロラボ）は、オリジナルのWebサービスやブラウザゲームを企画・開発・運営するプロジェクトです。
 
 **公式サイト： https://kurolab.cc.cd/**
 
@@ -19,7 +19,7 @@ KURO Lab（KURO Lab / クロラボ）は、オリジナルのWebサービスや�
 
 ## サイト情報
 
-- 開発者プロフィール： https://kurolab.cc.cd/developer/
+- KUROLAB開発情報： https://kurolab.cc.cd/developer/
 - サイトマップ： https://kurolab.cc.cd/sitemap.xml
 
-このリポジトリは、KURO Lab公式サイトと関連するWebサービス・ゲームの公開用コードを管理しています。
+このリポジトリは、KUROLAB公式サイトと関連するWebサービス・ゲームの公開用コードを管理しています。
