@@ -214,8 +214,70 @@ function initCompany(company) {
   c.vol = Number.isFinite(Number(c.vol)) && Number(c.vol) >= 0 ? Number(c.vol) : 0;
   return c;
 }
+function marketCompanyIdentityNumber(sequence) {
+  return "KCO-" + String(Math.max(1, Math.floor(Number(sequence) || 1))).padStart(6, "0");
+}
+function ensureMarketCompanyIdentities(state) {
+  if (!state || typeof state !== "object" || Array.isArray(state)) return state;
+  state.cos = Array.isArray(state.cos) ? state.cos : [];
+  state.corp = state.corp && typeof state.corp === "object" && !Array.isArray(state.corp)
+    ? state.corp : {};
+  let sequence = Math.max(0, Math.floor(Number(state.companyIdentitySeq) || 0));
+  const identityPattern = /^KCO-(\\d{6,})$/;
+  for (const company of state.cos) {
+    const match = String(company?.companyId || "").match(identityPattern);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isSafeInteger(parsed)) sequence = Math.max(sequence, parsed);
+    }
+  }
+  const used = new Set();
+  for (const company of state.cos) {
+    if (!company || typeof company !== "object" || Array.isArray(company)) continue;
+    let companyId = String(company.companyId || "");
+    const match = companyId.match(identityPattern);
+    const parsed = match ? Number(match[1]) : 0;
+    if (!match || !Number.isSafeInteger(parsed) || used.has(companyId)) {
+      do {
+        sequence++;
+        companyId = marketCompanyIdentityNumber(sequence);
+      } while (used.has(companyId));
+      company.companyId = companyId;
+    } else {
+      sequence = Math.max(sequence, parsed);
+    }
+    used.add(companyId);
+    const record = state.corp[company.s];
+    if (record && typeof record === "object" && !Array.isArray(record)) {
+      record.companyId = companyId;
+    }
+  }
+  state.companyIdentityVersion = 1;
+  state.companyIdentitySeq = sequence;
+  return state;
+}
+function marketCompanyIdentityMigrationNeeded(state) {
+  if (!state || typeof state !== "object" || Array.isArray(state) ||
+      Number(state.companyIdentityVersion) !== 1 ||
+      !Number.isSafeInteger(Number(state.companyIdentitySeq)) || Number(state.companyIdentitySeq) < 0) return true;
+  const ids = new Set();
+  let maximum = 0;
+  for (const company of Array.isArray(state.cos) ? state.cos : []) {
+    const id = String(company?.companyId || "");
+    const match = id.match(/^KCO-(\\d{6,})$/);
+    const sequence = match ? Number(match[1]) : 0;
+    if (!match || !Number.isSafeInteger(sequence) || ids.has(id)) return true;
+    ids.add(id);
+    maximum = Math.max(maximum, sequence);
+    const record = state.corp?.[company.s];
+    if (record && typeof record === "object" && !Array.isArray(record) && record.companyId !== id) return true;
+  }
+  return Number(state.companyIdentitySeq) < maximum;
+}
 function defaultMarketState() {
   return {
+    companyIdentityVersion: 1,
+    companyIdentitySeq: 0,
     cos: DEFAULT_COMPANIES.map(initCompany),
     fx: [],
     news: [],
@@ -315,7 +377,9 @@ function normalizeMarketState(value) {
         : []]))
     : {};
   const priceBars = normalizeMarketPriceBars(source.priceBars, priceHistory);
-  return {
+  const normalized = {
+    companyIdentityVersion: Number(source.companyIdentityVersion) || 0,
+    companyIdentitySeq: Math.max(0, Math.floor(Number(source.companyIdentitySeq) || 0)),
     cos, fx, news, newsArticles, newsSettings, notice, halt: Boolean(source.halt),
     peg: { c: pegCurrency, n: Number.isFinite(pegNumber) && pegNumber > 0 && pegNumber < 1e9 ? pegNumber : 1 },
     corp: source.corp && typeof source.corp === "object" && !Array.isArray(source.corp) ? Object.fromEntries(Object.entries(source.corp).filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))) : {},
@@ -326,6 +390,7 @@ function normalizeMarketState(value) {
     priceHistory,
     priceBars
   };
+  return ensureMarketCompanyIdentities(normalized);
 }
 function accountFromRow(row) {
   return {
@@ -655,7 +720,33 @@ async function ensureSharedState(db) {
   await db.prepare(
     "INSERT OR IGNORE INTO market_shared_state(id,state_json,version,last_tick_ms,updated_at,updated_by) VALUES(1,?,1,0,?,NULL)"
   ).bind(JSON.stringify(initial), now).run();
-  return await getSharedRow(db);
+  let row = await getSharedRow(db);
+  for (let attempt = 0; row && attempt < 2; attempt++) {
+    const rawState = parseJson(row.state_json, {});
+    if (!marketCompanyIdentityMigrationNeeded(rawState)) break;
+    const migrated = ensureMarketCompanyIdentities({
+      ...rawState,
+      cos: Array.isArray(rawState.cos) ? rawState.cos.map(company =>
+        company && typeof company === "object" && !Array.isArray(company) ? { ...company } : company
+      ) : [],
+      corp: rawState.corp && typeof rawState.corp === "object" && !Array.isArray(rawState.corp)
+        ? Object.fromEntries(Object.entries(rawState.corp).map(([symbol, record]) => [
+          symbol, record && typeof record === "object" && !Array.isArray(record) ? { ...record } : record
+        ])) : {}
+    });
+    const result = await db.prepare(
+      "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=? WHERE id=1 AND version=? AND config_version=?"
+    ).bind(
+      JSON.stringify(migrated), new Date().toISOString(),
+      Number(row.version || 1), Number(row.config_version || 1)
+    ).run();
+    if (Number(result?.meta?.changes || 0) > 0) {
+      row = await getSharedRow(db);
+      break;
+    }
+    row = await getSharedRow(db);
+  }
+  return row;
 }
 async function ensureUserAccount(db, userId) {
   const now = new Date().toISOString();
@@ -2480,7 +2571,10 @@ async function renameMarketCompanySymbol(db, authDb, sharedRow, current, company
     }
     throw error;
   }
-  return { oldSymbol, newSymbol, state: next, updatedAccounts: accountUpdates.length };
+  return {
+    oldSymbol, newSymbol, companyId: String(nextCompany.companyId || ""),
+    state: next, updatedAccounts: accountUpdates.length
+  };
 }
 
 async function handleKuroMarketCompanyRequest(request, env, db, origin) {
@@ -2529,6 +2623,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
         : [],
       log: [{ t: new Date().toLocaleString("ja-JP"), a: "会社を設立・IPO準備（募集価格 " + price + " KCO、発行済 " + shares + "株、創業者出資 " + used + " KCO）。初値は初回約定で決定。" }]
     };
+    ensureMarketCompanyIdentities(state);
     state.news.unshift(["本日", name + "（" + symbol + "）がIPO募集を開始しました。初値は初回約定で決定します。"]);
     state.news = state.news.slice(0, 20);
     const now = new Date().toISOString();
@@ -2571,11 +2666,11 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     );
     await adminAudit(db, auth.user.id, "company_symbol_changed", auth.user.id, {
       oldSymbol: renamed.oldSymbol, newSymbol: renamed.newSymbol,
-      updatedAccounts: renamed.updatedAccounts
+      companyId: renamed.companyId, updatedAccounts: renamed.updatedAccounts
     });
     return json({
       ok: true, oldSymbol: renamed.oldSymbol, newSymbol: renamed.newSymbol,
-      updatedAccounts: renamed.updatedAccounts,
+      companyId: renamed.companyId, updatedAccounts: renamed.updatedAccounts,
       ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1"
     }, 200, origin);
   }
