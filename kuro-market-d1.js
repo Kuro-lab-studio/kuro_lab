@@ -3194,8 +3194,8 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       applyCompanyShareIssue(current, symbol, quantity, price);
       const corp = current.corp?.[symbol];
       const lots = normalizePrimaryIssueLots(corp, company, symbol);
-      const ownLot = [...lots].reverse().find(item => Number(item.quantity) >= quantity && Math.abs(Number(item.price) - price) < 1e-8);
-      if (!ownLot) throw Object.assign(new Error("自己株式用の新株ロットを作成できませんでした。"), { status: 500 });
+      const ownLot = lots[lots.length - 1];
+      if (!ownLot || Number(ownLot.quantity) < quantity || Math.abs(Number(ownLot.price) - price) >= 1e-8) throw Object.assign(new Error("自己株式用の新株ロットを作成できませんでした。"), { status: 500 });
       ownLot.quantity -= quantity;
       corp.primaryIssueLots = lots.filter(item => Number(item.quantity) > 0);
       corp.primaryAvailableShares = Math.max(0, Math.floor(Number(corp.primaryAvailableShares || 0)) - quantity);
