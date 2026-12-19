@@ -584,10 +584,10 @@ ops(){return`<div class="grid g2"><div class="card"><h2>株価ショック（一
  <label class="chk" style="margin-top:12px"><input type="checkbox" id="sk_o">前日終値も同じ比率で動かす（値幅制限を回避）</label>
  <button class="btn mt" onclick="shock()">確認へ進む</button><p class="note">チェックなしの場合、前日終値±${LIMIT*100}%の範囲に収まるよう制限されます。</p></div></div>
  <div class="card"><h2>日次リセット（寄り付き）</h2><div class="body"><div class="frm">${field('対象','<select id="rs_t">'+coOpts(1)+'</select>')}</div><button class="btn mt" onclick="resetDay()">確認へ進む</button><p class="note">現在の株価を新しい前日終値にし、騰落率を0%に戻します。高値・安値・出来高もリセットされます。</p></div></div>
- <div class="card"><h2>株価の値動きデータを初期化</h2><div class="body"><p class="note" style="margin:0 0 12px">全銘柄の株価・始値・前日終値・高値・安値と値動き履歴を消去します。出来高を0にし、発行済株式数も未設定に戻します。銘柄名・コード・業種・企業情報・市場設定・実レートの為替データは保持されます。</p><button class="btn r" onclick="resetStockPrices()">全銘柄の値動きをリセット</button></div></div>
+ <div class="card"><h2>株価の値動きデータを初期化</h2><div class="body"><p class="note" style="margin:0 0 12px">全銘柄の株価・始値・前日終値・高値・安値と値動き履歴を消去します。出来高のみ0にし、発行済株式数・自己株式・募集株・ユーザー/BOTの保有株・未約定注文は保持します。</p><button class="btn r" onclick="resetStockPrices()">全銘柄の値動きをリセット</button></div></div>
  <div class="card"><h2>株式分割</h2><div class="body"><div class="frm">${field('銘柄','<select id="sp_t">'+coOpts()+'</select>')}${field('分割倍率（2＝1株を2株に）','<input id="sp_n" type="number" min="2" step="1" placeholder="例 2">')}</div><button class="btn mt" onclick="split()">確認へ進む</button><p class="note">株価・前日終値は1/倍率、発行済株式数・保有数量・注文数量は倍率倍になります。時価総額と評価額は変わりません。</p></div></div>
  <div class="card"><h2>増資（新株の発行）</h2><div class="body"><div class="frm">${field('銘柄','<select id="cp_t">'+coOpts()+'</select>')}${field('新規発行株数','<input id="cp_v" type="number" min="1" step="1" placeholder="例 100000">')}${field('新株の募集価格 (KCO)','<input id="cp_p" type="number" min="0.01" step="0.01" placeholder="未入力なら現在値">')}</div><button class="btn mt" onclick="capital()">確認へ進む</button><p class="note">新株は募集価格で販売され、買い手が購入した時点で会社資金に入金されます。発行しただけでは株価は変わりません。既存株主の持分割合は希薄化します。</p></div></div>
- <div class="card"><h2>配当の支払い</h2><div class="body"><div class="frm">${field('銘柄','<select id="dv_t">'+coOpts()+'</select>')}${field('1株あたり配当 (KCO)','<input id="dv_d" type="number" min="0.01" step="0.01" placeholder="例 1">')}</div><button class="btn mt" onclick="dividend()">確認へ進む</button><p class="note">保有数量×配当をKCO残高に加算します。</p></div></div></div>`},
+</div>`},
 asset(){const s=S,hr=Object.entries(s.hold).map(([k,h])=>{const c=s.cos.find(x=>x.s===k);return`<tr><td>${c?esc(c.n):esc(k)}<span class="sec">${esc(k)}</span></td><td class="num">${f(h.q,0)}</td><td class="num">${f(h.a)}</td><td class="num">${c?f(h.q*c.p):'-'}</td><td><button class="btn sm r" onclick="clearHold('${esc(k)}')">全数量を削除</button></td></tr>`}).join(''),
  wr=Object.entries(s.wal).map(([c,w])=>`<tr><td>${esc(c)}</td><td class="num">${f(w.q)}</td><td class="num">${f(w.c)}</td><td><button class="btn sm r" onclick="clearWal('${esc(c)}')">削除</button></td></tr>`).join('');
  return`<div class="grid g2"><div class="card"><h2>KCO残高の増減<span class="num">現在 ${f(s.cash)} KCO</span></h2><div class="body"><div class="frm">${field('増減（＋/−）','<input id="cs_v" type="number" step="any" placeholder="例 +500 / -200">')}${field('単位','<select id="cs_u"><option value="a">KCO</option><option value="%">％（現在残高に対して）</option></select>')}<button class="btn" onclick="adjCash()">確認へ進む</button></div></div></div>
@@ -832,9 +832,9 @@ function resetStockPrices(){
  go({title:'全銘柄の株価変動データを初期化します',danger:1,word:'リセット',ok:'値動きをリセット',lines:[
   `対象：全銘柄（${count}社）`,
   '全銘柄の株価・始値・前日終値・高値・安値と値動き履歴を消去します。',
-  '出来高を0にし、初値と発行済株式数も未設定へ戻します。',
-  '銘柄名・コード・業種・会社情報・市場設定・実レートの為替データは残します。',
-  'リセット後に自動で株価は生成されません。管理者が初値と発行済株式数を設定するまで売買できません。'
+  '出来高と値動き履歴のみをリセットします。',
+  '発行済株式数・自己株式・未販売の募集株・ユーザー/BOTの保有株・未約定注文は変更しません。',
+  '株価は管理者が再設定するまで売買できません。銘柄名・コード・会社情報・市場設定は保持されます。'
  ]},()=>{void runMarketAdminAction('reset_stock_prices',{},'全銘柄の株価変動データを初期化しました')});
 }
 function split(){
@@ -844,15 +844,13 @@ function split(){
   `${c.n}（${t}）1株 → ${n}株`,
   `株価：${f(c.p)} → ${f(c.p/n)} KCO`,
   `発行済株式数：${f(c.sh,0)} → ${f(c.sh*n,0)}株`,
-  '全ユーザーの保有株または指値注文が残っている場合、資産保護のため処理は拒否されます。'
+  'ユーザーとBOTの保有数量・平均取得単価・未約定注文も分割比率に合わせて調整されます。'
  ]},()=>{void runMarketAdminAction('split_company',{symbol:t,multiplier:n},`株式分割：${c.n}（${t}）1株→${n}株`)});
 }
 function capital(){const t=val('cp_t'),q=Math.floor(inp('cp_v')),rawPrice=txt('cp_p'),c=S.cos.find(x=>x.s===t),price=rawPrice?Number(rawPrice):Number(c?.p);if(!c||!(q>0)||!Number.isSafeInteger(q)||!(price>0)||!Number.isFinite(price))return toast('銘柄・新規発行株数・募集価格を正しく入力してください',1);
  const dilution=q/(Math.max(0,Number(c.sh)||0)+q)*100;
  go({title:'新株を発行して増資します',danger:dilution>=10,ok:'発行する',lines:[`${c.n}（${t}）`,`新株：${f(q,0)}株 × ${f(price)} KCO`,`発行済株式数：${f(c.sh,0)} → ${f(Number(c.sh)+q,0)}株`,`既存株主の持分希薄化：約 ${f(dilution,2)}%`,'募集価格は市場株価と別です。実際の初値・株価は約定価格で決まります。']},()=>{void runMarketAdminAction('issue_company_shares',{symbol:t,quantity:q,price},`増資：${c.n}（${t}）新株 ${f(q,0)}株`)});}
-function dividend(){const t=val('dv_t'),d=inp('dv_d'),c=S.cos.find(x=>x.s===t),h=S.hold[t];if(!c||!(d>0))return toast('銘柄と配当額を入力してください',1);if(!h||h.q<=0)return toast('この銘柄の保有者がいません',1);
- go({title:'配当を支払います',danger:h.q*d>=5000,ok:'支払う',lines:[`${c.n}（${t}）`,`1株 ${f(d)} KCO × ${f(h.q,0)}株 ＝ ${f(h.q*d)} KCO をKCO残高に加算します。`]},
-  ()=>mut(s=>{const k=s.cos.find(x=>x.s===t),hh=s.hold[t];if(!k)return{e:'銘柄が見つかりません'};if(!hh||hh.q<=0)return{e:'この銘柄の保有者がいません'};const a=hh.q*d;s.cash+=a;return{m:`配当支払い：${k.n} 1株 ${f(d)} KCO × ${f(hh.q,0)}株 ＝ ${f(a)} KCO`}}))}
+/* 配当は企業管理画面のサーバー処理を使用します。 */
 /* ===== 操作：資産 ===== */
 function adjCash(){const v=inp('cs_v'),u=val('cs_u');if(!isFinite(v)||!v)return toast('増減を入れてください（例：+500 または -200）',1);
  const diff=u==='%'?S.cash*v/100:v,nb=S.cash+diff;if(nb<0)return toast('残高がマイナスになる減算はできません',1);
