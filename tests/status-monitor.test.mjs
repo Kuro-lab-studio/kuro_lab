@@ -5,11 +5,12 @@ import { deriveKuroStatus, summarizeKuroStatus } from "../status-monitor.js";
 test("status monitor requires three consecutive failures before declaring an outage", () => {
   let state = { status: "operational", consecutive_failures: 0, consecutive_successes: 3 };
   for (let attempt = 1; attempt <= 2; attempt++) {
-    state = { ...deriveKuroStatus(state, { status: "failed" }), status: deriveKuroStatus(state, { status: "failed" }).status };
+    const next = deriveKuroStatus(state, { status: "failed" });
+    state = { status: next.status, consecutive_failures: next.failures, consecutive_successes: next.successes };
     assert.equal(state.status, "degraded");
   }
-  state = { ...state, ...deriveKuroStatus(state, { status: "failed" }) };
-  assert.equal(state.status, "outage");
+  const third = deriveKuroStatus(state, { status: "failed" });
+  assert.equal(third.status, "outage");
 });
 
 test("status monitor requires two successful checks to clear an outage", () => {
@@ -17,7 +18,8 @@ test("status monitor requires two successful checks to clear an outage", () => {
   const first = deriveKuroStatus(outage, { status: "operational" });
   assert.equal(first.status, "outage");
   assert.equal(first.successes, 1);
-  const second = deriveKuroStatus({ ...outage, ...first }, { status: "operational" });
+  const intermediate = { status: first.status, consecutive_failures: first.failures, consecutive_successes: first.successes };
+  const second = deriveKuroStatus(intermediate, { status: "operational" });
   assert.equal(second.status, "operational");
   assert.equal(second.successes, 2);
 });
