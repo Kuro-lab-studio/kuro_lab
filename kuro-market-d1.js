@@ -5613,12 +5613,18 @@ export async function handleKuroMarketRequest(request, env) {
     if (url.pathname === "/api/kuro-market/state" && request.method === "GET") {
       let auth = await authenticate(request, env, { optional: true });
       let shared = await ensureSharedState(db);
-      const orderRepair = await repairLegacyMarketOrders(db, shared);
-      shared = orderRepair.sharedRow || shared;
+      const companyOnly = url.searchParams.get("company") === "1";
+      // Company management needs the shared company state, but never renders the
+      // public order book or share inventory. Avoid scanning every market account
+      // and running the order matcher on this read-only management bootstrap.
+      if (!companyOnly) {
+        const orderRepair = await repairLegacyMarketOrders(db, shared);
+        shared = orderRepair.sharedRow || shared;
+      }
       const initialVersion = Number(shared?.version || 1);
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
-      shared = await executePendingOrders(db, shared);
+      if (!companyOnly) shared = await executePendingOrders(db, shared);
       let account = null;
       if (auth.user) {
         const row = await ensureUserAccount(db, auth.user.id);
@@ -5626,11 +5632,11 @@ export async function handleKuroMarketRequest(request, env) {
       }
       const accountOnly = url.searchParams.get("account") === "1";
       const state = accountOnly ? null : sharedStateForClient(shared);
-      const shareInventory = accountOnly ? undefined : await getClientShareInventory(db, state.state);
-      const orderBook = accountOnly ? undefined : await getClientOrderBook(db, state.state);
+      const shareInventory = accountOnly || companyOnly ? undefined : await getClientShareInventory(db, state.state);
+      const orderBook = accountOnly || companyOnly ? undefined : await getClientOrderBook(db, state.state);
       const response = json(accountOnly
         ? { account, userId: auth.user?.id || null, source: "cloudflare-d1-account" }
-        : { ...state, shareInventory, orderBook, account, userId: auth.user?.id || null, source: "cloudflare-d1" }, 200, origin);
+        : { ...state, ...(companyOnly ? {} : { shareInventory, orderBook }), account, userId: auth.user?.id || null, source: companyOnly ? "cloudflare-d1-company" : "cloudflare-d1" }, 200, origin);
       if (Number(shared?.version || 1) !== initialVersion) {
         const headers = new Headers(response.headers);
         headers.set("X-Kuro-Market-Public-Changed", "1");
