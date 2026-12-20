@@ -72,21 +72,30 @@ jobs:
           echo "market_only=$market_only" >> "$GITHUB_OUTPUT"
           echo "Market-only push: $market_only"
 
-          error_page_only=true
-          has_error_page_change=false
-          for file in "${push_changed[@]}"; do
-            case "$file" in
-              .github/workflows/deploy-kuro-lab.yml|.assetsignore)
-                ;;
-              worker.js|http-error-page.js|tests/http-error-page.test.mjs)
-                has_error_page_change=true
-                ;;
-              *)
-                error_page_only=false
-                ;;
-            esac
-          done
-          if [[ "$has_error_page_change" != "true" ]]; then error_page_only=false; fi
+          # Classify the complete unshipped HTTP 500 change, not just the last
+          # workflow-only follow-up commit. The new renderer's creation commit
+          # is the start marker; every file since its parent must stay in scope.
+          error_page_only=false
+          error_feature_commit="$(git log --diff-filter=A -1 --format=%H -- http-error-page.js || true)"
+          if [[ -n "$error_feature_commit" ]] && git cat-file -e "${error_feature_commit}^" 2>/dev/null; then
+            error_feature_base="$(git rev-parse "${error_feature_commit}^")"
+            mapfile -t error_scope_changed < <(git diff --name-only "$error_feature_base" "$GITHUB_SHA")
+            error_page_only=true
+            has_error_page_change=false
+            for file in "${error_scope_changed[@]}"; do
+              case "$file" in
+                .github/workflows/deploy-kuro-lab.yml|.assetsignore)
+                  ;;
+                worker.js|http-error-page.js|tests/http-error-page.test.mjs)
+                  has_error_page_change=true
+                  ;;
+                *)
+                  error_page_only=false
+                  ;;
+              esac
+            done
+            if [[ "$has_error_page_change" != "true" ]]; then error_page_only=false; fi
+          fi
           echo "error_page_only=$error_page_only" >> "$GITHUB_OUTPUT"
           echo "Focused HTTP 500 change: $error_page_only"
           printf '%s\\n' "${push_changed[@]}"
