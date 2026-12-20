@@ -23,3 +23,4 @@ bun.lockb
 pnpm-lock.yaml
 yarn.lock
 game-source/
+http-error-page.js
