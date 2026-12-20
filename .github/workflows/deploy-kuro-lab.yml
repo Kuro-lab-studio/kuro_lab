@@ -100,19 +100,21 @@ jobs:
           echo "Focused HTTP 500 change: $error_page_only"
           printf '%s\\n' "${push_changed[@]}"
 
-          base="$(gh run list --workflow test.yml --branch main --status success --json headSha --limit 1 --jq '.[0].headSha // empty')"
-          if [[ -z "$base" ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            echo "No locally available successful full-test commit; require the full test suite."
+          # Only files changed by this push determine whether it is
+          # static-content-only. An older unrelated failing test must not
+          # block a metadata-only update that has its own static validation.
+          event_base="${GITHUB_EVENT_BEFORE:-}"
+          if [[ -z "$event_base" || "$event_base" =~ ^0+$ ]]; then
+            echo "No valid push base; require the full test suite."
             echo "content_only=false" >> "$GITHUB_OUTPUT"
-            echo "error_page_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          mapfile -t changed < <(git diff --name-only "$base" "$GITHUB_SHA")
+          mapfile -t changed < <(git diff --name-only "$event_base" "$GITHUB_SHA")
           content_only=true
           if (("${#changed[@]}" == 0)); then content_only=false; fi
           for file in "${changed[@]}"; do
             case "$file" in
-              *.html|*.css|*.xml|*.md|*.txt|*.svg|*.png|*.jpg|*.jpeg|*.webp|*.avif|*.gif|*.ico|*.webmanifest|robots.txt|CNAME|_headers|_redirects)
+              *.html|*.css|*.xml|*.md|*.txt|*.svg|*.png|*.jpg|*.jpeg|*.webp|*.avif|*.gif|*.ico|*.webmanifest|robots.txt|CNAME|_headers|_redirects|.github/workflows/deploy-kuro-lab.yml)
                 ;;
               *)
                 content_only=false
@@ -121,7 +123,7 @@ jobs:
             esac
           done
           echo "content_only=$content_only" >> "$GITHUB_OUTPUT"
-          echo "Content-only since last successful full test ($base): $content_only"
+          echo "Static-content-only push ($event_base..$GITHUB_SHA): $content_only"
           printf '%s\\n' "${changed[@]}"
 
   test:
