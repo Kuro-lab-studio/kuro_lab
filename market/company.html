@@ -1457,7 +1457,7 @@ window.KuroCompanyAdminBridge={getState:()=>S,setState:value=>{S=value},getSymbo
  };
  window.loadPublicMarketState=async function(){
   const token=await getCompanyAccessToken();
-  const response=await fetch("/api/kuro-market/state",{method:"GET",headers:{Authorization:"Bearer "+token,Accept:"application/json"},credentials:"same-origin",cache:"no-store"});
+  const response=await fetch("/api/kuro-market/state?company=1",{method:"GET",headers:{Authorization:"Bearer "+token,Accept:"application/json"},credentials:"same-origin",cache:"no-store"});
   const result=await response.json().catch(()=>null);
   if(!response.ok||!result?.state)throw new Error(result?.error||"共有市場データを読み込めませんでした。");
   bridge.setSharedVersion(Number(result.configVersion)||1);bridge.setState({...(result.state||{}),...(result.account||{})});return result;
