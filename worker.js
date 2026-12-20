@@ -1,3 +1,4 @@
+import { createKuro500Response } from "./http-error-page.js";
 import { handleKuroEconomyRequest, handleKuroSnsNotificationBridge } from "./kuro-economy-d1.js";
 import { handleKuroSnsApiProxy, KURO_SNS_API_PROXY_PREFIX } from "./kuro-sns-proxy.js";
 import { handleKuroD1Push } from "./kuro-push-d1.js";
@@ -5742,6 +5743,7 @@ function applyKuroDevelopmentCredit(html, requestPath = "") {
 
 export default {
   async fetch(request, env, ctx) {
+    try {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/status/")) {
       const statusResponse = await handleKuroStatusRequest(request, env);
@@ -6549,7 +6551,7 @@ export default {
       if (!relative) return ["index.html"];
 
       // Do not expose Worker or deployment configuration source files.
-      if (["worker.js", "online-room-worker.js", "kuro-economy-d1.js", "kuro-security-d1.js", "kuro-sns-read-d1.js", "kuro-sns-social-d1.js", "kuro-sns-posts-d1.js", "kuro-data-sync.js", "kuro-chat-d1.js", "kuro-push-d1.js", "package.json", "vercel.json", "wrangler.jsonc"].includes(relative)) {
+      if (["worker.js", "online-room-worker.js", "kuro-economy-d1.js", "kuro-security-d1.js", "kuro-sns-read-d1.js", "kuro-sns-social-d1.js", "kuro-sns-posts-d1.js", "kuro-data-sync.js", "kuro-chat-d1.js", "kuro-push-d1.js", "http-error-page.js", "package.json", "vercel.json", "wrangler.jsonc"].includes(relative)) {
         return [];
       }
 
@@ -6654,6 +6656,14 @@ export default {
     }
 
     const assetResponse = await env.ASSETS.fetch(request);
+    const acceptsHtmlDocument =
+      (request.method === "GET" || request.method === "HEAD") &&
+      String(request.headers.get("Accept") || "").toLowerCase().includes("text/html") &&
+      !/^\/(?:api|functions)(?:\/|$)/i.test(url.pathname);
+    if (assetResponse.status === 500 && acceptsHtmlDocument) {
+      console.error("[KUROLAB] static document returned HTTP 500", url.pathname);
+      return createKuro500Response(request);
+    }
     const assetType = assetResponse.headers.get("content-type") || "";
 
     // Use the same no-stale-cache policy for every static fallback resource.
@@ -6683,6 +6693,16 @@ export default {
       statusText: assetResponse.statusText,
       headers: fallbackHeaders
     });
+    } catch (error) {
+      let failedPath = "/";
+      try { failedPath = new URL(request.url).pathname; } catch (_) {}
+      console.error("[KUROLAB] unhandled request failure", {
+        path: failedPath,
+        method: request.method,
+        error: String(error?.message || error).slice(0, 200)
+      });
+      return createKuro500Response(request);
+    }
   },
 
   async queue(batch, env, ctx) {
