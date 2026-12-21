@@ -773,7 +773,7 @@ sys(){const s=S;
  <p class="note" style="margin:0 0 12px">既存のSupabase admin/owner権限で本人確認します。企業・株式・残高・取引などの古い業務データはコピーせず、空のTurso DBを構築します。</p>
  <p>新環境：<strong>${esc(marketTursoMigrationStatus.status||'未確認')}</strong></p>
  <p class="note">スキーマ確認：${Number(marketTursoMigrationStatus.completedTables)||0} / ${Number(marketTursoMigrationStatus.totalTables)||0} テーブル ／ 旧データ移行：${Number(marketTursoMigrationStatus.migratedRows)||0} 行</p>
- <p class="note">新規システム初期データ：${Number(marketTursoMigrationStatus.seededRows)||10007} 行（仮想BOT投資家10,000人を含む）</p>
+ <p class="note">新規システム初期データ：${Number(marketTursoMigrationStatus.seededRows)||7} 行（市場AIエンジン・共通設定など）</p>
  ${marketTursoMigrationStatus.status==='copying'?'<p class="note" style="color:var(--down)">旧コピー処理の再開は禁止されています。「空の状態で構築」を実行すると、旧データをコピーせず新スキーマを作成します。</p>':''}
  <p>旧D1業務データ：<strong>${esc(marketTursoMigrationStatus.cleanupStatus||'pending')}</strong></p>
  <p class="note">Turso構築・事前検証中は本番Marketの書き込みを止めます。検証合格後に本番切り替えし、その後にログイン・企業設立・株式発行・売買・権限・AI処理を実機確認してください。旧D1データはその間も残ります。</p>
