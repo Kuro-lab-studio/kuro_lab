@@ -147,7 +147,7 @@ details.card summary.dt{padding:12px 16px;cursor:pointer;font-weight:700;font-si
 </div>
 <div id="companyApp" hidden>
 <header><div class="bar"><div class="logo">KURO <b>MARKET</b></div><span class="badge" id="companyAdminRoleBadge">企業管理</span><span class="who" id="who"></span>
-<div class="sp"><a class="common-account" id="commonAccountLink" href="https://kurogame.cc.cd/games/mypage/" title="KUROLAB共通アカウント"><span class="common-account-name" id="commonAccountName">KUROアカウント</span><span class="common-avatar" id="commonAccountAvatarWrap"><img id="commonAccountAvatar" alt="" hidden><span class="fallback" id="commonAccountFallback">👤</span></span></a><button class="hb buyback-shortcut" id="companyBuybackShortcut" type="button" onclick="setTab('buyback')" hidden>自社株買い戻し</button><button class="hb" onclick="reload()">最新に更新</button><a class="hb" href="/market/">← マーケットへ戻る</a><a class="hb" href="/market/help.html">ヘルプ</a><button class="hb" id="lo" onclick="logout()" hidden>企業一覧へ戻る</button><button class="hb int" id="iv" onclick="toggleEdit()" hidden>経営操作</button><button class="hb" id="companySignout" type="button" onclick="companyAdminLogout()">企業管理を終了</button></div></div></header>
+<div class="sp"><a class="common-account" id="commonAccountLink" href="https://kurogame.cc.cd/games/mypage/" title="KUROLAB共通アカウント"><span class="common-account-name" id="commonAccountName">KUROアカウント</span><span class="common-avatar" id="commonAccountAvatarWrap"><img id="commonAccountAvatar" alt="" hidden><span class="fallback" id="commonAccountFallback">👤</span></span></a><button class="hb buyback-shortcut" id="companyBuybackShortcut" type="button" onclick="setTab('buyback')" hidden>自己株式の取得</button><button class="hb" onclick="reload()">最新に更新</button><a class="hb" href="/market/">← マーケットへ戻る</a><a class="hb" href="/market/help.html">ヘルプ</a><button class="hb" id="lo" onclick="logout()" hidden>企業一覧へ戻る</button><button class="hb int" id="iv" onclick="toggleEdit()" hidden>経営操作</button><button class="hb" id="companySignout" type="button" onclick="companyAdminLogout()">企業管理を終了</button></div></div></header>
 <div id="bn" class="bn" hidden></div>
 <div id="hl"></div>
 <nav id="nav" hidden><div class="in" id="navin" role="tablist"></div></nav>
@@ -181,7 +181,7 @@ let myEmploymentBySymbol=new Map();
 let companyWorkData={viewerUserId:'',employees:[],invites:[],payroll:[]},companyWorkSearchResults=[],companyWorkQuery='';
 const authed=()=>window.companyAdminVerified===true&&window.companySessionVerified===true&&window.companySessionSymbol===SYM&&sessionStorage.getItem(SKO)==='1'&&!!S&&S.cos.some(c=>c.s===SYM);
 const cur=()=>S.cos.find(c=>c.s===SYM),K=()=>ens(S,SYM);
-const TABS=[['dash','概要'],['business','事業経営'],['employees','人事・給与'],['info','会社情報'],['policy','経営方針'],['site','公式サイト'],['shares','株式管理'],['buyback','自社株買い戻し'],['privateIssue','自社株買い'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
+const TABS=[['dash','概要'],['business','事業経営'],['employees','人事・給与'],['info','会社情報'],['policy','経営方針'],['site','公式サイト'],['shares','株式管理'],['buyback','自社株買い'],['privateIssue','自社株買い'],['fin','財務・決算'],['holders','株主'],['ir','IR発表'],['security','会社ログイン設定'],['log','操作ログ']];
 function toast(m,err){const t=$('toast');t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(toast.h);toast.h=setTimeout(()=>t.className='',3400)}
 /* ===== 経営操作モード・確認ダイアログ ===== */
 let edit=false,editEnd=0,editTimer=null;const EDIT_MS=10*60*1000;
