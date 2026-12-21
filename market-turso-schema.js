@@ -60,6 +60,15 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
       max_trades_per_tick INTEGER NOT NULL DEFAULT 3 CHECK (max_trades_per_tick BETWEEN 1 AND 6),
       cooldown_seconds INTEGER NOT NULL DEFAULT 180 CHECK (cooldown_seconds BETWEEN 120 AND 3600),
+      min_interval_seconds INTEGER NOT NULL DEFAULT 300,
+      max_symbols_per_tick INTEGER NOT NULL DEFAULT 3,
+      activity_percent INTEGER NOT NULL DEFAULT 100,
+      max_order_value_kco REAL NOT NULL DEFAULT 625000,
+      level INTEGER NOT NULL DEFAULT 50,
+      timing_mode TEXT NOT NULL DEFAULT 'interval',
+      adaptive_frequency INTEGER NOT NULL DEFAULT 1,
+      trading_start_minute INTEGER NOT NULL DEFAULT 0,
+      trading_end_minute INTEGER NOT NULL DEFAULT 1439,
       updated_at TEXT NOT NULL,
       updated_by TEXT
     )`
@@ -75,28 +84,6 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       version INTEGER NOT NULL DEFAULT 1,
       updated_at TEXT NOT NULL
     )`
-  },
-  {
-    name: "market_bot_accounts",
-    createSql: `CREATE TABLE IF NOT EXISTS market_bot_accounts (
-      bot_id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      strategy TEXT NOT NULL,
-      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
-      cash REAL NOT NULL DEFAULT 10000,
-      holdings_json TEXT NOT NULL DEFAULT '{}',
-      history_json TEXT NOT NULL DEFAULT '[]',
-      trade_count INTEGER NOT NULL DEFAULT 0,
-      last_trade_at TEXT,
-      last_error TEXT NOT NULL DEFAULT '',
-      version INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
-    indexes: [
-      "CREATE INDEX IF NOT EXISTS idx_market_bots_schedule ON market_bot_accounts(enabled,last_trade_at,bot_id)",
-      "CREATE INDEX IF NOT EXISTS idx_market_bots_cursor ON market_bot_accounts(enabled,bot_id,last_trade_at)"
-    ]
   },
   {
     name: "market_bot_trades",
@@ -140,16 +127,6 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_market_bot_batches_created ON market_bot_batches(scheduled_at_ms DESC)"
     ]
-  },
-  {
-    name: "market_bot_trigger_state",
-    createSql: `CREATE TABLE IF NOT EXISTS market_bot_trigger_state (
-      id INTEGER PRIMARY KEY CHECK (id=1),
-      market_signature TEXT NOT NULL DEFAULT '',
-      last_event_run_at_ms INTEGER NOT NULL DEFAULT 0,
-      version INTEGER NOT NULL DEFAULT 1,
-      updated_at TEXT NOT NULL
-    )`
   },
   {
     name: "market_ai_company_settings",
@@ -425,7 +402,6 @@ export const MARKET_TURSO_SEEDED_ROW_COUNTS = Object.freeze({
   market_bot_settings: 1,
   market_bot_portfolio: 1,
   market_bot_runtime: 1,
-  market_bot_trigger_state: 1,
   market_ai_company_settings: 1,
   market_supply_review_control: 1,
   market_news_sns_state: 1
