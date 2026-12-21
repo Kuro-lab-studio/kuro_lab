@@ -12,15 +12,11 @@ const ORIGINS = new Set([
   "https://admin.kurolab.cc.cd"
 ]);
 
-// One aggregate market participant represents the previous 10,000-person pool.
-// Only the aggregate portfolio and per-symbol fills are persisted.
-export const MARKET_BOT_VIRTUAL_POPULATION = 10000;
-export const MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK = 250;
+// A single background market engine owns one consolidated portfolio.
 const MARKET_BOT_INITIAL_CASH = 125000000;
 const MARKET_BOT_ID = "kuro-market-aggregate";
-const MARKET_BOT_NAME = "統合市場BOT";
-const BOT_SCHEDULE_INTERVAL_MS = 5 * 60 * 1000;
-const BOT_EVENT_COOLDOWN_MS = 30 * 60 * 1000;
+const MARKET_BOT_NAME = "統合市場AI";
+const BOT_SCHEDULE_INTERVAL_MS = 60 * 1000;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const aggregatePortfolioReady = new WeakSet();
 
@@ -33,86 +29,78 @@ function hashSeed(value) {
   return hash >>> 0;
 }
 
-export function getKuroMarketRandomBotSchedule(scheduledAt = Date.now()) {
-  const timestamp = Number(scheduledAt);
-  const safeTimestamp = Number.isFinite(timestamp) && timestamp > 0 ? timestamp : Date.now();
-  const local = new Date(safeTimestamp + JST_OFFSET_MS);
-  const year = local.getUTCFullYear();
-  const month = String(local.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(local.getUTCDate()).padStart(2, "0");
-  const dayKey = year + "-" + month + "-" + day;
-  const currentMinute = local.getUTCHours() * 60 + local.getUTCMinutes();
-
-  let seed = hashSeed("kuro-market-bot-random:" + dayKey);
-  const next = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed;
-  };
-  const count = 2 + (next() % 2);
-  const slots = [];
-  for (let attempt = 0; slots.length < count && attempt < 1000; attempt++) {
-    const minute = 1 + (next() % 1438);
-    if (minute % 5 === 0) continue;
-    const tooClose = slots.some(existing => {
-      const distance = Math.abs(existing - minute);
-      return Math.min(distance, 1440 - distance) < 180;
-    });
-    if (!tooClose) slots.push(minute);
-  }
-  if (slots.length < count) {
-    const fallback = [7 * 60 + 13, 14 * 60 + 27, 21 * 60 + 41];
-    for (const minute of fallback) {
-      if (slots.length >= count) break;
-      if (!slots.some(existing =>
-        Math.min(Math.abs(existing - minute), 1440 - Math.abs(existing - minute)) < 180
-      )) slots.push(minute);
-    }
-  }
-  slots.sort((a, b) => a - b);
-  return { dayKey, count, slots, currentMinute, due: slots.includes(currentMinute) };
-}
-
 async function ensureAggregateBotPortfolio(db) {
   if (!db || aggregatePortfolioReady.has(db)) return;
-  if (typeof db.batch !== "function") {
-    throw Object.assign(new Error("BOT統合ポートフォリオを初期化できません。"), { status: 503 });
+  if (typeof db.batch !== "function") throw Object.assign(new Error("BOT統合ポートフォリオを初期化できません。"), { status: 503 });
+
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_bot_settings (" +
+    "id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))," +
+    "max_trades_per_tick INTEGER NOT NULL DEFAULT 3 CHECK(max_trades_per_tick BETWEEN 1 AND 6)," +
+    "cooldown_seconds INTEGER NOT NULL DEFAULT 180 CHECK(cooldown_seconds BETWEEN 120 AND 3600)," +
+    "updated_at TEXT NOT NULL,updated_by TEXT)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_bot_portfolio (" +
+    "id INTEGER PRIMARY KEY CHECK(id=1),cash REAL NOT NULL DEFAULT 125000000," +
+    "holdings_json TEXT NOT NULL DEFAULT '{}',trade_count INTEGER NOT NULL DEFAULT 0," +
+    "last_trade_at TEXT,version INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL)"
+  ).run();
+
+  const info = await db.prepare("PRAGMA table_info(market_bot_settings)").all();
+  const columns = new Set((info?.results || []).map(row => String(row.name || "")));
+  const additions = [
+    ["min_interval_seconds", "ALTER TABLE market_bot_settings ADD COLUMN min_interval_seconds INTEGER NOT NULL DEFAULT 300"],
+    ["max_symbols_per_tick", "ALTER TABLE market_bot_settings ADD COLUMN max_symbols_per_tick INTEGER NOT NULL DEFAULT 3"],
+    ["activity_percent", "ALTER TABLE market_bot_settings ADD COLUMN activity_percent INTEGER NOT NULL DEFAULT 100"],
+    ["max_order_value_kco", "ALTER TABLE market_bot_settings ADD COLUMN max_order_value_kco REAL NOT NULL DEFAULT 625000"],
+    ["level", "ALTER TABLE market_bot_settings ADD COLUMN level INTEGER NOT NULL DEFAULT 50"],
+    ["timing_mode", "ALTER TABLE market_bot_settings ADD COLUMN timing_mode TEXT NOT NULL DEFAULT 'interval'"],
+    ["adaptive_frequency", "ALTER TABLE market_bot_settings ADD COLUMN adaptive_frequency INTEGER NOT NULL DEFAULT 1"],
+    ["trading_start_minute", "ALTER TABLE market_bot_settings ADD COLUMN trading_start_minute INTEGER NOT NULL DEFAULT 0"],
+    ["trading_end_minute", "ALTER TABLE market_bot_settings ADD COLUMN trading_end_minute INTEGER NOT NULL DEFAULT 1439"]
+  ];
+  for (const [name, ddl] of additions) {
+    if (columns.has(name)) continue;
+    try { await db.prepare(ddl).run(); }
+    catch (error) { if (!/duplicate column name/i.test(String(error?.message || error))) throw error; }
   }
 
-  const createPortfolio = db.prepare(
-    "CREATE TABLE IF NOT EXISTS market_bot_portfolio (" +
-    "id INTEGER PRIMARY KEY CHECK(id=1)," +
-    "cash REAL NOT NULL DEFAULT 125000000," +
-    "holdings_json TEXT NOT NULL DEFAULT '{}'," +
-    "trade_count INTEGER NOT NULL DEFAULT 0," +
-    "last_trade_at TEXT," +
-    "version INTEGER NOT NULL DEFAULT 1," +
-    "updated_at TEXT NOT NULL)"
-  );
-  const migrateLegacyAccounts = db.prepare(
-    "WITH holding_totals AS (" +
-      "SELECT holding.key AS symbol," +
-      "SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 " +
-        "THEN CAST(json_extract(holding.value,'$.q') AS REAL) ELSE 0 END) AS quantity," +
-      "SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 " +
-        "THEN CAST(json_extract(holding.value,'$.q') AS REAL) * " +
-          "MAX(0,CAST(COALESCE(json_extract(holding.value,'$.a'),0) AS REAL)) ELSE 0 END) AS cost_basis " +
-      "FROM market_bot_accounts AS account," +
-      "json_each(CASE WHEN json_valid(account.holdings_json)=1 THEN account.holdings_json ELSE '{}' END) AS holding " +
-      "GROUP BY holding.key HAVING quantity>0" +
-    ") " +
-    "INSERT OR IGNORE INTO market_bot_portfolio(" +
-      "id,cash,holdings_json,trade_count,last_trade_at,version,updated_at" +
-    ") SELECT 1," +
-      "COALESCE((SELECT SUM(MAX(0,CAST(cash AS REAL))) FROM market_bot_accounts),?)," +
-      "COALESCE((SELECT json_group_object(symbol,json_object(" +
-        "'q',quantity,'a',CASE WHEN quantity>0 THEN cost_basis/quantity ELSE 0 END" +
-      ")) FROM holding_totals),'{}')," +
-      "COALESCE((SELECT SUM(trade_count) FROM market_bot_accounts),0)," +
-      "(SELECT MAX(last_trade_at) FROM market_bot_accounts),1,?"
-  ).bind(MARKET_BOT_INITIAL_CASH, new Date().toISOString());
-  const clearLegacyAccounts = db.prepare("DELETE FROM market_bot_accounts");
+  await db.prepare(
+    "INSERT OR IGNORE INTO market_bot_settings(" +
+    "id,enabled,max_trades_per_tick,cooldown_seconds,min_interval_seconds,max_symbols_per_tick," +
+    "activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency," +
+    "trading_start_minute,trading_end_minute,updated_at,updated_by" +
+    ") VALUES(1,1,3,180,300,3,100,625000,50,'interval',1,0,1439,CURRENT_TIMESTAMP,NULL)"
+  ).run();
+  await db.prepare(
+    "UPDATE market_bot_settings SET min_interval_seconds=CASE " +
+    "WHEN min_interval_seconds<60 THEN CASE WHEN cooldown_seconds>=60 THEN cooldown_seconds ELSE 300 END " +
+    "ELSE min_interval_seconds END," +
+    "max_symbols_per_tick=CASE WHEN max_symbols_per_tick<1 THEN max_trades_per_tick ELSE max_symbols_per_tick END WHERE id=1"
+  ).run();
 
-  await db.batch([createPortfolio, migrateLegacyAccounts, clearLegacyAccounts]);
+  const legacy = await db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='market_bot_accounts' LIMIT 1"
+  ).first();
+  if (legacy) {
+    const migrate = db.prepare(
+      "WITH holding_totals AS (" +
+      "SELECT holding.key AS symbol," +
+      "SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 THEN CAST(json_extract(holding.value,'$.q') AS REAL) ELSE 0 END) AS quantity," +
+      "SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 THEN CAST(json_extract(holding.value,'$.q') AS REAL)*MAX(0,CAST(COALESCE(json_extract(holding.value,'$.a'),0) AS REAL)) ELSE 0 END) AS cost_basis " +
+      "FROM market_bot_accounts AS account,json_each(CASE WHEN json_valid(account.holdings_json)=1 THEN account.holdings_json ELSE '{}' END) AS holding " +
+      "GROUP BY holding.key HAVING quantity>0) " +
+      "INSERT OR IGNORE INTO market_bot_portfolio(id,cash,holdings_json,trade_count,last_trade_at,version,updated_at) " +
+      "SELECT 1,COALESCE((SELECT SUM(MAX(0,CAST(cash AS REAL))) FROM market_bot_accounts),?)," +
+      "COALESCE((SELECT json_group_object(symbol,json_object('q',quantity,'a',CASE WHEN quantity>0 THEN cost_basis/quantity ELSE 0 END)) FROM holding_totals),'{}')," +
+      "COALESCE((SELECT SUM(trade_count) FROM market_bot_accounts),0),(SELECT MAX(last_trade_at) FROM market_bot_accounts),1,?"
+    ).bind(MARKET_BOT_INITIAL_CASH,new Date().toISOString());
+    await db.batch([migrate,db.prepare("DROP TABLE IF EXISTS market_bot_accounts")]);
+  }
+  await db.prepare(
+    "INSERT OR IGNORE INTO market_bot_portfolio(id,cash,holdings_json,trade_count,last_trade_at,version,updated_at) VALUES(1,?,'{}',0,NULL,1,?)"
+  ).bind(MARKET_BOT_INITIAL_CASH,new Date().toISOString()).run();
   aggregatePortfolioReady.add(db);
 }
 
@@ -131,91 +119,82 @@ function newsBias(state, symbol) {
   return up > down ? 1 : down > up ? -1 : 0;
 }
 
-export function chooseAggregateSide(company, state, holding = {}) {
-  const price = Number(company?.p);
-  const open = Number(company?.o);
-  if (!(price > 0) || !(open > 0)) return null;
-
-  const quantity = Math.max(0, Number(holding?.q) || 0);
-  const average = Number(holding?.a) || 0;
-  const change = price / open - 1;
-  const gain = average > 0 ? price / average - 1 : 0;
-  const bias = newsBias(state, company.s);
-
-  if (quantity > 0) {
-    return gain >= 0.025 || gain <= -0.05 || bias < 0 ? "sell" : null;
-  }
-  if (bias < 0) return null;
-  if (bias > 0) return change <= 0.18 ? "buy" : null;
-  return change >= -0.05 && change <= 0.12 ? "buy" : null;
+export function chooseAggregateSide(company,state,holding={},level=50){
+  const price=Number(company?.p),open=Number(company?.o);
+  if(!(price>0)||!(open>0))return null;
+  const lv=Math.max(1,Math.min(1000,Math.floor(Number(level)||50)));
+  const skill=(lv-1)/999;
+  const quantity=Math.max(0,Number(holding?.q)||0),average=Number(holding?.a)||0;
+  const change=price/open-1,gain=average>0?price/average-1:0,bias=newsBias(state,company.s);
+  const takeProfit=.025+skill*.015,stopLoss=.07-skill*.02;
+  if(quantity>0)return gain>=takeProfit||gain<=-stopLoss||bias<0?"sell":null;
+  if(bias<0)return null;
+  if(bias>0)return change<=.18-skill*.06;
+  return change>=(-.05+skill*.03)&&change<=(.12-skill*.07)?"buy":null;
+}
+function aggregateTargetQuantity(company,price,settings={}){
+  if(!(price>0))return 0;
+  const activity=Math.max(1,Math.min(1000,Number(settings.activity_percent)||100))/100;
+  const budget=Math.max(1000,Number(settings.max_order_value_kco)||625000)*activity;
+  const shares=Math.max(1,Math.floor(Math.max(0,Number(company.sh)||0)*.0005*activity));
+  return Math.max(0,Math.min(shares,Math.floor(budget/price)));
+}
+function aggregateBuyQuantity(company,price,cash,settings={}){
+  const target=aggregateTargetQuantity(company,price,settings);
+  const activity=Math.max(1,Math.min(1000,Number(settings.activity_percent)||100))/100;
+  const budget=Math.max(1000,Number(settings.max_order_value_kco)||625000)*activity;
+  const affordable=Math.max(0,Math.floor(Math.min(budget,Math.max(0,cash))/(price*1.001)));
+  return Math.max(0,Math.min(target,affordable));
+}
+function botMinuteOfDay(timestamp){
+  const local=new Date(Number(timestamp)+JST_OFFSET_MS);
+  return local.getUTCHours()*60+local.getUTCMinutes();
+}
+function botTimeLabel(value){
+  const minute=Math.max(0,Math.min(1439,Number(value)||0));
+  return String(Math.floor(minute/60)).padStart(2,"0")+":"+String(minute%60).padStart(2,"0");
+}
+function botInTradingWindow(timestamp,startValue,endValue){
+  const current=botMinuteOfDay(timestamp),start=Math.max(0,Math.min(1439,Number(startValue)||0));
+  const end=Math.max(0,Math.min(1439,Number(endValue)||1439));
+  if(start===end)return true;
+  return start<end?current>=start&&current<=end:current>=start||current<=end;
 }
 
-function aggregateBuyQuantity(company, price, cash) {
-  const participantCount = MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK;
-  const sharesPerParticipant = Math.max(1, Math.min(5, Math.floor((Number(company.sh) || 1) * 0.0005)));
-  const shareCap = sharesPerParticipant * participantCount;
-  const budgetCap = 2500 * participantCount;
-  const affordable = Math.max(0, Math.floor(
-    Math.min(budgetCap, Math.max(0, cash)) / (price * 1.001)
-  ));
-  return Math.max(0, Math.min(shareCap, affordable));
-}
-
-async function readBotAdmin(db) {
-  const [setting, portfolio, tradeTotals, trades, batches, runtime] = await Promise.all([
-    db.prepare(
-      "SELECT enabled,max_trades_per_tick,cooldown_seconds,updated_at FROM market_bot_settings WHERE id=1"
-    ).first(),
-    db.prepare(
-      "SELECT cash,trade_count,last_trade_at,version FROM market_bot_portfolio WHERE id=1"
-    ).first(),
-    db.prepare(
-      "SELECT COUNT(*) AS trade_count,COALESCE(SUM(quantity),0) AS volume," +
-      "COALESCE(SUM(notional),0) AS notional FROM market_bot_trades"
-    ).first(),
-    marketGetAll(db.prepare(
-      "SELECT t.id,CASE WHEN t.bot_id=? THEN ? ELSE '旧BOT履歴' END AS bot_name," +
-      "t.symbol,t.side,t.quantity,t.price,t.notional,t.fee,t.created_at " +
-      "FROM market_bot_trades t ORDER BY t.created_at DESC LIMIT 100"
-    ).bind(MARKET_BOT_ID, MARKET_BOT_NAME)),
-    marketGetAll(db.prepare(
-      "SELECT batch_id,scheduled_at_ms,evaluated_count,trade_count,volume,notional,created_at " +
-      "FROM market_bot_batches ORDER BY scheduled_at_ms DESC LIMIT 12"
-    )),
-    db.prepare(
-      "SELECT cursor_bot_id,last_run_at,last_batch_id,version FROM market_bot_runtime WHERE id=1"
-    ).first()
+async function readBotAdmin(db){
+  const [setting,portfolio,tradeTotals,trades,batches,runtime]=await Promise.all([
+    db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,updated_at FROM market_bot_settings WHERE id=1").first(),
+    db.prepare("SELECT cash,trade_count,last_trade_at,version FROM market_bot_portfolio WHERE id=1").first(),
+    db.prepare("SELECT COUNT(*) AS trade_count,COALESCE(SUM(quantity),0) AS volume,COALESCE(SUM(notional),0) AS notional FROM market_bot_trades").first(),
+    marketGetAll(db.prepare("SELECT t.id,CASE WHEN t.bot_id=? THEN ? ELSE '旧BOT履歴' END AS bot_name,t.symbol,t.side,t.quantity,t.price,t.notional,t.fee,t.created_at FROM market_bot_trades t ORDER BY t.created_at DESC LIMIT 100").bind(MARKET_BOT_ID,MARKET_BOT_NAME)),
+    marketGetAll(db.prepare("SELECT batch_id,scheduled_at_ms,evaluated_count,trade_count,volume,notional,created_at FROM market_bot_batches ORDER BY scheduled_at_ms DESC LIMIT 12")),
+    db.prepare("SELECT cursor_bot_id,last_run_at,last_batch_id,version FROM market_bot_runtime WHERE id=1").first()
   ]);
-
-  if (!setting || !portfolio) {
-    throw Object.assign(new Error("統合市場BOTのテーブルが準備できていません。"), { status: 503 });
-  }
-
+  if(!setting||!portfolio)throw Object.assign(new Error("統合市場BOTのテーブルが準備できていません。"),{status:503});
   return {
-    ok: true,
-    settings: {
-      enabled: Number(setting.enabled) === 1,
-      maxTradesPerTick: Number(setting.max_trades_per_tick) || 3,
-      cooldownSeconds: Number(setting.cooldown_seconds) || 180,
-      virtualPopulation: MARKET_BOT_VIRTUAL_POPULATION,
-      activeParticipantsPerTick: MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK,
-      updatedAt: setting.updated_at || null
+    ok:true,
+    settings:{
+      enabled:Number(setting.enabled)===1,
+      maxTradesPerTick:Math.max(1,Math.min(30,Number(setting.max_symbols_per_tick)||3)),
+      minIntervalMinutes:Math.max(1,Math.min(1440,Math.ceil((Number(setting.min_interval_seconds)||300)/60))),
+      activityPercent:Math.max(1,Math.min(1000,Number(setting.activity_percent)||100)),
+      maxOrderValueKco:Math.max(1000,Number(setting.max_order_value_kco)||625000),
+      level:Math.max(1,Math.min(1000,Number(setting.level)||50)),
+      timingMode:["interval","random","scheduled"].includes(setting.timing_mode)?setting.timing_mode:"interval",
+      adaptiveFrequency:Number(setting.adaptive_frequency)===1,
+      tradingStartTime:botTimeLabel(setting.trading_start_minute),
+      tradingEndTime:botTimeLabel(setting.trading_end_minute),
+      updatedAt:setting.updated_at||null
     },
-    summary: {
-      botCount: 1,
-      enabledCount: Number(setting.enabled) === 1 ? 1 : 0,
-      totalCash: Number(portfolio.cash) || 0,
-      tradeCount: Number(tradeTotals?.trade_count) || 0,
-      volume: Number(tradeTotals?.volume) || 0,
-      notional: Number(tradeTotals?.notional) || 0,
-      portfolioTradeCount: Number(portfolio.trade_count) || 0
+    summary:{
+      totalCash:Number(portfolio.cash)||0,
+      tradeCount:Number(tradeTotals?.trade_count)||0,
+      volume:Number(tradeTotals?.volume)||0,
+      notional:Number(tradeTotals?.notional)||0,
+      portfolioTradeCount:Number(portfolio.trade_count)||0
     },
-    runtime: {
-      lastRunAt: runtime?.last_run_at || null,
-      lastBatchId: runtime?.last_batch_id || null
-    },
-    batches,
-    trades
+    runtime:{lastRunAt:runtime?.last_run_at||null,lastBatchId:runtime?.last_batch_id||null},
+    batches,trades
   };
 }
 
@@ -272,18 +251,39 @@ export async function handleKuroMarketBotsRequest(request, env) {
         null, { enabled: Boolean(enabled), source: "aggregate_engine" }
       );
     } else if (action === "settings") {
-      const enabled = body.enabled === true ? 1 : 0;
-      const max = Math.floor(Number(body.maxTradesPerTick));
-      const cooldown = Math.floor(Number(body.cooldownSeconds));
-      if (!(max >= 1 && max <= 6) || !(cooldown >= 120 && cooldown <= 3600)) {
-        throw Object.assign(new Error("取引数またはBOT実行間隔が範囲外です。"), { status: 400 });
+      const enabled=body.enabled===true?1:0;
+      const maxSymbols=Math.floor(Number(body.maxTradesPerTick));
+      const minIntervalMinutes=Math.floor(Number(body.minIntervalMinutes));
+      const activityPercent=Math.floor(Number(body.activityPercent));
+      const maxOrderValueKco=Number(body.maxOrderValueKco);
+      const level=Math.floor(Number(body.level));
+      const timingMode=String(body.timingMode||"interval");
+      const adaptiveFrequency=body.adaptiveFrequency===true?1:0;
+      const timePattern=/^([01]\d|2[0-3]):([0-5]\d)$/;
+      const startText=String(body.tradingStartTime||"00:00"),endText=String(body.tradingEndTime||"23:59");
+      const startMatch=startText.match(timePattern),endMatch=endText.match(timePattern);
+      if(!(maxSymbols>=1&&maxSymbols<=30)||
+         !(minIntervalMinutes>=1&&minIntervalMinutes<=1440)||
+         !(activityPercent>=1&&activityPercent<=1000)||
+         !(maxOrderValueKco>=1000&&maxOrderValueKco<=50000000)||!Number.isFinite(maxOrderValueKco)||
+         !(level>=1&&level<=1000)||!["interval","random","scheduled"].includes(timingMode)||
+         !startMatch||!endMatch){
+        throw Object.assign(new Error("BOT設定の値が許可範囲外です。"),{status:400});
       }
+      const startMinute=Number(startMatch[1])*60+Number(startMatch[2]);
+      const endMinute=Number(endMatch[1])*60+Number(endMatch[2]);
+      const intervalSeconds=minIntervalMinutes*60;
       await db.prepare(
-        "UPDATE market_bot_settings SET enabled=?,max_trades_per_tick=?,cooldown_seconds=?,updated_at=?,updated_by=? WHERE id=1"
-      ).bind(enabled, max, cooldown, now, auth.user.id).run();
-      await marketAdminAudit(db, auth.user.id, "market_bots_settings", null, {
-        enabled: Boolean(enabled), maxTradesPerTick: max, cooldownSeconds: cooldown,
-        virtualPopulation: MARKET_BOT_VIRTUAL_POPULATION
+        "UPDATE market_bot_settings SET enabled=?,max_trades_per_tick=?,cooldown_seconds=?,min_interval_seconds=?,"+
+        "max_symbols_per_tick=?,activity_percent=?,max_order_value_kco=?,level=?,timing_mode=?,adaptive_frequency=?,"+
+        "trading_start_minute=?,trading_end_minute=?,updated_at=?,updated_by=? WHERE id=1"
+      ).bind(enabled,Math.min(6,maxSymbols),Math.max(120,Math.min(3600,intervalSeconds)),intervalSeconds,
+        maxSymbols,activityPercent,maxOrderValueKco,level,timingMode,adaptiveFrequency,
+        startMinute,endMinute,now,auth.user.id).run();
+      await marketAdminAudit(db,auth.user.id,"market_bots_settings",null,{
+        enabled:Boolean(enabled),maxTradesPerTick:maxSymbols,minIntervalMinutes,activityPercent,
+        maxOrderValueKco,level,timingMode,adaptiveFrequency:Boolean(adaptiveFrequency),
+        tradingStartTime:startText,tradingEndTime:endText
       });
     } else if (action === "bot") {
       throw Object.assign(new Error("BOTは統合管理方式のため、投資家ごとの個別設定はできません。"), { status: 400 });
@@ -301,264 +301,151 @@ export async function handleKuroMarketBotsRequest(request, env) {
 }
 
 export async function handleKuroMarketScheduledBots(env, options = {}) {
-  const db = await getKuroMarketDb(env);
-  if (!db) return { skipped: true, reason: "market_database_unavailable" };
-
-  try {
+  const db=await getKuroMarketDb(env);
+  if(!db)return{skipped:true,reason:"market_database_unavailable"};
+  try{
     await ensureAggregateBotPortfolio(db);
-    const [setting, portfolio, runtime, triggerState] = await Promise.all([
-      db.prepare(
-        "SELECT enabled,max_trades_per_tick,cooldown_seconds FROM market_bot_settings WHERE id=1"
-      ).first(),
-      db.prepare(
-        "SELECT cash,holdings_json,trade_count,last_trade_at,version FROM market_bot_portfolio WHERE id=1"
-      ).first(),
-      db.prepare(
-        "SELECT cursor_bot_id,last_run_at,last_batch_id,version FROM market_bot_runtime WHERE id=1"
-      ).first(),
-      db.prepare(
-        "SELECT market_signature,last_event_run_at_ms,version FROM market_bot_trigger_state WHERE id=1"
-      ).first()
+    const [setting,portfolio,runtime]=await Promise.all([
+      db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute FROM market_bot_settings WHERE id=1").first(),
+      db.prepare("SELECT cash,holdings_json,trade_count,last_trade_at,version FROM market_bot_portfolio WHERE id=1").first(),
+      db.prepare("SELECT cursor_bot_id,last_run_at,last_batch_id,version FROM market_bot_runtime WHERE id=1").first()
     ]);
-    if (!setting) return { skipped: true, reason: "market_bot_schema_not_ready" };
-    if (Number(setting.enabled) !== 1) return { skipped: true, reason: "market_bots_disabled" };
-    if (!portfolio) return { skipped: true, reason: "market_bot_portfolio_not_ready" };
-    if (!runtime) return { skipped: true, reason: "market_bot_runtime_not_ready" };
-    if (!triggerState) return { skipped: true, reason: "market_bot_trigger_state_not_ready" };
+    if(!setting)return{skipped:true,reason:"market_bot_schema_not_ready"};
+    if(Number(setting.enabled)!==1)return{skipped:true,reason:"market_bots_disabled"};
+    if(!portfolio)return{skipped:true,reason:"market_bot_portfolio_not_ready"};
+    if(!runtime)return{skipped:true,reason:"market_bot_runtime_not_ready"};
 
-    const scheduledAt = Number(options?.scheduledTime) > 0 ? Number(options.scheduledTime) : Date.now();
-    const triggerType = String(options?.triggerType || "scheduled");
-    const scheduleBucket = Math.floor(scheduledAt / BOT_SCHEDULE_INTERVAL_MS);
-    const randomSchedule = triggerType === "random" ? getKuroMarketRandomBotSchedule(scheduledAt) : null;
-    const batchId = triggerType === "event-extra"
-      ? "market-bots-event-extra-" + scheduleBucket
-      : triggerType === "event"
-        ? "market-bots-event-" + Math.floor(scheduledAt / 60000)
-        : triggerType === "random"
-          ? "market-bots-random-" + (randomSchedule?.dayKey ||
-              new Date(scheduledAt + JST_OFFSET_MS).toISOString().slice(0, 10)) + "-" +
-              String(randomSchedule?.currentMinute ?? 0).padStart(4, "0")
-          : "market-bots-scheduled-" + scheduleBucket;
+    const scheduledAt=Number(options?.scheduledTime)>0?Number(options.scheduledTime):Date.now();
+    const batchId="market-bots-"+Math.floor(scheduledAt/BOT_SCHEDULE_INTERVAL_MS);
+    const prior=await db.prepare("SELECT batch_id FROM market_bot_batches WHERE batch_id=? LIMIT 1").bind(batchId).first();
+    if(prior)return{skipped:true,reason:"duplicate_batch",batchId};
 
-    const priorBatch = await db.prepare(
-      "SELECT batch_id FROM market_bot_batches WHERE batch_id=? LIMIT 1"
-    ).bind(batchId).first();
-    if (priorBatch) return { skipped: true, reason: "duplicate_batch", batchId };
-
-    const cooldownSeconds = Math.max(120, Math.min(3600, Number(setting.cooldown_seconds) || 180));
-    const lastRunAt = runtime.last_run_at ? Date.parse(runtime.last_run_at) : 0;
-    if (triggerType !== "event-extra" && lastRunAt > 0 &&
-        scheduledAt - lastRunAt < cooldownSeconds * 1000) {
-      return { skipped: true, reason: "market_bot_cooldown", batchId };
+    const baseIntervalSeconds=Math.max(60,Math.min(86400,Number(setting.min_interval_seconds)||300));
+    const lastRunAt=runtime.last_run_at?Date.parse(runtime.last_run_at):0;
+    const elapsedSeconds=lastRunAt>0?Math.max(0,(scheduledAt-lastRunAt)/1000):Infinity;
+    if(elapsedSeconds<baseIntervalSeconds)return{skipped:true,reason:"minimum_interval",batchId,elapsedSeconds};
+    if(!botInTradingWindow(scheduledAt,setting.trading_start_minute,setting.trading_end_minute)){
+      return{skipped:true,reason:"outside_trading_window",batchId};
     }
 
-    const shared = await marketGetSharedRow(db);
-    if (!shared) return { skipped: true, reason: "market_state_unavailable" };
-    const state = marketNormalizeState(marketParseJson(shared.state_json, {}));
-    if (state.halt) return { skipped: true, reason: "market_halted" };
+    const shared=await marketGetSharedRow(db);
+    if(!shared)return{skipped:true,reason:"market_state_unavailable"};
+    const state=marketNormalizeState(marketParseJson(shared.state_json,{}));
+    if(state.halt)return{skipped:true,reason:"market_halted"};
+    const companies=state.cos.filter(company=>Number(company.p)>0&&Number(company.o)>0&&Number(company.sh)>0);
+    if(!companies.length)return{skipped:true,reason:"no_quoted_companies"};
 
-    const companies = state.cos.filter(company =>
-      Number(company.p) > 0 && Number(company.o) > 0 && Number(company.sh) > 0
-    );
-    if (!companies.length) return { skipped: true, reason: "no_quoted_companies" };
-
-    const currentMarketSignature = companies
-      .filter(company => Math.abs(Number(company.p) / Number(company.o) - 1) >= 0.05)
-      .map(company => {
-        const change = Number(company.p) / Number(company.o) - 1;
-        return String(company.s) + ":" + (change >= 0 ? "up" : "down");
-      }).sort().slice(0, 40).join("|");
-    const previousMarketSignature = String(triggerState.market_signature || "");
-    const marketChanged = Boolean(currentMarketSignature &&
-      currentMarketSignature !== previousMarketSignature);
-    const newsEvent = options?.newsEvent === true;
-    const eventSignal = newsEvent || marketChanged;
-    const lastEventRunAt = Math.max(0, Number(triggerState.last_event_run_at_ms) || 0);
-    const eventCooldownReady = scheduledAt - lastEventRunAt >= BOT_EVENT_COOLDOWN_MS;
-    if (triggerType === "event" && !eventCooldownReady) {
-      return { skipped: true, reason: "market_bot_event_cooldown", batchId };
+    const maxMove=companies.reduce((max,company)=>{
+      const move=Math.abs(Number(company.p)/Number(company.o)-1);
+      return Number.isFinite(move)?Math.max(max,move):max;
+    },0);
+    const adaptive=Number(setting.adaptive_frequency)===1;
+    const effectiveIntervalSeconds=adaptive
+      ?Math.ceil(baseIntervalSeconds*(maxMove<.01?2:maxMove<.03?1.5:1))
+      :baseIntervalSeconds;
+    if(elapsedSeconds<effectiveIntervalSeconds){
+      return{skipped:true,reason:"adaptive_frequency_wait",batchId,elapsedSeconds,effectiveIntervalSeconds};
     }
-    const eventEligible = eventSignal && eventCooldownReady;
-    const shouldRunEventExtra = options?.enableExtraTriggers === true &&
-      triggerType === "scheduled" && eventEligible;
-    const shouldCommitEventState = eventEligible && triggerType !== "scheduled";
-    const shouldResetMarketSignature = !currentMarketSignature && Boolean(previousMarketSignature);
 
-    const now = new Date(scheduledAt).toISOString();
-    const holdings = marketParseJson(portfolio.holdings_json, {});
-    const account = {
-      cash: Math.max(0, Number(portfolio.cash) || 0),
-      hold: holdings && typeof holdings === "object" && !Array.isArray(holdings) ? holdings : {},
-      hist: []
-    };
-    const maxTrades = Math.max(1, Math.min(6, Number(setting.max_trades_per_tick) || 3));
-    const orderedCompanies = companies.slice().sort((left, right) =>
-      hashSeed(batchId + ":" + left.s) - hashSeed(batchId + ":" + right.s)
-    );
-    const intents = [];
-    const usedSymbols = new Set();
-    const humanHeldBySymbol = new Map();
-
-    for (const company of orderedCompanies) {
-      if (intents.length >= maxTrades) break;
-      if (usedSymbols.has(company.s)) continue;
-      const holding = account.hold[company.s] || { q: 0, a: 0 };
-      const side = chooseAggregateSide(company, state, holding);
-      if (!side) continue;
-
-      const price = Number(company.p);
-      const sharesPerParticipant = Math.max(1, Math.min(5, Math.floor(
-        (Number(company.sh) || 1) * 0.0005
-      )));
-      const targetQuantity = sharesPerParticipant * MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK;
-      let quantity = 0;
-      let availableShares = Infinity;
-
-      if (side === "sell") {
-        quantity = Math.min(Math.floor(Number(holding.q) || 0), targetQuantity);
-      } else {
-        if (!humanHeldBySymbol.has(company.s)) {
-          humanHeldBySymbol.set(company.s, await marketGetHeldStockShares(db, company.s));
-        }
-        const humanHeld = humanHeldBySymbol.get(company.s);
-        const botHeld = Math.max(0, Number(holding.q) || 0);
-        const totalHeld = humanHeld + botHeld;
-        const corp = marketEnsureCompanyShareInventory(state, company.s, totalHeld);
-        const totalUnheld = Math.max(0, Math.floor(
-          Number(company.sh) - totalHeld - Number(corp?.treasury || 0)
-        ));
-        const secondaryAvailable = corp
-          ? Math.max(0, Math.floor(Number(corp.secondaryAvailableShares) || 0))
-          : totalUnheld;
-        availableShares = Math.min(totalUnheld, secondaryAvailable);
-        quantity = Math.min(
-          targetQuantity,
-          aggregateBuyQuantity(company, price, account.cash),
-          availableShares
-        );
+    const timingMode=["interval","random","scheduled"].includes(setting.timing_mode)?setting.timing_mode:"interval";
+    const intervalMinutes=Math.max(1,Math.ceil(baseIntervalSeconds/60));
+    const localMinute=botMinuteOfDay(scheduledAt);
+    if(timingMode==="scheduled"&&localMinute%intervalMinutes!==0){
+      return{skipped:true,reason:"not_scheduled_minute",batchId};
+    }
+    if(timingMode==="random"&&lastRunAt>0){
+      const randomDelay=(hashSeed("market-bot-jitter:"+String(lastRunAt))/0xFFFFFFFF)*baseIntervalSeconds;
+      if(elapsedSeconds<effectiveIntervalSeconds+randomDelay){
+        return{skipped:true,reason:"randomized_wait",batchId};
       }
+    }
 
-      if (!(quantity > 0)) continue;
-      const result = marketApplyStockTrade(
-        account, state, side, company.s, quantity, price, availableShares
-      );
-      if (result.error) continue;
+    const now=new Date(scheduledAt).toISOString();
+    const storedHoldings=marketParseJson(portfolio.holdings_json,{});
+    const account={
+      cash:Math.max(0,Number(portfolio.cash)||0),
+      hold:storedHoldings&&typeof storedHoldings==="object"&&!Array.isArray(storedHoldings)?storedHoldings:{},
+      hist:[]
+    };
+    const maxTrades=Math.max(1,Math.min(30,Number(setting.max_symbols_per_tick)||3));
+    const activityPercent=Math.max(1,Math.min(1000,Number(setting.activity_percent)||100));
+    const level=Math.max(1,Math.min(1000,Number(setting.level)||50));
+    const strategySettings={
+      activity_percent:activityPercent,
+      max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
+    };
+    const orderedCompanies=companies.slice().sort((a,b)=>hashSeed(batchId+":"+a.s)-hashSeed(batchId+":"+b.s));
+    const intents=[],usedSymbols=new Set(),humanHeldBySymbol=new Map();
 
-      const trade = account.hist[0] || {};
-      intents.push({
-        symbol: company.s,
-        side,
-        quantity,
-        price,
-        notional: price * quantity,
-        fee: Number(trade.fee) || 0
-      });
+    for(const company of orderedCompanies){
+      if(intents.length>=maxTrades)break;
+      if(usedSymbols.has(company.s))continue;
+      const holding=account.hold[company.s]||{q:0,a:0};
+      const side=chooseAggregateSide(company,state,holding,level);
+      if(!side)continue;
+      const price=Number(company.p);
+      const targetQuantity=aggregateTargetQuantity(company,price,strategySettings);
+      let quantity=0,availableShares=Infinity;
+      if(side==="sell"){
+        quantity=Math.min(Math.floor(Number(holding.q)||0),targetQuantity);
+      }else{
+        if(!humanHeldBySymbol.has(company.s)){
+          humanHeldBySymbol.set(company.s,await marketGetHeldStockShares(db,company.s));
+        }
+        const humanHeld=humanHeldBySymbol.get(company.s);
+        const botHeld=Math.max(0,Number(holding.q)||0);
+        const totalHeld=humanHeld+botHeld;
+        const corp=marketEnsureCompanyShareInventory(state,company.s,totalHeld);
+        const totalUnheld=Math.max(0,Math.floor(Number(company.sh)-totalHeld-Number(corp?.treasury||0)));
+        const secondaryAvailable=corp?Math.max(0,Math.floor(Number(corp.secondaryAvailableShares)||0)):totalUnheld;
+        availableShares=Math.min(totalUnheld,secondaryAvailable);
+        quantity=Math.min(targetQuantity,aggregateBuyQuantity(company,price,account.cash,strategySettings),availableShares);
+      }
+      if(!(quantity>0))continue;
+      const result=marketApplyStockTrade(account,state,side,company.s,quantity,price,availableShares);
+      if(result.error)continue;
+      const trade=account.hist[0]||{};
+      intents.push({symbol:company.s,side,quantity,price,notional:price*quantity,fee:Number(trade.fee)||0});
       usedSymbols.add(company.s);
     }
 
-    const totalVolume = intents.reduce((sum, item) => sum + item.quantity, 0);
-    const totalNotional = intents.reduce((sum, item) => sum + item.notional, 0);
-    const operations = [
-      db.prepare(
-        "INSERT INTO market_bot_batches(batch_id,scheduled_at_ms,evaluated_count,trade_count,volume,notional,created_at) " +
-        "VALUES(?,?,?,?,?,?,?)"
-      ).bind(
-        batchId, scheduledAt, MARKET_BOT_VIRTUAL_POPULATION, intents.length,
-        totalVolume, totalNotional, now
-      ),
-      db.prepare(
-        "UPDATE market_bot_runtime SET cursor_bot_id=?,last_run_at=?,last_batch_id=?,version=version+1,updated_at=? " +
-        "WHERE id=1 AND version=? AND EXISTS(" +
-        "SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1)"
-      ).bind(MARKET_BOT_ID, now, batchId, now, Number(runtime.version) || 1)
+    const totalVolume=intents.reduce((sum,item)=>sum+item.quantity,0);
+    const totalNotional=intents.reduce((sum,item)=>sum+item.notional,0);
+    const operations=[
+      db.prepare("INSERT INTO market_bot_batches(batch_id,scheduled_at_ms,evaluated_count,trade_count,volume,notional,created_at) VALUES(?,?,?,?,?,?,?)")
+        .bind(batchId,scheduledAt,companies.length,intents.length,totalVolume,totalNotional,now),
+      db.prepare("UPDATE market_bot_runtime SET cursor_bot_id=?,last_run_at=?,last_batch_id=?,version=version+1,updated_at=? WHERE id=1 AND version=? AND EXISTS(SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1)")
+        .bind(MARKET_BOT_ID,now,batchId,now,Number(runtime.version)||1)
     ];
-
-    if (shouldCommitEventState || shouldResetMarketSignature) {
-      operations.push(db.prepare(
-        "UPDATE market_bot_trigger_state SET market_signature=?,last_event_run_at_ms=?,version=version+1,updated_at=? " +
-        "WHERE id=1 AND version=?"
-      ).bind(
-        shouldCommitEventState ? currentMarketSignature : "",
-        shouldCommitEventState ? scheduledAt : lastEventRunAt,
-        now, Number(triggerState.version) || 1
-      ));
-    }
-
-    if (intents.length) {
-      // Exactly one portfolio write per run, regardless of virtual population size.
-      operations.push(db.prepare(
-        "UPDATE market_bot_portfolio SET cash=?,holdings_json=?,trade_count=trade_count+?," +
-        "last_trade_at=?,version=version+1,updated_at=? WHERE id=1 AND version=?"
-      ).bind(
-        account.cash, JSON.stringify(account.hold), intents.length, now, now,
-        Number(portfolio.version) || 1
-      ));
-      operations.push(db.prepare(
-        "UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL " +
-        "WHERE id=1 AND version=?"
-      ).bind(JSON.stringify(state), scheduledAt, now, Number(shared.version)));
-      for (const item of intents) {
-        operations.push(db.prepare(
-          "INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at) " +
-          "VALUES(?,?,?,?,?,?,?,?,?)"
-        ).bind(
-          crypto.randomUUID(), MARKET_BOT_ID, item.symbol, item.side, item.quantity,
-          item.price, item.notional, item.fee, now
-        ));
+    if(intents.length){
+      operations.push(db.prepare("UPDATE market_bot_portfolio SET cash=?,holdings_json=?,trade_count=trade_count+?,last_trade_at=?,version=version+1,updated_at=? WHERE id=1 AND version=?")
+        .bind(account.cash,JSON.stringify(account.hold),intents.length,now,now,Number(portfolio.version)||1));
+      operations.push(db.prepare("UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?")
+        .bind(JSON.stringify(state),scheduledAt,now,Number(shared.version)));
+      for(const item of intents){
+        operations.push(db.prepare("INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
+          .bind(crypto.randomUUID(),MARKET_BOT_ID,item.symbol,item.side,item.quantity,item.price,item.notional,item.fee,now));
       }
     }
+    await marketGuardedBatch(db,operations);
 
-    await marketGuardedBatch(db, operations);
-
-    let pendingOrders = null;
-    if (intents.length) {
-      try {
-        pendingOrders = await marketExecutePendingOrders(db, await marketGetSharedRow(db));
-      } catch (pendingError) {
-        console.error(
-          "[KURO MARKET BOT] pending order pass failed",
-          String(pendingError?.message || pendingError).slice(0, 160)
-        );
-      }
+    let pendingOrders=null;
+    if(intents.length){
+      try{pendingOrders=await marketExecutePendingOrders(db,await marketGetSharedRow(db));}
+      catch(error){console.error("[KURO MARKET BOT] pending order pass failed",String(error?.message||error).slice(0,160));}
     }
-
-    let eventExtra = null;
-    if (shouldRunEventExtra) {
-      eventExtra = await handleKuroMarketScheduledBots(env, {
-        scheduledTime: scheduledAt,
-        triggerType: "event-extra",
-        newsEvent,
-        enableExtraTriggers: false
-      });
-    }
-
-    return {
-      batchId,
-      triggerType,
-      evaluated: MARKET_BOT_VIRTUAL_POPULATION,
-      virtualPopulation: MARKET_BOT_VIRTUAL_POPULATION,
-      activeParticipantEquivalent: MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK,
-      executed: intents.length,
-      volume: totalVolume,
-      notional: totalNotional,
-      executedAt: now,
-      cursorBotId: MARKET_BOT_ID,
-      portfolioWrites: intents.length ? 1 : 0,
-      pendingOrdersProcessed: Boolean(pendingOrders),
-      eventExtra: eventExtra ? {
-        skipped: Boolean(eventExtra.skipped),
-        reason: eventExtra.reason || null,
-        evaluated: Number(eventExtra.evaluated) || 0,
-        executed: Number(eventExtra.executed) || 0,
-        batchId: eventExtra.batchId || null
-      } : null
+    return{
+      batchId,evaluated:companies.length,executed:intents.length,volume:totalVolume,notional:totalNotional,
+      executedAt:now,engine:"aggregate_market_ai",portfolioWrites:intents.length?1:0,
+      pendingOrdersProcessed:Boolean(pendingOrders),
+      settings:{effectiveIntervalSeconds,maxSymbolsPerTick:maxTrades,activityPercent,level,timingMode}
     };
-  } catch (error) {
-    const message = String(error?.message || error).slice(0, 180);
-    if (/market_bot_batches\.batch_id|market_tx_guard|UNIQUE constraint failed/i.test(message)) {
-      return { skipped: true, reason: "duplicate_or_concurrent_batch", error: message };
+  }catch(error){
+    const message=String(error?.message||error).slice(0,180);
+    if(/market_bot_batches\.batch_id|market_tx_guard|UNIQUE constraint failed/i.test(message)){
+      return{skipped:true,reason:"duplicate_or_concurrent_batch",error:message};
     }
-    console.error("[KURO MARKET AGGREGATE BOT]", message);
-    return { skipped: true, reason: "market_bot_tick_failed", error: message };
+    console.error("[KURO MARKET AGGREGATE BOT]",message);
+    return{skipped:true,reason:"market_bot_tick_failed",error:message};
   }
 }
