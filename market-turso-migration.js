@@ -322,8 +322,9 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
         wantRows: false
       },
       {
-        sql: "INSERT INTO market_bot_settings(id,enabled,max_trades_per_tick,cooldown_seconds,updated_at,updated_by) " +
-          "VALUES(1,0,3,180,?,NULL) ON CONFLICT(id) DO UPDATE SET enabled=0,max_trades_per_tick=3,cooldown_seconds=180,updated_at=excluded.updated_at,updated_by=NULL",
+        sql: "INSERT INTO market_bot_settings(id,enabled,max_trades_per_tick,cooldown_seconds,min_interval_seconds,max_symbols_per_tick,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,updated_at,updated_by) " +
+          "VALUES(1,0,3,180,300,3,100,625000,50,'interval',1,0,1439,?,NULL) " +
+          "ON CONFLICT(id) DO UPDATE SET enabled=0,max_trades_per_tick=3,cooldown_seconds=180,min_interval_seconds=300,max_symbols_per_tick=3,activity_percent=100,max_order_value_kco=625000,level=50,timing_mode='interval',adaptive_frequency=1,trading_start_minute=0,trading_end_minute=1439,updated_at=excluded.updated_at,updated_by=NULL",
         args: [now],
         wantRows: false
       },
@@ -347,12 +348,6 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       {
         sql: "INSERT INTO market_bot_runtime(id,cursor_bot_id,last_run_at,last_batch_id,version,updated_at) " +
           "VALUES(1,'',NULL,NULL,1,?) ON CONFLICT(id) DO UPDATE SET cursor_bot_id='',last_run_at=NULL,last_batch_id=NULL,version=1,updated_at=excluded.updated_at",
-        args: [now],
-        wantRows: false
-      },
-      {
-        sql: "INSERT INTO market_bot_trigger_state(id,market_signature,last_event_run_at_ms,version,updated_at) " +
-          "VALUES(1,'',0,1,?) ON CONFLICT(id) DO UPDATE SET market_signature='',last_event_run_at_ms=0,version=1,updated_at=excluded.updated_at",
         args: [now],
         wantRows: false
       },
@@ -480,7 +475,6 @@ export async function verifyKuroMarketTursoPrepared(env) {
       { sql: "SELECT enabled FROM market_bot_settings WHERE id=1 LIMIT 1" },
       { sql: "SELECT enabled FROM market_ai_company_settings WHERE id=1 LIMIT 1" },
       { sql: "SELECT cursor_bot_id,last_run_at,last_batch_id FROM market_bot_runtime WHERE id=1 LIMIT 1" },
-      { sql: "SELECT market_signature,last_event_run_at_ms FROM market_bot_trigger_state WHERE id=1 LIMIT 1" },
       { sql: "SELECT enabled,chat_enabled,delivery_version FROM market_news_sns_state WHERE id=1 LIMIT 1" },
       { sql: "SELECT COUNT(*) AS row_count FROM market_public_snapshot" },
       { sql: "SELECT COUNT(*) AS row_count FROM market_bot_portfolio" }
@@ -496,14 +490,12 @@ export async function verifyKuroMarketTursoPrepared(env) {
     const bot = parseRows(initialStateResults[1])[0];
     const ai = parseRows(initialStateResults[2])[0];
     const botRuntime = parseRows(initialStateResults[3])[0];
-    const botTrigger = parseRows(initialStateResults[4])[0];
-    const sns = parseRows(initialStateResults[5])[0];
-    const snapshot = parseRows(initialStateResults[6])[0];
-    const botPortfolio = parseRows(initialStateResults[7])[0];
+    const sns = parseRows(initialStateResults[4])[0];
+    const snapshot = parseRows(initialStateResults[5])[0];
+    const botPortfolio = parseRows(initialStateResults[6])[0];
     if (Number(botPortfolio?.row_count) !== 1 ||
         Number(bot?.enabled) !== 0 || Number(ai?.enabled) !== 0 ||
         String(botRuntime?.cursor_bot_id || "") !== "" || botRuntime?.last_run_at || botRuntime?.last_batch_id ||
-        String(botTrigger?.market_signature || "") !== "" || Number(botTrigger?.last_event_run_at_ms) !== 0 ||
         Number(sns?.enabled) !== 0 || Number(sns?.chat_enabled) !== 1 || Number(sns?.delivery_version) !== 1 ||
         Number(snapshot?.row_count) !== 0) {
       throw new Error("Market automation, SNS or snapshot initial state verification failed.");
