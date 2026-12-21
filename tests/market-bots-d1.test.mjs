@@ -3,13 +3,10 @@ import assert from "node:assert/strict";
 import {
   chooseAggregateSide,
   handleKuroMarketBotsRequest,
-  handleKuroMarketScheduledBots,
-  getKuroMarketRandomBotSchedule,
-  MARKET_BOT_VIRTUAL_POPULATION,
-  MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK
+  handleKuroMarketScheduledBots
 } from "../market-bots-d1.js";
 
-function makeAggregateDb({ enabled = 1, companies = null } = {}) {
+function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = {} } = {}) {
   const now = Date.UTC(2026, 11, 17, 0, 0, 0);
   const state = {
     cos: companies || [{
@@ -30,31 +27,30 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
     last_trade_at: null, version: 1
   };
   const runtime = { cursor_bot_id: "", last_run_at: null, last_batch_id: null, version: 1 };
-  const triggerState = { market_signature: "", last_event_run_at_ms: 0, version: 1 };
-  const settings = { enabled };
+  const settings = {
+    enabled, max_symbols_per_tick: 6, min_interval_seconds: 60,
+    activity_percent: 100, max_order_value_kco: 625000, level: 50,
+    timing_mode: "interval", adaptive_frequency: 0,
+    trading_start_minute: 0, trading_end_minute: 1439,
+    ...overrides
+  };
   const savedBatches = new Map();
   const trades = [];
-  const calls = { portfolioUpdates: 0, accountReads: 0, legacyBotReads: 0, batches: 0, batchStatements: 0, legacyDeletes: 0 };
+  const calls = { portfolioUpdates: 0, accountReads: 0, batches: 0, batchStatements: 0, legacyDeletes: 0, droppedLegacyTables: 0 };
 
   function statement(sql, values = []) {
     return {
       sql, values,
       bind(...args) { return statement(sql, args); },
       async first() {
-        if (/FROM market_bot_settings/.test(sql)) {
-          return { enabled: settings.enabled, max_trades_per_tick: 6, cooldown_seconds: 120 };
-        }
+        if (/FROM market_bot_settings/.test(sql)) return { ...settings };
         if (/FROM market_bot_portfolio/.test(sql)) return portfolio;
         if (/FROM market_bot_runtime/.test(sql)) return runtime;
-        if (/FROM market_bot_trigger_state/.test(sql)) return triggerState;
         if (/FROM market_bot_batches WHERE batch_id/.test(sql)) {
           return savedBatches.has(values[0]) ? { batch_id: values[0] } : null;
         }
+        if (/sqlite_master/.test(sql)) return null;
         if (/FROM market_user_accounts/.test(sql) && /SUM\(/i.test(sql)) return { total: 0 };
-        if (/FROM market_bot_accounts/.test(sql)) {
-          calls.legacyBotReads++;
-          return { total: 0 };
-        }
         if (/FROM market_shared_state/.test(sql)) return shared;
         return null;
       },
@@ -66,9 +62,14 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
         return { results: [] };
       },
       async run() {
-        if (/CREATE TABLE IF NOT EXISTS market_bot_portfolio/.test(sql)) return { meta: { changes: 0 } };
-        if (/INSERT OR IGNORE INTO market_bot_portfolio/.test(sql)) return { meta: { changes: 0 } };
-        if (/DELETE FROM market_bot_accounts/.test(sql)) { calls.legacyDeletes++; return { meta: { changes: 0 } }; }
+        if (/DROP TABLE IF EXISTS market_bot_accounts/.test(sql)) {
+          calls.droppedLegacyTables++;
+          return { meta: { changes: 0 } };
+        }
+        if (/DELETE FROM market_bot_accounts/.test(sql)) {
+          calls.legacyDeletes++;
+          return { meta: { changes: 0 } };
+        }
         if (/INSERT INTO market_bot_batches/.test(sql)) {
           if (savedBatches.has(values[0])) throw new Error("UNIQUE constraint failed: market_bot_batches.batch_id");
           savedBatches.set(values[0], { batch_id: values[0] });
@@ -80,12 +81,6 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
           runtime.last_run_at = values[1];
           runtime.last_batch_id = values[2];
           runtime.version++;
-          return { meta: { changes: 1 } };
-        }
-        if (/UPDATE market_bot_trigger_state SET/.test(sql)) {
-          triggerState.market_signature = values[0];
-          triggerState.last_event_run_at_ms = values[1];
-          triggerState.version++;
           return { meta: { changes: 1 } };
         }
         if (/UPDATE market_bot_portfolio SET/.test(sql)) {
@@ -109,9 +104,7 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
           });
           return { meta: { changes: 1 } };
         }
-        if (/INSERT INTO market_tx_guard/.test(sql)) {
-          return { meta: { changes: 1 } };
-        }
+        if (/INSERT INTO market_tx_guard/.test(sql)) return { meta: { changes: 1 } };
         if (/DELETE FROM market_tx_guard/.test(sql)) return { meta: { changes: 0 } };
         return { meta: { changes: 1 } };
       }
@@ -129,20 +122,19 @@ function makeAggregateDb({ enabled = 1, companies = null } = {}) {
       return results;
     }
   };
-
-  return { db, shared, portfolio, runtime, triggerState, settings, savedBatches, trades, calls, now };
+  return { db, shared, portfolio, runtime, settings, savedBatches, trades, calls, now };
 }
 
-test("one aggregate BOT represents the 10,000-person pool without individual account rows", () => {
-  assert.equal(MARKET_BOT_VIRTUAL_POPULATION, 10000);
-  assert.equal(MARKET_BOT_ACTIVE_PARTICIPANTS_PER_TICK, 250);
-  const company = { s: "KRTC", p: 110, o: 100 };
-  assert.equal(chooseAggregateSide(company, { newsArticles: [] }, {}), "buy");
-  assert.equal(chooseAggregateSide(company, { newsArticles: [] }, { q: 10, a: 100 }), "sell");
+test("market AI level affects decision thresholds without creating individual BOT accounts", () => {
+  const company = { s: "KRTC", p: 106, o: 100 };
+  const state = { newsArticles: [] };
+  assert.equal(chooseAggregateSide(company, state, {}, 1), "buy");
+  assert.equal(chooseAggregateSide(company, state, {}, 1000), null);
+  assert.equal(chooseAggregateSide({ ...company, p: 110 }, state, {}), "buy");
+  assert.equal(chooseAggregateSide({ ...company, p: 140 }, state, {}), null);
 });
 
-
-test("unauthorized BOT API requests do not run the legacy-account migration", async () => {
+test("unauthorized BOT API requests do not initialize market BOT storage", async () => {
   const fixture = makeAggregateDb();
   const response = await handleKuroMarketBotsRequest(
     new Request("https://kurolab.cc.cd/api/kuro-market/bots", { method: "GET" }),
@@ -150,18 +142,17 @@ test("unauthorized BOT API requests do not run the legacy-account migration", as
   );
   assert.equal(response.status, 401);
   assert.equal(fixture.calls.batches, 0);
-  assert.equal(fixture.calls.legacyDeletes, 0);
 });
 
-test("scheduled BOT runs one batch and writes its aggregate portfolio once", async () => {
+test("scheduled market AI run uses one portfolio and records actual analyzed companies", async () => {
   const fixture = makeAggregateDb();
   const result = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
-    { scheduledTime: fixture.now, triggerType: "scheduled" }
+    { scheduledTime: fixture.now }
   );
-  assert.equal(result.virtualPopulation, 10000);
-  assert.equal(result.evaluated, 10000);
+  assert.equal(result.evaluated, 1);
   assert.equal(result.executed, 1);
+  assert.equal("virtualPopulation" in result, false);
   assert.equal(result.portfolioWrites, 1);
   assert.equal(fixture.calls.portfolioUpdates, 1);
   assert.equal(fixture.trades.length, 1);
@@ -171,22 +162,21 @@ test("scheduled BOT runs one batch and writes its aggregate portfolio once", asy
   assert.ok(fixture.portfolio.cash < 125000000);
   const holdings = JSON.parse(fixture.portfolio.holdings_json);
   assert.ok(holdings.KRTC.q > 0);
-  assert.equal(fixture.calls.legacyBotReads, 0);
 
   const retry = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
-    { scheduledTime: fixture.now, triggerType: "scheduled" }
+    { scheduledTime: fixture.now }
   );
   assert.equal(retry.reason, "duplicate_batch");
   assert.equal(fixture.calls.portfolioUpdates, 1);
   assert.equal(fixture.trades.length, 1);
 });
 
-test("aggregate BOT honors stop switch before creating trades", async () => {
+test("market AI stop switch prevents automatic trades", async () => {
   const fixture = makeAggregateDb({ enabled: 0 });
   const result = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
-    { scheduledTime: fixture.now, triggerType: "scheduled" }
+    { scheduledTime: fixture.now }
   );
   assert.equal(result.skipped, true);
   assert.equal(result.reason, "market_bots_disabled");
@@ -194,31 +184,45 @@ test("aggregate BOT honors stop switch before creating trades", async () => {
   assert.equal(fixture.trades.length, 0);
 });
 
-test("large price movement can request one extra aggregate batch and deduplicates it", async () => {
-  const fixture = makeAggregateDb();
-  const options = {
-    scheduledTime: fixture.now, triggerType: "scheduled",
-    enableExtraTriggers: true
-  };
-  const first = await handleKuroMarketScheduledBots({ KURO_BACKEND_DB: fixture.db }, options);
-  assert.equal(first.eventExtra?.skipped, false);
-  assert.equal(fixture.savedBatches.size, 2);
+test("configured minimum interval is enforced even when scheduler calls run every minute", async () => {
+  const fixture = makeAggregateDb({ settings: { min_interval_seconds: 120 } });
+  const first = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
+  );
+  assert.equal(first.executed, 1);
+  const tooSoon = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
+  );
+  assert.equal(tooSoon.skipped, true);
+  assert.equal(tooSoon.reason, "minimum_interval");
   assert.equal(fixture.calls.portfolioUpdates, 1);
 });
 
-test("daily random BOT schedule is stable, sparse and avoids regular five-minute slots", () => {
-  const scheduledAt = Date.UTC(2026, 11, 12, 0, 0, 0) - 9 * 60 * 60 * 1000;
-  const first = getKuroMarketRandomBotSchedule(scheduledAt);
-  const second = getKuroMarketRandomBotSchedule(scheduledAt + 12 * 60 * 60 * 1000);
-  assert.equal(first.dayKey, "2026-12-12");
-  assert.equal(first.count, first.slots.length);
-  assert.ok(first.count === 2 || first.count === 3);
-  assert.deepEqual(first.slots, second.slots);
-  assert.ok(first.slots.every(minute => minute % 5 !== 0));
-  for (let i = 0; i < first.slots.length; i++) {
-    for (let j = i + 1; j < first.slots.length; j++) {
-      const distance = Math.abs(first.slots[i] - first.slots[j]);
-      assert.ok(Math.min(distance, 1440 - distance) >= 180);
-    }
-  }
+test("adaptive frequency waits longer in a quiet market", async () => {
+  const quietCompany = {
+    s: "KRTC", n: "KURO TECH", sec: "Technology",
+    p: 100.5, o: 100, op: 100, h: 101, l: 100, sh: 1000000, vol: 0
+  };
+  const fixture = makeAggregateDb({
+    companies: [quietCompany],
+    settings: { min_interval_seconds: 60, adaptive_frequency: 1 }
+  });
+  const first = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
+  );
+  assert.equal(first.executed, 1);
+  const second = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
+  );
+  assert.equal(second.skipped, true);
+  assert.equal(second.reason, "adaptive_frequency_wait");
+});
+
+test("scheduled timing mode only executes on configured minute boundaries", async () => {
+  const fixture = makeAggregateDb({ settings: { min_interval_seconds: 300, timing_mode: "scheduled" } });
+  const result = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
+  );
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, "not_scheduled_minute");
 });
