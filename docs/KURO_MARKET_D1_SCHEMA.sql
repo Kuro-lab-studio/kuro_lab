@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS market_bot_settings (
  activity_percent INTEGER NOT NULL DEFAULT 100,
  max_order_value_kco REAL NOT NULL DEFAULT 625000,
  level INTEGER NOT NULL DEFAULT 50,
+ strategy_mode TEXT NOT NULL DEFAULT 'balanced',
+ strategy_levels_json TEXT NOT NULL DEFAULT '{"balanced":50,"active":500,"trend":50,"volatility":50,"defensive":50,"news":50}',
  timing_mode TEXT NOT NULL DEFAULT 'interval',
  adaptive_frequency INTEGER NOT NULL DEFAULT 1,
  trading_start_minute INTEGER NOT NULL DEFAULT 0,
