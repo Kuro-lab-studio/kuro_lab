@@ -73,7 +73,7 @@ async function ensureAggregateBotPortfolio(db) {
     "id,enabled,max_trades_per_tick,cooldown_seconds,min_interval_seconds,max_symbols_per_tick," +
     "activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency," +
     "trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,updated_at,updated_by" +
-    ") VALUES(1,1,3,180,300,3,100,625000,50,'interval',1,0,1439,'balanced','{"active":500,"trend":50,"volatility":50,"defensive":50,"news":50,"balanced":50}',CURRENT_TIMESTAMP,NULL)"
+    ") VALUES(1,1,3,180,300,3,100,625000,50,'interval',1,0,1439,'balanced','{}',CURRENT_TIMESTAMP,NULL)"
   ).run();
   await db.prepare(
     "UPDATE market_bot_settings SET min_interval_seconds=CASE " +
