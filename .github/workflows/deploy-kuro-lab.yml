@@ -82,6 +82,21 @@ jobs:
             case "$file" in
               .github/workflows/deploy-kuro-lab.yml)
                 ;;
+              worker.js)
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- worker.js | grep -Fq '+        // MARKET_BOT_PRIORITY_SCHEDULER:'; then
+                  has_market_change=true
+                else
+                  market_only=false
+                fi
+                ;;
+              wrangler.jsonc)
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- wrangler.jsonc | grep -Fq '+  "limits": {' &&
+                   grep -Eq '"subrequests"[[:space:]]*:[[:space:]]*50000' wrangler.jsonc; then
+                  has_market_change=true
+                else
+                  market_only=false
+                fi
+                ;;
               kuro-market-d1.js|market-bots-d1.js|market-economy-d1.js|market-supply-review-queue.js|market-ai-companies-d1.js|kuro-market-turso-db.js|market-turso-migration.js|market-turso-schema.js|market/**|tests/kuro-market-*.test.mjs|tests/market-*.test.mjs|migrations/*kuro_market*.sql)
                 has_market_change=true
                 ;;
