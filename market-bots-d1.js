@@ -150,6 +150,71 @@ function newsBias(state, symbol) {
   return up > down ? 1 : down > up ? -1 : 0;
 }
 
+export function resolveAggregateQuote(company,state){
+  const symbol=String(company?.s||"").trim().toUpperCase();
+  const price=Number(company?.p),open=Number(company?.o);
+  if(price>0&&open>0){
+    return{price,open,source:"market",issueLotId:"",availableShares:0};
+  }
+  const corp=state?.corp?.[symbol];
+  if(!corp||typeof corp!=="object"||Array.isArray(corp))return null;
+  const lots=Array.isArray(corp.primaryIssueLots)?corp.primaryIssueLots:[];
+  const lot=lots.find(item=>{
+    const quantity=Math.floor(Number(item?.quantity??item?.q));
+    const issuePrice=Number(item?.price);
+    return Number.isSafeInteger(quantity)&&quantity>0&&Number.isFinite(issuePrice)&&issuePrice>0;
+  });
+  if(lot){
+    const quantity=Math.floor(Number(lot.quantity??lot.q));
+    const issuePrice=Number(lot.price);
+    return{
+      price:issuePrice,
+      open:open>0?open:issuePrice,
+      source:"primary",
+      issueLotId:String(lot.id||""),
+      availableShares:quantity
+    };
+  }
+  const legacyQuantity=Math.max(0,Math.floor(Number(corp.primaryAvailableShares)||0));
+  const legacyPrice=Number(corp.primaryIssuePrice)>0
+    ?Number(corp.primaryIssuePrice)
+    :price>0?price:0;
+  if(legacyQuantity>0&&legacyPrice>0){
+    return{
+      price:legacyPrice,
+      open:open>0?open:legacyPrice,
+      source:"primary",
+      issueLotId:"legacy-"+symbol,
+      availableShares:legacyQuantity
+    };
+  }
+  return null;
+}
+function aggregateHasPrimaryOffer(company,state){
+  const corp=state?.corp?.[String(company?.s||"").trim().toUpperCase()];
+  if(!corp||typeof corp!=="object"||Array.isArray(corp))return false;
+  if(Math.floor(Number(corp.primaryAvailableShares)||0)>0)return true;
+  return Array.isArray(corp.primaryIssueLots)&&corp.primaryIssueLots.some(item=>
+    Math.floor(Number(item?.quantity??item?.q))>0&&Number(item?.price)>0
+  );
+}
+export function rankAggregateCompanies(companies,state,strategyMode="balanced",batchId=""){
+  const moveOf=company=>{
+    const quote=resolveAggregateQuote(company,state);
+    return quote?quote.price/quote.open-1:0;
+  };
+  const tieBreak=(a,b)=>hashSeed(String(batchId)+":"+a.s)-hashSeed(String(batchId)+":"+b.s);
+  return companies.slice().sort((a,b)=>{
+    const aMove=moveOf(a),bMove=moveOf(b);
+    if(strategyMode==="active")return Math.abs(bMove)-Math.abs(aMove)||tieBreak(a,b);
+    if(strategyMode==="defensive")return Math.abs(aMove)-Math.abs(bMove)||tieBreak(a,b);
+    if(strategyMode==="trend")return bMove-aMove||tieBreak(a,b);
+    if(strategyMode==="volatility")return Math.abs(bMove)-Math.abs(aMove)||tieBreak(a,b);
+    if(strategyMode==="news")return newsBias(state,b.s)-newsBias(state,a.s)||tieBreak(a,b);
+    return tieBreak(a,b);
+  });
+}
+
 export function chooseAggregateSide(company,state,holding={},level=50,strategyMode="balanced"){
   const price=Number(company?.p),open=Number(company?.o);
   if(!(price>0)||!(open>0))return null;
@@ -442,8 +507,12 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     if(!shared)return{skipped:true,reason:"market_state_unavailable"};
     const state=marketNormalizeState(marketParseJson(shared.state_json,{}));
     if(state.halt)return{skipped:true,reason:"market_halted"};
-    const companies=state.cos.filter(company=>Number(company.p)>0&&Number(company.o)>0&&Number(company.sh)>0);
-    if(!companies.length)return{skipped:true,reason:"no_quoted_companies"};
+    const companies=state.cos.filter(company=>
+      Number(company.sh)>0&&(
+        (Number(company.p)>0&&Number(company.o)>0)||aggregateHasPrimaryOffer(company,state)
+      )
+    );
+    if(!companies.length)return{skipped:true,reason:"no_tradeable_companies"};
 
     const maxMove=companies.reduce((max,company)=>{
       const move=Math.abs(Number(company.p)/Number(company.o)-1);
@@ -488,36 +557,38 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       activity_percent:activityPercent,
       max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
     };
-    const orderedCompanies=companies.slice().sort((a,b)=>{
-      const aMove=Number(a.p)/Number(a.o)-1,bMove=Number(b.p)/Number(b.o)-1;
-      if(strategyMode==="active"||strategyMode==="defensive"){
-        return Math.abs(aMove)-Math.abs(bMove)||hashSeed(batchId+":"+a.s)-hashSeed(batchId+":"+b.s);
-      }
-      if(strategyMode==="trend"){
-        return bMove-aMove||hashSeed(batchId+":"+a.s)-hashSeed(batchId+":"+b.s);
-      }
-      if(strategyMode==="volatility"){
-        return Math.abs(bMove)-Math.abs(aMove)||hashSeed(batchId+":"+a.s)-hashSeed(batchId+":"+b.s);
-      }
-      if(strategyMode==="news"){
-        return newsBias(state,b.s)-newsBias(state,a.s)||hashSeed(batchId+":"+a.s)-hashSeed(batchId+":"+b.s);
-      }
-      return hashSeed(batchId+":"+a.s)-hashSeed(batchId+":"+b.s);
-    });
+    const orderedCompanies=rankAggregateCompanies(companies,state,strategyMode,batchId);
     const intents=[],usedSymbols=new Set(),humanHeldBySymbol=new Map();
+
+    const diagnostics={
+      noUsableQuote:0,noSignal:0,buySignals:0,sellSignals:0,
+      noAvailableInventory:0,noAffordableQuantity:0,primaryOfferOutsideStrategy:0,
+      noSellableShares:0,rejectedTrades:0,primarySubscriptions:0
+    };
 
     for(const company of orderedCompanies){
       if(intents.length>=maxTrades)break;
       if(usedSymbols.has(company.s))continue;
+      const quote=resolveAggregateQuote(company,state);
+      if(!quote){diagnostics.noUsableQuote++;continue;}
+      const strategyCompany={...company,p:quote.price,o:quote.open};
       const holding=account.hold[company.s]||{q:0,a:0};
-      const side=chooseAggregateSide(company,state,holding,level,strategyMode);
-      if(!side)continue;
-      const price=Number(company.p);
-      const targetQuantity=aggregateTargetQuantity(company,price,strategySettings);
+      const side=chooseAggregateSide(strategyCompany,state,holding,level,strategyMode);
+      if(!side){diagnostics.noSignal++;continue;}
       let quantity=0,availableShares=Infinity;
+      let tradeType="secondary",issueLotId="",tradePrice=Number(company.p)>0?Number(company.p):quote.price;
+
       if(side==="sell"){
+        diagnostics.sellSignals++;
+        if(!(Number(company.p)>0&&Number(company.o)>0)){
+          diagnostics.noSellableShares++;
+          continue;
+        }
+        const targetQuantity=aggregateTargetQuantity(company,tradePrice,strategySettings);
         quantity=Math.min(Math.floor(Number(holding.q)||0),targetQuantity);
+        if(!(quantity>0)){diagnostics.noSellableShares++;continue;}
       }else{
+        diagnostics.buySignals++;
         if(!humanHeldBySymbol.has(company.s)){
           humanHeldBySymbol.set(company.s,await marketGetHeldStockShares(db,company.s));
         }
@@ -526,18 +597,85 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         const totalHeld=humanHeld+botHeld;
         const corp=marketEnsureCompanyShareInventory(state,company.s,totalHeld);
         const totalUnheld=Math.max(0,Math.floor(Number(company.sh)-totalHeld-Number(corp?.treasury||0)));
-        const secondaryAvailable=corp?Math.max(0,Math.floor(Number(corp.secondaryAvailableShares)||0)):totalUnheld;
-        availableShares=Math.min(totalUnheld,secondaryAvailable);
-        quantity=Math.min(targetQuantity,aggregateBuyQuantity(company,price,account.cash,strategySettings),availableShares);
+        const secondaryStored=corp
+          ?Math.max(0,Math.floor(Number(corp.secondaryAvailableShares)||0))
+          :totalUnheld;
+        const secondaryAvailable=Math.min(totalUnheld,secondaryStored);
+        const hasMarketQuote=Number(company.p)>0&&Number(company.o)>0;
+
+        if(hasMarketQuote&&secondaryAvailable>0){
+          tradeType="secondary";
+          tradePrice=Number(company.p);
+          availableShares=secondaryAvailable;
+          const targetQuantity=aggregateTargetQuantity(company,tradePrice,strategySettings);
+          const affordable=aggregateBuyQuantity(company,tradePrice,account.cash,strategySettings);
+          if(!(affordable>0)){diagnostics.noAffordableQuantity++;continue;}
+          quantity=Math.min(targetQuantity,affordable,availableShares);
+        }else{
+          const lots=Array.isArray(corp?.primaryIssueLots)?corp.primaryIssueLots:[];
+          const lot=lots.find(item=>
+            Math.floor(Number(item?.quantity??item?.q))>0&&Number(item?.price)>0
+          );
+          const primaryAvailable=Math.min(
+            totalUnheld,
+            Math.max(0,Math.floor(Number(corp?.primaryAvailableShares)||0))
+          );
+          if(corp&&lot&&primaryAvailable>0){
+            tradeType="primary";
+            issueLotId=String(lot.id||"");
+            tradePrice=Number(lot.price);
+            const primaryStrategyCompany={
+              ...company,
+              p:tradePrice,
+              o:Number(company.o)>0?Number(company.o):tradePrice
+            };
+            const primarySide=chooseAggregateSide(
+              primaryStrategyCompany,state,holding,level,strategyMode
+            );
+            if(primarySide!=="buy"){
+              diagnostics.primaryOfferOutsideStrategy++;
+              continue;
+            }
+            availableShares=primaryAvailable;
+            const targetQuantity=aggregateTargetQuantity(
+              primaryStrategyCompany,tradePrice,strategySettings
+            );
+            const affordable=aggregateBuyQuantity(
+              primaryStrategyCompany,tradePrice,account.cash,strategySettings
+            );
+            if(!(affordable>0)){diagnostics.noAffordableQuantity++;continue;}
+            quantity=Math.min(
+              targetQuantity,
+              affordable,
+              Math.max(0,Math.floor(Number(lot.quantity??lot.q)||0)),
+              availableShares
+            );
+          }else{
+            diagnostics.noAvailableInventory++;
+            continue;
+          }
+        }
+        if(!(quantity>0)){
+          diagnostics.noAvailableInventory++;
+          continue;
+        }
       }
-      if(!(quantity>0))continue;
-      const result=marketApplyStockTrade(account,state,side,company.s,quantity,price,availableShares);
-      if(result.error)continue;
+
+      const result=marketApplyStockTrade(
+        account,state,side,company.s,quantity,tradePrice,availableShares,tradeType,issueLotId
+      );
+      if(result.error){
+        diagnostics.rejectedTrades++;
+        continue;
+      }
       const trade=account.hist[0]||{};
-      intents.push({symbol:company.s,side,quantity,price,notional:price*quantity,fee:Number(trade.fee)||0});
+      intents.push({
+        symbol:company.s,side,quantity,price:tradePrice,
+        notional:tradePrice*quantity,fee:Number(trade.fee)||0
+      });
+      if(tradeType==="primary")diagnostics.primarySubscriptions++;
       usedSymbols.add(company.s);
     }
-
     const totalVolume=intents.reduce((sum,item)=>sum+item.quantity,0);
     const totalNotional=intents.reduce((sum,item)=>sum+item.notional,0);
     const operations=[
@@ -568,6 +706,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       batchId,evaluated:companies.length,executed:intents.length,volume:totalVolume,notional:totalNotional,
       executedAt:now,engine:"aggregate_market_ai",portfolioWrites:intents.length?1:0,
       pendingOrdersProcessed:Boolean(pendingOrders),
+      diagnostics,
       settings:{effectiveIntervalSeconds,maxSymbolsPerTick:maxTrades,activityPercent,level,strategyMode,strategyLevels,timingMode}
     };
   }catch(error){
