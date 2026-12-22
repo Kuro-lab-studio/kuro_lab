@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseAggregateSide } from "../market-bots-d1.js";
+import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies } from "../market-bots-d1.js";
 
 const state={newsArticles:[]};
 
@@ -21,4 +21,49 @@ test("higher market AI levels use more selective entry thresholds",()=>{
  const company={s:"KRTC",p:106,o:100};
  assert.equal(chooseAggregateSide(company,state,{},1),"buy");
  assert.equal(chooseAggregateSide(company,state,{},1000),null);
+});
+
+test("market AI can price an unquoted IPO from its primary issue lot",()=>{
+ const company={s:"KIPO",p:0,o:0,sh:100000};
+ const ipoState={
+  newsArticles:[],
+  corp:{KIPO:{primaryAvailableShares:5000,primaryIssueLots:[{id:"ipo-kipo-1",quantity:5000,price:120}]}}
+ };
+ const quote=resolveAggregateQuote(company,ipoState);
+ assert.deepEqual(quote,{
+  price:120,open:120,source:"primary",issueLotId:"ipo-kipo-1",availableShares:5000
+ });
+ assert.equal(
+  chooseAggregateSide({...company,p:quote.price,o:quote.open},ipoState,{},1000,"active"),
+  "buy"
+ );
+});
+test("market AI supports legacy primary inventory with a known issue price",()=>{
+ const quote=resolveAggregateQuote(
+  {s:"KLEG",p:0,o:0},
+  {corp:{KLEG:{primaryAvailableShares:250,primaryIssuePrice:80}}}
+ );
+ assert.equal(quote?.price,80);
+ assert.equal(quote?.issueLotId,"legacy-KLEG");
+ assert.equal(quote?.source,"primary");
+});
+test("active market AI prioritizes larger price moves",()=>{
+ const companies=[
+  {s:"CALM",p:101,o:100},
+  {s:"ACTIVE",p:118,o:100},
+  {s:"MID",p:105,o:100}
+ ];
+ assert.deepEqual(
+  rankAggregateCompanies(companies,{newsArticles:[]},"active","batch-1").map(item=>item.s),
+  ["ACTIVE","MID","CALM"]
+ );
+});
+test("market AI prefers a verified market quote when one already exists",()=>{
+ const company={s:"KQ",p:105,o:100};
+ const state={
+  corp:{KQ:{primaryAvailableShares:400,primaryIssueLots:[{id:"ipo-kq",quantity:400,price:90}]}}
+ };
+ assert.deepEqual(resolveAggregateQuote(company,state),{
+  price:105,open:100,source:"market",issueLotId:"",availableShares:0
+ });
 });
