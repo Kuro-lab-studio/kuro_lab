@@ -446,7 +446,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       return{skipped:true,reason:"not_scheduled_minute",batchId};
     }
     if(timingMode==="random"&&lastRunAt>0){
-      const randomDelay=(hashSeed("market-bot-jitter:"+String(lastRunAt))/0xFFFFFFFF)*baseIntervalSeconds;
+      const randomDelay=(hashSeed("market-bot-jitter:"+String(lastRunAt))/0xFFFFFFFF)*configuredIntervalSeconds;
       if(elapsedSeconds<effectiveIntervalSeconds+randomDelay){
         return{skipped:true,reason:"randomized_wait",batchId};
       }
