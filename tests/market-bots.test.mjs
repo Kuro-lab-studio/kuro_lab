@@ -136,7 +136,7 @@ test("aggregate BOT buys from a user's backed sell order and persists both legs"
  assert.equal(result.remainingByKey.get("KRTC|buy"),0);
  assert.equal(bot.cash,9599.6);
  assert.equal(bot.hold.KRTC.q,4);
- assert.equal(seller.cash,899.6);
+ assert.equal(seller.cash,500,"the fetched database row remains unchanged until the guarded transaction commits");
  assert.equal(JSON.parse(seller.holdings_json).KRTC.q,10,"source row is not mutated before the transaction");
  assert.equal(db.updates.length,1);
  const saved= db.updates[0].row;
@@ -222,7 +222,7 @@ test("aggregate BOT cannot sell more shares than its portfolio owns",async()=>{
 
  assert.equal(result.fills.reduce((sum,item)=>sum+item.quantity,0),3);
  assert.equal(result.remainingByKey.get("KRTC|sell"),5);
- assert.equal(bot.hold.KRTC.q,0);
+ assert.equal(Number(bot.hold.KRTC?.q||0),0);
  assert.equal(db.updates.length,1);
  assert.equal(JSON.parse(db.updates[0].row.holdings_json).KRTC.q,3);
 });
