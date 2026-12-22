@@ -18,11 +18,12 @@ CREATE TABLE IF NOT EXISTS market_bot_settings (
  updated_at TEXT NOT NULL,
  updated_by TEXT
 );
+-- Seed only columns shared with the pre-existing D1 schema.
+-- The Worker adds newer settings columns idempotently using PRAGMA table_info
+-- before reading or updating the expanded settings row.
 INSERT OR IGNORE INTO market_bot_settings(
- id,enabled,max_trades_per_tick,cooldown_seconds,min_interval_seconds,max_symbols_per_tick,
- activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,
- trading_start_minute,trading_end_minute,updated_at,updated_by
-) VALUES(1,1,3,180,300,3,100,625000,50,'interval',1,0,1439,CURRENT_TIMESTAMP,NULL);
+ id,enabled,max_trades_per_tick,cooldown_seconds,updated_at,updated_by
+) VALUES(1,1,3,180,CURRENT_TIMESTAMP,NULL);
 
 CREATE TABLE IF NOT EXISTS market_bot_portfolio (
  id INTEGER PRIMARY KEY CHECK (id=1),
