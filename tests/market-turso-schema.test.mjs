@@ -28,7 +28,7 @@ test("market BOT settings schema supports cadence, activity, order sizing, timin
  assert.ok(settings);
  for(const column of [
   "min_interval_seconds","max_symbols_per_tick","activity_percent","max_order_value_kco",
-  "level","timing_mode","adaptive_frequency","trading_start_minute","trading_end_minute"
+  "level","strategy_mode","strategy_levels_json","timing_mode","adaptive_frequency","trading_start_minute","trading_end_minute"
  ])assert.ok(settings.createSql.includes(column),"missing setting column "+column);
 });
 
