@@ -577,7 +577,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
     };
     const orderedCompanies=rankAggregateCompanies(companies,state,strategyMode,batchId);
-    const desiredOrders=[],buyPlans=new Map(),usedSymbols=new Set();
+    const desiredOrders=[],buyPlans=new Map(),usedSymbols=new Set(),humanHeldBySymbol=new Map();
     const diagnostics={
       noUsableQuote:0,noSignal:0,buySignals:0,sellSignals:0,
       noAvailableInventory:0,noAffordableQuantity:0,primaryOfferOutsideStrategy:0,
@@ -640,10 +640,12 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       if(!(remaining>0))continue;
       const company=state.cos.find(item=>item.s===plan.company.s);
       if(!company)continue;
-      const corp=marketEnsureCompanyShareInventory(state,company.s,plan.totalHeldBefore);
+      const treasurySharesBought=matches.fills.filter(item=>item.symbol===company.s&&item.treasurySale===true).reduce((sum,item)=>sum+item.quantity,0);
+      const totalHeldAfter=plan.totalHeldBefore+treasurySharesBought;
+      const corp=marketEnsureCompanyShareInventory(state,company.s,totalHeldAfter);
       const totalUnheld=Math.max(
         0,
-        Math.floor(Number(company.sh)-plan.totalHeldBefore-Number(corp?.treasury||0))
+        Math.floor(Number(company.sh)-totalHeldAfter-Number(corp?.treasury||0))
       );
       const secondaryStored=corp
         ?Math.max(0,Math.floor(Number(corp.secondaryAvailableShares)||0))
