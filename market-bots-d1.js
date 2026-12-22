@@ -58,7 +58,9 @@ async function ensureAggregateBotPortfolio(db) {
     ["timing_mode", "ALTER TABLE market_bot_settings ADD COLUMN timing_mode TEXT NOT NULL DEFAULT 'interval'"],
     ["adaptive_frequency", "ALTER TABLE market_bot_settings ADD COLUMN adaptive_frequency INTEGER NOT NULL DEFAULT 1"],
     ["trading_start_minute", "ALTER TABLE market_bot_settings ADD COLUMN trading_start_minute INTEGER NOT NULL DEFAULT 0"],
-    ["trading_end_minute", "ALTER TABLE market_bot_settings ADD COLUMN trading_end_minute INTEGER NOT NULL DEFAULT 1439"]
+    ["trading_end_minute", "ALTER TABLE market_bot_settings ADD COLUMN trading_end_minute INTEGER NOT NULL DEFAULT 1439"],
+    ["strategy_mode", "ALTER TABLE market_bot_settings ADD COLUMN strategy_mode TEXT NOT NULL DEFAULT 'balanced'"],
+    ["strategy_levels_json", "ALTER TABLE market_bot_settings ADD COLUMN strategy_levels_json TEXT NOT NULL DEFAULT '{}'"]
   ];
   for (const [name, ddl] of additions) {
     if (columns.has(name)) continue;
@@ -70,8 +72,8 @@ async function ensureAggregateBotPortfolio(db) {
     "INSERT OR IGNORE INTO market_bot_settings(" +
     "id,enabled,max_trades_per_tick,cooldown_seconds,min_interval_seconds,max_symbols_per_tick," +
     "activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency," +
-    "trading_start_minute,trading_end_minute,updated_at,updated_by" +
-    ") VALUES(1,1,3,180,300,3,100,625000,50,'interval',1,0,1439,CURRENT_TIMESTAMP,NULL)"
+    "trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,updated_at,updated_by" +
+    ") VALUES(1,1,3,180,300,3,100,625000,50,'interval',1,0,1439,'balanced','{"active":500,"trend":50,"volatility":50,"defensive":50,"news":50,"balanced":50}',CURRENT_TIMESTAMP,NULL)"
   ).run();
   await db.prepare(
     "UPDATE market_bot_settings SET min_interval_seconds=CASE " +
@@ -163,7 +165,7 @@ function botInTradingWindow(timestamp,startValue,endValue){
 
 async function readBotAdmin(db){
   const [setting,portfolio,tradeTotals,trades,batches,runtime]=await Promise.all([
-    db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,updated_at FROM market_bot_settings WHERE id=1").first(),
+    db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,updated_at FROM market_bot_settings WHERE id=1").first(),
     db.prepare("SELECT cash,trade_count,last_trade_at,version FROM market_bot_portfolio WHERE id=1").first(),
     db.prepare("SELECT COUNT(*) AS trade_count,COALESCE(SUM(quantity),0) AS volume,COALESCE(SUM(notional),0) AS notional FROM market_bot_trades").first(),
     marketGetAll(db.prepare("SELECT t.id,CASE WHEN t.bot_id=? THEN ? ELSE '旧BOT履歴' END AS bot_name,t.symbol,t.side,t.quantity,t.price,t.notional,t.fee,t.created_at FROM market_bot_trades t ORDER BY t.created_at DESC LIMIT 100").bind(MARKET_BOT_ID,MARKET_BOT_NAME)),
@@ -180,6 +182,8 @@ async function readBotAdmin(db){
       activityPercent:Math.max(1,Math.min(1000,Number(setting.activity_percent)||100)),
       maxOrderValueKco:Math.max(1000,Number(setting.max_order_value_kco)||625000),
       level:Math.max(1,Math.min(1000,Number(setting.level)||50)),
+      strategyMode:["active","trend","volatility","defensive","news","balanced"].includes(setting.strategy_mode)?setting.strategy_mode:"balanced",
+      strategyLevels:(()=>{const raw=marketParseJson(setting.strategy_levels_json,{});const out={active:500,trend:50,volatility:50,defensive:50,news:50,balanced:50};for(const key of Object.keys(out)){const n=Number(raw?.[key]);if(Number.isFinite(n))out[key]=Math.max(1,Math.min(1000,Math.floor(n)));}return out;})(),
       timingMode:["interval","random","scheduled"].includes(setting.timing_mode)?setting.timing_mode:"interval",
       adaptiveFrequency:Number(setting.adaptive_frequency)===1,
       tradingStartTime:botTimeLabel(setting.trading_start_minute),
@@ -257,6 +261,9 @@ export async function handleKuroMarketBotsRequest(request, env) {
       const activityPercent=Math.floor(Number(body.activityPercent));
       const maxOrderValueKco=Number(body.maxOrderValueKco);
       const level=Math.floor(Number(body.level));
+      const strategyMode=String(body.strategyMode||"balanced");
+      const strategyLevels=body.strategyLevels&&typeof body.strategyLevels==="object"&&!Array.isArray(body.strategyLevels)?body.strategyLevels:{};
+      const normalizedLevels={};for(const key of ["active","trend","volatility","defensive","news","balanced"]){const n=Math.floor(Number(strategyLevels[key]??(key==="active"?500:50)));if(!(n>=1&&n<=1000))throw Object.assign(new Error("戦略レベルはLv.1〜1000で設定してください。"),{status:400});normalizedLevels[key]=n;}
       const timingMode=String(body.timingMode||"interval");
       const adaptiveFrequency=body.adaptiveFrequency===true?1:0;
       const timePattern=/^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -266,7 +273,7 @@ export async function handleKuroMarketBotsRequest(request, env) {
          !(minIntervalMinutes>=1&&minIntervalMinutes<=1440)||
          !(activityPercent>=1&&activityPercent<=1000)||
          !(maxOrderValueKco>=1000&&maxOrderValueKco<=50000000)||!Number.isFinite(maxOrderValueKco)||
-         !(level>=1&&level<=1000)||!["interval","random","scheduled"].includes(timingMode)||
+         !(level>=1&&level<=1000)||!["active","trend","volatility","defensive","news","balanced"].includes(strategyMode)||!["interval","random","scheduled"].includes(timingMode)||
          !startMatch||!endMatch){
         throw Object.assign(new Error("BOT設定の値が許可範囲外です。"),{status:400});
       }
@@ -276,14 +283,14 @@ export async function handleKuroMarketBotsRequest(request, env) {
       await db.prepare(
         "UPDATE market_bot_settings SET enabled=?,max_trades_per_tick=?,cooldown_seconds=?,min_interval_seconds=?,"+
         "max_symbols_per_tick=?,activity_percent=?,max_order_value_kco=?,level=?,timing_mode=?,adaptive_frequency=?,"+
-        "trading_start_minute=?,trading_end_minute=?,updated_at=?,updated_by=? WHERE id=1"
+        "trading_start_minute=?,trading_end_minute=?,strategy_mode=?,strategy_levels_json=?,updated_at=?,updated_by=?"
       ).bind(enabled,Math.min(6,maxSymbols),Math.max(120,Math.min(3600,intervalSeconds)),intervalSeconds,
         maxSymbols,activityPercent,maxOrderValueKco,level,timingMode,adaptiveFrequency,
-        startMinute,endMinute,now,auth.user.id).run();
+        startMinute,endMinute,strategyMode,JSON.stringify(normalizedLevels),now,auth.user.id).run();
       await marketAdminAudit(db,auth.user.id,"market_bots_settings",null,{
         enabled:Boolean(enabled),maxTradesPerTick:maxSymbols,minIntervalMinutes,activityPercent,
         maxOrderValueKco,level,timingMode,adaptiveFrequency:Boolean(adaptiveFrequency),
-        tradingStartTime:startText,tradingEndTime:endText
+        tradingStartTime:startText,tradingEndTime:endText,strategyMode,strategyLevels:normalizedLevels
       });
     } else if (action === "bot") {
       throw Object.assign(new Error("BOTは統合管理方式のため、投資家ごとの個別設定はできません。"), { status: 400 });
@@ -306,7 +313,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
   try{
     await ensureAggregateBotPortfolio(db);
     const [setting,portfolio,runtime]=await Promise.all([
-      db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute FROM market_bot_settings WHERE id=1").first(),
+      db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json FROM market_bot_settings WHERE id=1").first(),
       db.prepare("SELECT cash,holdings_json,trade_count,last_trade_at,version FROM market_bot_portfolio WHERE id=1").first(),
       db.prepare("SELECT cursor_bot_id,last_run_at,last_batch_id,version FROM market_bot_runtime WHERE id=1").first()
     ]);
@@ -369,7 +376,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     };
     const maxTrades=Math.max(1,Math.min(30,Number(setting.max_symbols_per_tick)||3));
     const activityPercent=Math.max(1,Math.min(1000,Number(setting.activity_percent)||100));
-    const level=Math.max(1,Math.min(1000,Number(setting.level)||50));
+    const strategyMode=["active","trend","volatility","defensive","news","balanced"].includes(setting.strategy_mode)?setting.strategy_mode:"balanced";
+    const levels=marketParseJson(setting.strategy_levels_json,{});
+    const level=Math.max(1,Math.min(1000,Number(levels?.[strategyMode])||(strategyMode==="active"?500:50)));
     const strategySettings={
       activity_percent:activityPercent,
       max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
@@ -381,7 +390,22 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       if(intents.length>=maxTrades)break;
       if(usedSymbols.has(company.s))continue;
       const holding=account.hold[company.s]||{q:0,a:0};
-      const side=chooseAggregateSide(company,state,holding,level);
+      const priceMove=Number(company.p)/Number(company.o)-1;
+      const news=newsBias(state,company.s);
+      let side=null;
+      if(strategyMode==="active"){
+        side=chooseAggregateSide(company,state,holding,Math.max(500,level));
+        if(!side&&Number(holding.q)>0&&priceMove<-.025)side="sell";
+        if(!side&&!(Number(holding.q)>0)&&news>=0&&priceMove>=-.08&&priceMove<=.04)side="buy";
+      }else if(strategyMode==="trend"){
+        side=priceMove>0.025||news>0?chooseAggregateSide(company,state,holding,level):null;
+      }else if(strategyMode==="volatility"){
+        side=Math.abs(priceMove)>=.025?chooseAggregateSide(company,state,holding,level):null;
+      }else if(strategyMode==="defensive"){
+        side=Number(holding.q)>0&&(priceMove<-.015||news<0)?"sell":null;
+      }else if(strategyMode==="news"){
+        side=news!==0?chooseAggregateSide(company,state,holding,level):null;
+      }else side=chooseAggregateSide(company,state,holding,level);
       if(!side)continue;
       const price=Number(company.p);
       const targetQuantity=aggregateTargetQuantity(company,price,strategySettings);
@@ -438,7 +462,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       batchId,evaluated:companies.length,executed:intents.length,volume:totalVolume,notional:totalNotional,
       executedAt:now,engine:"aggregate_market_ai",portfolioWrites:intents.length?1:0,
       pendingOrdersProcessed:Boolean(pendingOrders),
-      settings:{effectiveIntervalSeconds,maxSymbolsPerTick:maxTrades,activityPercent,level,timingMode}
+      settings:{effectiveIntervalSeconds,maxSymbolsPerTick:maxTrades,activityPercent,level,strategyMode,timingMode}
     };
   }catch(error){
     const message=String(error?.message||error).slice(0,180);
