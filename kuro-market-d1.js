@@ -1161,6 +1161,214 @@ async function executePendingOrders(db, sharedRow) {
   await guardedBatch(db, [sharedUpdate, ...accountUpdates]);
   return await getSharedRow(db);
 }
+async function matchAggregateBotOrders(db, state, botAccount, desiredOrders, timestamp = Date.now()) {
+  const planned = (Array.isArray(desiredOrders) ? desiredOrders : []).map((item, index) => ({
+    key: String(item?.key || String(item?.symbol || "") + "|" + String(item?.side || "") + "|" + index),
+    symbol: String(item?.symbol || "").trim().toUpperCase(),
+    side: String(item?.side || "").trim().toLowerCase(),
+    remaining: Math.max(0, Math.floor(Number(item?.quantity) || 0)),
+    limitPrice: Number(item?.limitPrice)
+  })).filter(item =>
+    item.symbol && ["buy", "sell"].includes(item.side) &&
+    item.remaining > 0 && Number.isFinite(item.limitPrice) && item.limitPrice > 0
+  );
+  const remainingByKey = new Map(planned.map(item => [item.key, item.remaining]));
+  if (!planned.length) return { fills: [], remainingByKey, accountUpdates: [] };
+
+  const rows = await marketAccountWithOpenOrders(db);
+  const participants = rows.map(row => {
+    const account = accountFromRow(row);
+    const changed = trimBuyOrdersToCash(account);
+    return { row, account, changed, userId: String(row.user_id || "") };
+  });
+  const symbols = new Set(planned.map(item => item.symbol));
+  for (const participant of participants) {
+    for (const symbol of symbols) {
+      const before = JSON.stringify(participant.account.ord || []);
+      trimSellOrdersToHoldings(participant.account, symbol);
+      if (before !== JSON.stringify(participant.account.ord || [])) participant.changed = true;
+    }
+  }
+
+  const entries = [];
+  for (const participant of participants) {
+    const orders = Array.isArray(participant.account.ord) ? participant.account.ord : [];
+    orders.forEach((order, index) => {
+      const symbol = String(order?.sym || "").trim().toUpperCase();
+      const side = String(order?.side || "").trim().toLowerCase();
+      const quantity = Math.floor(Number(order?.q));
+      const rawPrice = Number(order?.lp);
+      const price = Math.round(rawPrice * 100) / 100;
+      if (!symbols.has(symbol) || !["buy", "sell"].includes(side) ||
+          !Number.isSafeInteger(quantity) || quantity <= 0 ||
+          !Number.isFinite(rawPrice) || rawPrice <= 0 ||
+          !Number.isFinite(price) || price <= 0) return;
+      const fallbackTime = Date.parse(participant.row.updated_at || "") || 0;
+      entries.push({
+        participant, order, index, symbol, side,
+        remaining: quantity, price,
+        time: Math.max(0, Number(order.createdAtMs) || fallbackTime || index)
+      });
+    });
+  }
+
+  const fills = [];
+  const maxCounterpartyFills = 30;
+  for (const intent of planned) {
+    if (fills.length >= maxCounterpartyFills) break;
+    let remaining = remainingByKey.get(intent.key) || 0;
+    const oppositeSide = intent.side === "buy" ? "sell" : "buy";
+    const candidates = entries.filter(item =>
+      item.symbol === intent.symbol && item.side === oppositeSide && item.remaining > 0 &&
+      !(intent.side === "sell" && item.order?.treasurySale === true)
+    ).sort((a, b) => intent.side === "buy"
+      ? a.price - b.price || a.time - b.time || a.index - b.index
+      : b.price - a.price || a.time - b.time || a.index - b.index);
+
+    for (const entry of candidates) {
+      if (remaining <= 0 || fills.length >= maxCounterpartyFills) break;
+      if (intent.side === "buy" && entry.price > intent.limitPrice + 1e-8) break;
+      if (intent.side === "sell" && entry.price < intent.limitPrice - 1e-8) break;
+      const price = entry.price;
+      if (!(price > 0) || !Number.isFinite(price)) continue;
+
+      let quantity = 0;
+      if (intent.side === "buy") {
+        const treasuryAsk = entry.order?.treasurySale === true;
+        const seller = entry.participant.account;
+        const sellerOwned = treasuryAsk
+          ? Math.max(0, Math.floor(Number(state.corp?.[intent.symbol]?.treasury) || 0))
+          : getAvailableSellQuantity(seller, intent.symbol, String(entry.order?.id || ""));
+        const affordable = Math.floor(
+          Math.max(0, Number(botAccount.cash) || 0) / (price * (1 + MARKET_FEE))
+        );
+        quantity = Math.min(remaining, entry.remaining, sellerOwned, affordable);
+        if (!(quantity > 0)) {
+          if (!sellerOwned) {
+            entry.remaining = 0;
+            entry.order.q = 0;
+            entry.participant.changed = true;
+          }
+          continue;
+        }
+
+        if (treasuryAsk) {
+          const corp = state.corp?.[intent.symbol];
+          const gross = quantity * price;
+          const fee = gross * MARKET_FEE;
+          if (!corp || Number(corp.treasury || 0) < quantity ||
+              Number(corp.cash || 0) + gross - fee > 1e15) continue;
+          corp.treasury = Math.max(0, Math.floor(Number(corp.treasury) || 0) - quantity);
+          corp.cash = Math.round((Number(corp.cash || 0) + gross - fee) * 100) / 100;
+          corp.log = Array.isArray(corp.log) ? corp.log : [];
+          corp.log.unshift({
+            t: new Date(Number(timestamp) || Date.now()).toLocaleString("ja-JP"),
+            a: "自己株式売却：約定 " + quantity + "株、" + price.toFixed(2) +
+              " KCO、会社入金 " + (gross - fee).toFixed(2) + " KCO"
+          });
+          corp.log = corp.log.slice(0, 200);
+        } else {
+          const sellerResult = applyStockTrade(
+            seller, state, "sell", intent.symbol, quantity, price, Infinity, "matched"
+          );
+          if (sellerResult.error) {
+            entry.remaining = 0;
+            entry.order.q = 0;
+            entry.participant.changed = true;
+            continue;
+          }
+        }
+        const botResult = applyStockTrade(
+          botAccount, state, "buy", intent.symbol, quantity, price, Infinity, "matched"
+        );
+        if (botResult.error) {
+          throw Object.assign(new Error("統合BOTの買付資金を確認できませんでした。"), { status: 409 });
+        }
+      } else {
+        const buyer = entry.participant.account;
+        const botHolding = botAccount.hold?.[intent.symbol];
+        const botOwned = Math.max(0, Math.floor(Number(botHolding?.q) || 0));
+        const buyerCash = getAvailableBuyCash(buyer, String(entry.order?.id || ""));
+        const affordable = Math.floor(
+          buyerCash / (price * (1 + MARKET_FEE))
+        );
+        quantity = Math.min(remaining, entry.remaining, botOwned, affordable);
+        if (!(quantity > 0)) {
+          if (!botOwned) break;
+          continue;
+        }
+        const buyerResult = applyStockTrade(
+          buyer, state, "buy", intent.symbol, quantity, price, Infinity, "matched"
+        );
+        if (buyerResult.error) {
+          trimBuyOrdersToCash(buyer);
+          entry.participant.changed = true;
+          entry.remaining = 0;
+          entry.order.q = 0;
+          continue;
+        }
+        const botResult = applyStockTrade(
+          botAccount, state, "sell", intent.symbol, quantity, price, Infinity, "matched"
+        );
+        if (botResult.error) {
+          throw Object.assign(new Error("統合BOTの保有株を確認できませんでした。"), { status: 409 });
+        }
+        trimBuyOrdersToCash(buyer);
+      }
+
+      remaining -= quantity;
+      entry.remaining -= quantity;
+      entry.order.q = entry.remaining;
+      entry.participant.changed = true;
+      recordStockExecution(state, intent.symbol, quantity, price);
+      const botTrade = botAccount.hist?.[0] || {};
+      fills.push({
+        key: intent.key,
+        symbol: intent.symbol,
+        side: intent.side,
+        quantity,
+        price,
+        notional: price * quantity,
+        fee: Number(botTrade.fee) || 0
+      });
+
+      if (intent.side === "buy" && entry.order?.treasurySale !== true) {
+        const stillOwned = Math.max(
+          0,
+          Math.floor(Number(entry.participant.account.hold?.[intent.symbol]?.q) || 0) -
+          getReservedSellQuantity(entry.participant.account, intent.symbol, String(entry.order?.id || ""))
+        );
+        if (entry.remaining > stillOwned) {
+          entry.remaining = stillOwned;
+          entry.order.q = stillOwned;
+        }
+      }
+    }
+    remainingByKey.set(intent.key, remaining);
+  }
+
+  const now = new Date(Number(timestamp) || Date.now()).toISOString();
+  const accountUpdates = [];
+  for (const participant of participants) {
+    if (!participant.changed) continue;
+    participant.account.ord = (Array.isArray(participant.account.ord) ? participant.account.ord : [])
+      .filter(order => Math.floor(Number(order?.q)) > 0);
+    const nextRow = marketAccountRowFromModel(
+      participant.row, participant.row.user_id, participant.account, now
+    );
+    accountUpdates.push(await marketAccountPrepareUpdate(
+      db, nextRow, Number(participant.row.version)
+    ));
+  }
+  return {
+    fills,
+    remainingByKey,
+    accountUpdates,
+    volume: fills.reduce((sum, item) => sum + item.quantity, 0),
+    notional: fills.reduce((sum, item) => sum + item.notional, 0)
+  };
+}
+
 async function getHeldStockShares(db, symbol) {
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   const row = await db.prepare(
@@ -6368,7 +6576,8 @@ export async function handleKuroMarketRequest(request, env) {
 export {
  json as marketJson, parseJson as marketParseJson, getAll as marketGetAll,
  requireMarketAdmin as marketRequireAdmin, getSharedRow as marketGetSharedRow,
- executePendingOrders as marketExecutePendingOrders, applyStockTrade as marketApplyStockTrade,
+ executePendingOrders as marketExecutePendingOrders,
+ matchAggregateBotOrders as marketMatchAggregateBotOrders, applyStockTrade as marketApplyStockTrade,
  getHeldStockShares as marketGetHeldStockShares, ensureCompanyShareInventory as marketEnsureCompanyShareInventory,
  getTotalHeldStockShares as marketGetTotalHeldStockShares,
  guardedBatch as marketGuardedBatch, adminAudit as marketAdminAudit,
