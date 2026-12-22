@@ -325,11 +325,29 @@ export async function handleKuroMarketBotsRequest(request, env) {
       const minIntervalMinutes=Math.floor(Number(body.minIntervalMinutes));
       const activityPercent=Math.floor(Number(body.activityPercent));
       const maxOrderValueKco=Number(body.maxOrderValueKco);
-      const strategyMode=normalizeMarketBotStrategyMode(body.strategyMode);
+      const currentStrategySettings=await db.prepare(
+        "SELECT strategy_mode,strategy_levels_json,level FROM market_bot_settings WHERE id=1"
+      ).first();
+      const strategyMode=body.strategyMode===undefined
+        ?normalizeMarketBotStrategyMode(currentStrategySettings?.strategy_mode)
+        :normalizeMarketBotStrategyMode(body.strategyMode);
       if(body.strategyMode!==undefined&&!MARKET_BOT_STRATEGIES.has(String(body.strategyMode))){
         throw Object.assign(new Error("戦略モードが正しくありません。"),{status:400});
       }
-      const strategyLevels=normalizeMarketBotStrategyLevels(body.strategyLevels);
+      const strategyLevels=normalizeMarketBotStrategyLevels(
+        currentStrategySettings?.strategy_levels_json,Number(currentStrategySettings?.level)||50
+      );
+      if(body.strategyLevels!==undefined){
+        if(!body.strategyLevels||typeof body.strategyLevels!=="object"||Array.isArray(body.strategyLevels)){
+          throw Object.assign(new Error("モード別レベルの形式が正しくありません。"),{status:400});
+        }
+        for(const [mode,value] of Object.entries(body.strategyLevels)){
+          if(!MARKET_BOT_STRATEGIES.has(mode)||!Number.isInteger(Number(value))||Number(value)<1||Number(value)>1000){
+            throw Object.assign(new Error("戦略レベルは各モード1〜1000で指定してください。"),{status:400});
+          }
+          strategyLevels[mode]=Number(value);
+        }
+      }
       const level=body.level===undefined
         ?strategyLevels[strategyMode]
         :Math.floor(Number(body.level));
@@ -357,7 +375,7 @@ export async function handleKuroMarketBotsRequest(request, env) {
       await db.prepare(
         "UPDATE market_bot_settings SET enabled=?,max_trades_per_tick=?,cooldown_seconds=?,min_interval_seconds=?,"+
         "max_symbols_per_tick=?,activity_percent=?,max_order_value_kco=?,level=?,timing_mode=?,adaptive_frequency=?,"+
-        "trading_start_minute=?,trading_end_minute=?,strategy_mode=?,strategy_levels_json=?,updated_at=?,updated_by=?"
+        "trading_start_minute=?,trading_end_minute=?,strategy_mode=?,strategy_levels_json=?,updated_at=?,updated_by=? WHERE id=1"
       ).bind(enabled,Math.min(6,maxSymbols),Math.max(120,Math.min(3600,intervalSeconds)),intervalSeconds,
         maxSymbols,activityPercent,maxOrderValueKco,level,timingMode,adaptiveFrequency,
         startMinute,endMinute,strategyMode,JSON.stringify(normalizedLevels),now,auth.user.id).run();
