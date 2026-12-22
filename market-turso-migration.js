@@ -323,7 +323,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       },
       {
         sql: "INSERT INTO market_bot_settings(id,enabled,max_trades_per_tick,cooldown_seconds,min_interval_seconds,max_symbols_per_tick,activity_percent,max_order_value_kco,level,strategy_mode,strategy_levels_json,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,updated_at,updated_by) " +
-          "VALUES(1,0,3,180,300,3,100,625000,50,'balanced','{\\\"balanced\\\":50,\\\"active\\\":500,\\\"trend\\\":50,\\\"volatility\\\":50,\\\"defensive\\\":50,\\\"news\\\":50}','interval',1,0,1439,?,NULL) " +
+          "VALUES(1,0,3,180,300,3,100,625000,50,'balanced','{\\"balanced\\":50,\\"active\\":500,\\"trend\\":50,\\"volatility\\":50,\\"defensive\\":50,\\"news\\":50}','interval',1,0,1439,?,NULL) " +
           "ON CONFLICT(id) DO UPDATE SET enabled=0,max_trades_per_tick=3,cooldown_seconds=180,min_interval_seconds=300,max_symbols_per_tick=3,activity_percent=100,max_order_value_kco=625000,level=50,strategy_mode='balanced',strategy_levels_json='{\"balanced\":50,\"active\":500,\"trend\":50,\"volatility\":50,\"defensive\":50,\"news\":50}',timing_mode='interval',adaptive_frequency=1,trading_start_minute=0,trading_end_minute=1439,updated_at=excluded.updated_at,updated_by=NULL",
         args: [now],
         wantRows: false
