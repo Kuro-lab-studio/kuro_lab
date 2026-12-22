@@ -435,6 +435,8 @@ function getReservedSellQuantity(account, symbol, exceptOrderId = "") {
   const target = String(symbol || "").trim().toUpperCase();
   return (Array.isArray(account?.ord) ? account.ord : []).reduce((sum, order) => {
     if (String(order?.id || "") === String(exceptOrderId || "")) return sum;
+    // Corporate treasury orders are backed by company-owned shares, not personal holdings.
+    if (order?.treasurySale === true) return sum;
     if (String(order?.sym || "").trim().toUpperCase() !== target ||
         String(order?.side || "").trim().toLowerCase() !== "sell") return sum;
     const quantity = Math.floor(Number(order?.q));
@@ -5791,7 +5793,9 @@ export async function handleKuroMarketRequest(request, env) {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため注文できません。"), { status: 423 });
           const duplicate = account.ord.find(order =>
             String(order?.sym || "").toUpperCase() === symbol &&
-            String(order?.side || "").toLowerCase() === side
+            String(order?.side || "").toLowerCase() === side &&
+            // Personal investor orders and company treasury-sale orders are separate inventories.
+            order?.treasurySale !== true
           );
           if (duplicate) throw Object.assign(new Error("同じ銘柄・売買区分の注文は1件までです。注文一覧から既存注文を編集または取消してください。"), { status: 409 });
           if (side === "sell") {
@@ -5862,7 +5866,8 @@ export async function handleKuroMarketRequest(request, env) {
         }
         if (account.ord.some(item => item !== order &&
             String(item?.sym || "").toUpperCase() === symbol &&
-            String(item?.side || "").toLowerCase() === side)) {
+            String(item?.side || "").toLowerCase() === side &&
+            (item?.treasurySale === true) === (order?.treasurySale === true))) {
           throw Object.assign(new Error("同じ銘柄・売買区分の別注文が存在するため編集できません。重複注文を取消してください。"), { status: 409 });
         }
         const opposite = account.ord.find(item => item !== order &&
