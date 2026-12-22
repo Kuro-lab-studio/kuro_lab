@@ -4,7 +4,6 @@ on:
   push:
     paths:
       - "kuro-main.zip"
-      - ".github/workflows/extract-kuro-archive.yml"
   workflow_dispatch:
 
 permissions:

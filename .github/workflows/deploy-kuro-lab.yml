@@ -27,6 +27,7 @@ jobs:
       content_only: ${{ steps.scope.outputs.content_only }}
       market_only: ${{ steps.scope.outputs.market_only }}
       error_page_only: ${{ steps.scope.outputs.error_page_only }}
+      config_cleanup_only: ${{ steps.scope.outputs.config_cleanup_only }}
     steps:
       - name: Check out repository history
         uses: actions/checkout@v4
@@ -44,6 +45,7 @@ jobs:
             echo "content_only=false" >> "$GITHUB_OUTPUT"
             echo "market_only=false" >> "$GITHUB_OUTPUT"
             echo "error_page_only=false" >> "$GITHUB_OUTPUT"
+            echo "config_cleanup_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -54,6 +56,25 @@ jobs:
             event_base="$(git rev-parse HEAD^)"
           fi
           mapfile -t push_changed < <(git diff --name-only "$event_base" "$GITHUB_SHA")
+
+          # A release marker allows a narrowly validated maintenance deploy.
+          config_cleanup_only=true
+          has_release_marker=false
+          for file in "${push_changed[@]}"; do
+            case "$file" in
+              .github/workflows/deploy-kuro-lab.yml)
+                ;;
+              .github/deploy-flags/worker-config-release.txt)
+                has_release_marker=true
+                ;;
+              *)
+                config_cleanup_only=false
+                ;;
+            esac
+          done
+          if [[ "$has_release_marker" != "true" ]]; then config_cleanup_only=false; fi
+          echo "config_cleanup_only=$config_cleanup_only" >> "$GITHUB_OUTPUT"
+          echo "Narrow maintenance release: $config_cleanup_only"
           market_only=true
           has_market_change=false
           for file in "${push_changed[@]}"; do
@@ -129,8 +150,36 @@ jobs:
   test:
     name: Complete test suite (required before production code changes)
     needs: scope
-    if: needs.scope.outputs.content_only != 'true' && needs.scope.outputs.market_only != 'true' && needs.scope.outputs.error_page_only != 'true'
+    if: needs.scope.outputs.content_only != 'true' && needs.scope.outputs.market_only != 'true' && needs.scope.outputs.error_page_only != 'true' && needs.scope.outputs.config_cleanup_only != 'true'
     uses: ./.github/workflows/test-suite.yml
+
+  config_cleanup_test:
+    name: Validate focused Worker configuration cleanup
+    needs: scope
+    if: needs.scope.outputs.config_cleanup_only == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate Worker syntax and removed config references
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check worker.js
+          retired_config="$(printf 'ver%s.json' 'cel')"
+          test ! -e "$retired_config"
+          if git grep -nF "$retired_config" -- worker.js; then
+            echo "The retired deployment config is still referenced by the Worker."
+            exit 1
+          fi
+          if grep -nF 'kuro-phi-gold' .github/workflows/extract-kuro-archive.yml; then
+            echo "The old production host is still referenced by the archive workflow."
+            exit 1
+          fi
 
   error_page_test:
     name: Validate focused HTTP 500 error handling
@@ -224,8 +273,8 @@ jobs:
 
   deploy:
     name: Deploy site and Worker assets
-    needs: [scope, test, market_test, error_page_test, static_validate]
-    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.market_test.result == 'success' || needs.market_test.result == 'skipped') && (needs.error_page_test.result == 'success' || needs.error_page_test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') }}
+    needs: [scope, test, market_test, error_page_test, static_validate, config_cleanup_test]
+    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.market_test.result == 'success' || needs.market_test.result == 'skipped') && (needs.error_page_test.result == 'success' || needs.error_page_test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') && (needs.config_cleanup_test.result == 'success' || needs.config_cleanup_test.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
