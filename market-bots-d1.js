@@ -153,12 +153,29 @@ function newsBias(state, symbol) {
 export function resolveAggregateQuote(company,state){
   const symbol=String(company?.s||"").trim().toUpperCase();
   const price=Number(company?.p),open=Number(company?.o);
-  if(price>0&&open>0){
+  const corp=state?.corp?.[symbol];
+  const validCorp=corp&&typeof corp==="object"&&!Array.isArray(corp);
+  const lots=validCorp&&Array.isArray(corp.primaryIssueLots)?corp.primaryIssueLots:[];
+  const legacyQuantity=validCorp
+    ?Math.max(0,Math.floor(Number(corp.primaryAvailableShares)||0))
+    :0;
+  const lotQuantity=lots.reduce((sum,item)=>{
+    const quantity=Math.floor(Number(item?.quantity??item?.q));
+    const issuePrice=Number(item?.price);
+    return Number.isSafeInteger(quantity)&&quantity>0&&Number.isFinite(issuePrice)&&issuePrice>0
+      ?sum+quantity:sum;
+  },0);
+  const hasPrimaryOffer=legacyQuantity>0||lotQuantity>0;
+  const secondaryIsExplicitlyEmpty=validCorp&&
+    Object.prototype.hasOwnProperty.call(corp,"secondaryAvailableShares")&&
+    Math.max(0,Math.floor(Number(corp.secondaryAvailableShares)||0))===0;
+  const preferPrimary=hasPrimaryOffer&&secondaryIsExplicitlyEmpty;
+  if(price>0&&open>0&&!preferPrimary){
     return{price,open,source:"market",issueLotId:"",availableShares:0};
   }
-  const corp=state?.corp?.[symbol];
-  if(!corp||typeof corp!=="object"||Array.isArray(corp))return null;
-  const lots=Array.isArray(corp.primaryIssueLots)?corp.primaryIssueLots:[];
+  if(!validCorp)return price>0&&open>0
+    ?{price,open,source:"market",issueLotId:"",availableShares:0}
+    :null;
   const lot=lots.find(item=>{
     const quantity=Math.floor(Number(item?.quantity??item?.q));
     const issuePrice=Number(item?.price);
@@ -175,7 +192,6 @@ export function resolveAggregateQuote(company,state){
       availableShares:quantity
     };
   }
-  const legacyQuantity=Math.max(0,Math.floor(Number(corp.primaryAvailableShares)||0));
   const legacyPrice=Number(corp.primaryIssuePrice)>0
     ?Number(corp.primaryIssuePrice)
     :price>0?price:0;
@@ -188,7 +204,9 @@ export function resolveAggregateQuote(company,state){
       availableShares:legacyQuantity
     };
   }
-  return null;
+  return price>0&&open>0
+    ?{price,open,source:"market",issueLotId:"",availableShares:0}
+    :null;
 }
 function aggregateHasPrimaryOffer(company,state){
   const corp=state?.corp?.[String(company?.s||"").trim().toUpperCase()];
