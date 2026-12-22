@@ -30,6 +30,8 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
   const settings = {
     enabled, max_symbols_per_tick: 6, min_interval_seconds: 60,
     activity_percent: 100, max_order_value_kco: 625000, level: 50,
+    strategy_mode: "balanced",
+    strategy_levels_json: JSON.stringify({ balanced: 50, active: 500, trend: 50, volatility: 50, defensive: 50, news: 50 }),
     timing_mode: "interval", adaptive_frequency: 0,
     trading_start_minute: 0, trading_end_minute: 1439,
     ...overrides
@@ -133,6 +135,46 @@ test("market AI level affects decision thresholds without creating individual BO
   assert.equal(chooseAggregateSide({ ...company, p: 110 }, state, {}), "buy");
   assert.equal(chooseAggregateSide({ ...company, p: 140 }, state, {}), null);
 });
+
+test("strategy modes apply their own level to entry and exit decisions", () => {
+  const state = { newsArticles: [] };
+  const rising = { s: "KRTC", p: 120, o: 100 };
+  assert.equal(chooseAggregateSide(rising, state, {}, 1000, "balanced"), null);
+  assert.equal(chooseAggregateSide(rising, state, {}, 1000, "active"), "buy");
+  assert.equal(chooseAggregateSide(rising, state, {}, 1000, "trend"), null);
+  assert.equal(chooseAggregateSide({ s: "KRTC", p: 100.5, o: 100 }, state, { q: 10, a: 100 }, 1000, "active"), "sell");
+  assert.equal(chooseAggregateSide({ s: "KRTC", p: 100, o: 100 }, state, {}, 500, "defensive"), null);
+  const positiveNews = { newsArticles: [{ status: "published", factIds: ["quote-KRTC"], title: "KRTC 業績好調", summary: "成長を発表" }] };
+  assert.equal(chooseAggregateSide({ s: "KRTC", p: 100, o: 100 }, positiveNews, {}, 50, "news"), "buy");
+ });
+
+test("active strategy uses its own level to keep quiet-market cadence active", async () => {
+  const quietCompany = {
+    s: "KRTC", n: "KURO TECH", sec: "Technology",
+    p: 100.5, o: 100, op: 100, h: 101, l: 100, sh: 1000000, vol: 0
+  };
+  const fixture = makeAggregateDb({
+    companies: [quietCompany],
+    settings: {
+      min_interval_seconds: 300,
+      adaptive_frequency: 1,
+      strategy_mode: "active",
+      strategy_levels_json: JSON.stringify({ active: 1000, balanced: 50, trend: 50, volatility: 50, defensive: 50, news: 50 })
+    }
+  });
+  const first = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
+  );
+  assert.equal(first.executed, 1);
+  assert.equal(first.settings.strategyMode, "active");
+  assert.equal(first.settings.level, 1000);
+  assert.equal(first.settings.effectiveIntervalSeconds, 60);
+  const nextMinute = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
+  );
+  assert.equal(nextMinute.skipped, undefined);
+  assert.equal(nextMinute.settings.effectiveIntervalSeconds, 60);
+ });
 
 test("unauthorized BOT API requests do not initialize market BOT storage", async () => {
   const fixture = makeAggregateDb();
