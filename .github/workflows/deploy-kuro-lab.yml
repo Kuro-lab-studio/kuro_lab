@@ -10,6 +10,7 @@ on:
       - "scripts/sync-studio-projects-to-github.mjs"
       - ".github/workflows/sync-published-games-source.yml"
       - ".github/workflows/deploy-online-room.yml"
+      - ".github/deploy-flags/**"
   workflow_dispatch:
 
 permissions:

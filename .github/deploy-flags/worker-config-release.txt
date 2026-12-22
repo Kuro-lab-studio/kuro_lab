@@ -1,2 +1,2 @@
 # One-time deployment marker for the focused Worker configuration cleanup release.
-# The dedicated workflow validates Worker syntax and the retired config checks.
+# Updated to request a single controlled production deployment after targeted validation.
