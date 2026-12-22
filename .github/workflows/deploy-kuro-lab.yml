@@ -90,8 +90,8 @@ jobs:
                 fi
                 ;;
               wrangler.jsonc)
-                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- wrangler.jsonc | grep -Fq '+  "limits": {' &&
-                   grep -Eq '"subrequests"[[:space:]]*:[[:space:]]*50000' wrangler.jsonc; then
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- wrangler.jsonc | grep -Fq -- '-  "limits": {' &&
+                   ! grep -Eq '"limits"[[:space:]]*:' wrangler.jsonc; then
                   has_market_change=true
                 else
                   market_only=false
