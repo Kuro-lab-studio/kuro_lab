@@ -137,6 +137,7 @@ class TursoStatement {
 class KuroMarketTursoDatabase {
   constructor(env) {
     this.env = env;
+    this.__kuroMarketDatabaseSource = "turso";
     this.marketAccounts = {
       get: userId => this.getPrivateAccount(userId),
       all: () => this.getAllPrivateAccounts(),
