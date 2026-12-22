@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies } from "../market-bots-d1.js";
+import { marketMatchAggregateBotOrders } from "../kuro-market-d1.js";
 
 const state={newsArticles:[]};
 
@@ -85,3 +86,144 @@ test("market AI uses the IPO price when primary shares are the only remaining in
   "buy"
  );
 });
+
+
+function matchingDb(rows) {
+ const updates=[];
+ return {
+  updates,
+  marketAccounts:{
+   async withOpenOrders(){ return rows; },
+   async prepareUpdate(row,expectedVersion){
+    const update={row,expectedVersion};
+    updates.push(update);
+    return update;
+   }
+  }
+ };
+}
+
+function stockState() {
+ return {
+  cos:[{s:"KRTC",n:"KURO TECH",p:100,o:100,sh:100000,vol:0}],
+  corp:{},
+  halt:false,
+  priceHistory:{},
+  priceBars:{}
+ };
+}
+
+test("aggregate BOT buys from a user's backed sell order and persists both legs",async()=>{
+ const now=new Date().toISOString();
+ const seller={
+  user_id:"seller-1",cash:500,
+  holdings_json:JSON.stringify({KRTC:{q:10,a:80}}),
+  wallets_json:"{}",
+  orders_json:JSON.stringify([{id:"ask-1",side:"sell",sym:"KRTC",q:4,lp:100,createdAtMs:1}]),
+  history_json:"[]",fx_history_json:"[]",version:3,created_at:now,updated_at:now
+ };
+ const db=matchingDb([seller]);
+ const state=stockState();
+ const bot={cash:10000,hold:{},hist:[]};
+ const result=await marketMatchAggregateBotOrders(db,state,bot,[
+  {key:"KRTC|buy",symbol:"KRTC",side:"buy",quantity:4,limitPrice:105}
+ ],Date.now());
+
+ assert.equal(result.fills.length,1);
+ assert.equal(result.fills[0].quantity,4);
+ assert.equal(result.fills[0].price,100);
+ assert.equal(result.fills[0].fee,0.4);
+ assert.equal(result.remainingByKey.get("KRTC|buy"),0);
+ assert.equal(bot.cash,9599.6);
+ assert.equal(bot.hold.KRTC.q,4);
+ assert.equal(seller.cash,899.6);
+ assert.equal(JSON.parse(seller.holdings_json).KRTC.q,10,"source row is not mutated before the transaction");
+ assert.equal(db.updates.length,1);
+ const saved= db.updates[0].row;
+ assert.equal(Number(saved.cash),899.6);
+ assert.equal(JSON.parse(saved.holdings_json).KRTC.q,6);
+ assert.deepEqual(JSON.parse(saved.orders_json),[]);
+ assert.equal(JSON.parse(saved.history_json)[0].tradeType,"matched");
+ assert.equal(state.cos[0].vol,4);
+});
+
+test("aggregate BOT sells held shares into a backed user buy order",async()=>{
+ const now=new Date().toISOString();
+ const buyer={
+  user_id:"buyer-1",cash:10000,holdings_json:"{}",wallets_json:"{}",
+  orders_json:JSON.stringify([{id:"bid-1",side:"buy",sym:"KRTC",q:3,lp:110,createdAtMs:1}]),
+  history_json:"[]",fx_history_json:"[]",version:2,created_at:now,updated_at:now
+ };
+ const db=matchingDb([buyer]);
+ const state=stockState();
+ const bot={cash:1000,hold:{KRTC:{q:5,a:90}},hist:[]};
+ const result=await marketMatchAggregateBotOrders(db,state,bot,[
+  {key:"KRTC|sell",symbol:"KRTC",side:"sell",quantity:3,limitPrice:100}
+ ],Date.now());
+
+ assert.equal(result.fills.length,1);
+ assert.equal(result.fills[0].quantity,3);
+ assert.equal(result.fills[0].price,110);
+ assert.equal(result.fills[0].fee,0.33);
+ assert.equal(result.remainingByKey.get("KRTC|sell"),0);
+ assert.equal(bot.cash,1329.67);
+ assert.equal(bot.hold.KRTC.q,2);
+ assert.equal(db.updates.length,1);
+ const saved=db.updates[0].row;
+ assert.equal(Number(saved.cash),9669.67);
+ assert.equal(JSON.parse(saved.holdings_json).KRTC.q,3);
+ assert.deepEqual(JSON.parse(saved.orders_json),[]);
+ assert.equal(JSON.parse(saved.history_json)[0].tradeType,"matched");
+ assert.equal(state.cos[0].vol,3);
+});
+
+test("aggregate BOT does not cross sell orders above its buy limit or buy orders below its sell limit",async()=>{
+ const now=new Date().toISOString();
+ const seller={
+  user_id:"seller-2",cash:0,holdings_json:JSON.stringify({KRTC:{q:5,a:80}}),
+  wallets_json:"{}",orders_json:JSON.stringify([
+   {id:"ask-high",side:"sell",sym:"KRTC",q:5,lp:120,createdAtMs:1}
+  ]),history_json:"[]",fx_history_json:"[]",version:1,created_at:now,updated_at:now
+ };
+ const buyer={
+  user_id:"buyer-2",cash:10000,holdings_json:"{}",wallets_json:"{}",
+  orders_json:JSON.stringify([{id:"bid-low",side:"buy",sym:"KRTC",q:5,lp:80,createdAtMs:2}]),
+  history_json:"[]",fx_history_json:"[]",version:1,created_at:now,updated_at:now
+ };
+ const db=matchingDb([seller,buyer]);
+ const state=stockState();
+ const bot={cash:10000,hold:{KRTC:{q:5,a:90}},hist:[]};
+ const result=await marketMatchAggregateBotOrders(db,state,bot,[
+  {key:"KRTC|buy",symbol:"KRTC",side:"buy",quantity:2,limitPrice:100},
+  {key:"KRTC|sell",symbol:"KRTC",side:"sell",quantity:2,limitPrice:100}
+ ],Date.now());
+
+ assert.equal(result.fills.length,0);
+ assert.equal(result.remainingByKey.get("KRTC|buy"),2);
+ assert.equal(result.remainingByKey.get("KRTC|sell"),2);
+ assert.equal(db.updates.length,0);
+ assert.equal(bot.cash,10000);
+ assert.equal(bot.hold.KRTC.q,5);
+});
+
+test("aggregate BOT cannot sell more shares than its portfolio owns",async()=>{
+ const now=new Date().toISOString();
+ const buyer={
+  user_id:"buyer-3",cash:10000,holdings_json:"{}",wallets_json:"{}",
+  orders_json:JSON.stringify([{id:"bid-3",side:"buy",sym:"KRTC",q:8,lp:110,createdAtMs:1}]),
+  history_json:"[]",fx_history_json:"[]",version:1,created_at:now,updated_at:now
+ };
+ const db=matchingDb([buyer]);
+ const state=stockState();
+ const bot={cash:1000,hold:{KRTC:{q:3,a:90}},hist:[]};
+ const result=await marketMatchAggregateBotOrders(db,state,bot,[
+  {key:"KRTC|sell",symbol:"KRTC",side:"sell",quantity:8,limitPrice:100}
+ ],Date.now());
+
+ assert.equal(result.fills.reduce((sum,item)=>sum+item.quantity,0),3);
+ assert.equal(result.remainingByKey.get("KRTC|sell"),5);
+ assert.equal(bot.hold.KRTC.q,0);
+ assert.equal(db.updates.length,1);
+ assert.equal(JSON.parse(db.updates[0].row.holdings_json).KRTC.q,3);
+});
+
