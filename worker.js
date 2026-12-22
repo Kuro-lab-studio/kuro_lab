@@ -6737,11 +6737,6 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
-        try {
-          await runKuroStatusMonitor(env, Number(controller?.scheduledTime) || Date.now());
-        } catch (statusMonitorError) {
-          console.error("[KUROLAB STATUS] scheduled monitor failed", String(statusMonitorError?.message || statusMonitorError).slice(0, 180));
-        }
         // One-shot operator bootstrap. The trigger is a secret binding managed only
         // from the Cloudflare account. It prepares a schema-only empty Turso database,
         // verifies it, and activates it; it never copies or deletes legacy D1 rows.
@@ -6785,12 +6780,33 @@ export default {
 
         const scheduledAt = Number(controller?.scheduledTime) > 0 ? Number(controller.scheduledTime) : Date.now();
         const isHourlyMaintenance = controller?.cron === "* * * * *" && new Date(scheduledAt).getUTCMinutes() === 0;
+
+        // MARKET_BOT_PRIORITY_SCHEDULER: run the market engine before maintenance and other
+        // scheduled jobs so their D1/Turso calls cannot consume its invocation subrequest budget.
+        let marketBots = { skipped: true, reason: "market_bot_not_started" };
+        try {
+          marketBots = await handleKuroMarketScheduledBots(env, { scheduledTime: scheduledAt });
+        } catch (marketBotError) {
+          marketBots = {
+            skipped: true,
+            reason: "market_bot_tick_failed",
+            error: String(marketBotError?.message || marketBotError).slice(0, 180)
+          };
+          console.error("[KURO MARKET BOT] scheduled invocation failed", marketBots.error);
+        }
+
+        try {
+          await runKuroStatusMonitor(env, scheduledAt);
+        } catch (statusMonitorError) {
+          console.error("[KUROLAB STATUS] scheduled monitor failed", String(statusMonitorError?.message || statusMonitorError).slice(0, 180));
+        }
+
         let maintenance = { skipped: !isHourlyMaintenance };
         let marketNews = { skipped: !isHourlyMaintenance };
 
         // KURO MARKET reset/cutover is manual and admin-authorized only.
         // No background migration may copy or erase business rows.
-        
+
         // Keep expiry/retention sweeps out of the per-minute AI scheduler.
         // Hourly maintenance preserves cleanup while avoiding repeated full-table scans.
         if (isHourlyMaintenance) {
@@ -6804,14 +6820,7 @@ export default {
           }
         }
 
-        // The single background market engine is evaluated once per minute.
-        // Its persisted settings control the actual interval, timing mode, and market-hours window.
         marketNews = await handleKuroMarketScheduledNews(env, { periodic: isHourlyMaintenance });
-        const marketBots = await handleKuroMarketScheduledBots(env, {
-          scheduledTime: scheduledAt,
-          newsEvent: Number(marketNews?.monitor?.detected || 0) > 0 ||
-            Boolean(marketNews?.event?.article)
-        });
         const marketAiCompanies = await handleKuroMarketScheduledAiCompanies(env);
         const marketPayroll = await handleKuroMarketScheduledPayroll(env, scheduledAt);
         const marketSupplyReview = await handleKuroMarketSupplyReviewQueue(env);
