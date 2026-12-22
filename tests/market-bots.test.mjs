@@ -67,3 +67,21 @@ test("market AI prefers a verified market quote when one already exists",()=>{
   price:105,open:100,source:"market",issueLotId:"",availableShares:0
  });
 });
+test("market AI uses the IPO price when primary shares are the only remaining inventory",()=>{
+ const company={s:"KNEW",p:150,o:100,sh:100000};
+ const state={
+  newsArticles:[],
+  corp:{KNEW:{
+   primaryAvailableShares:2000,
+   secondaryAvailableShares:0,
+   primaryIssueLots:[{id:"issue-knew",quantity:2000,price:108}]
+  }}
+ };
+ const quote=resolveAggregateQuote(company,state);
+ assert.equal(quote?.source,"primary");
+ assert.equal(quote?.price,108);
+ assert.equal(
+  chooseAggregateSide({...company,p:quote.price,o:quote.open},state,{},1000,"active"),
+  "buy"
+ );
+});
