@@ -1010,12 +1010,12 @@ market(){if(marketScreen!=='detail')return marketOverview();const c=cur();if(!c)
  </div>
  <div id="market_order_panel" ${buyType==='market'?'':'hidden'}>
   <div class="est" id="hd" style="margin:0">${holdTxt(c)}</div>
-  <p class="note">市場価格で売買する株式です。新株の発行価格とは別の価格です。</p>
-  <label for="x_ot">注文種別</label><select id="x_ot" onchange="otc()"><option value="m">成行</option><option value="l">指値</option></select>
+  <p class="note">指値は注文板に掲載され、買い注文と価格が合うと約定します。成行は反対側に約定可能な注文がある場合だけ即時約定します。新株の発行価格とは別の市場売買です。</p>
+  <label for="x_ot">注文種別</label><select id="x_ot" onchange="otc()"><option value="l" selected>指値（板に出す）</option><option value="m">成行（すぐ約定）</option></select>
   <label for="x_lp">指値価格 (KCO)</label><input id="x_lp" type="number" step="0.01" min="0.01" disabled oninput="est()">
   <label for="x_q">数量（株）</label><input id="x_q" type="number" min="1" step="1" value="1" oninput="est()">
   <div class="est"><span>概算（手数料0.1%）</span><span class="num" id="x_est"></span></div>
-  <div class="seg"><button class="btn b" onclick="go('buy')">買う</button><button class="btn s" onclick="go('sell')">売る</button></div>
+  <div class="seg"><button id="market_buy_button" class="btn b" onclick="go('buy')">買い指値を出す</button><button id="market_sell_button" class="btn s" onclick="go('sell')">売りに出す</button></div>
   <div class="msg" id="x_msg" role="status"></div>
  </div>
  <div id="primary_order_panel" ${buyType==='primary'?'':'hidden'}>
@@ -1080,9 +1080,9 @@ exchange(){return `<div class="grid g2">
 /* ===== 操作 ===== */
 function setRg(r){rg=r;delete CS.ch;render()}
 function setIx(r){ixr=r;delete CS.ix;render()}
-function otc(){const l=$('x_ot').value==='l',e=$('x_lp');e.disabled=!l;const c=cur();if(l&&!e.value&&Number(c?.p)>0)e.value=Number(c.p).toFixed(2);est()}
+function otc(){const l=$('x_ot').value==='l',e=$('x_lp');e.disabled=!l;const c=cur();if(l&&!e.value&&Number(c?.p)>0)e.value=Number(c.p).toFixed(2);const buy=$('market_buy_button'),sell=$('market_sell_button');if(buy)buy.textContent=l?'買い指値を出す':'成行で買う';if(sell)sell.textContent=l?'売りに出す':'成行で売る';est()}
 function setLp(p){$('x_ot').value='l';$('x_lp').disabled=false;$('x_lp').value=p;est()}
-function est(){const c=cur();if(!c||!$('x_est'))return;if(!(Number(c.p)>0)){$('x_est').textContent='初値未設定';return}const lp=$('x_ot').value==='l'?+$('x_lp').value:c.p,q=Math.floor($('x_q').value||0);
+function est(){const c=cur();if(!c||!$('x_est'))return;const lim=$('x_ot').value==='l',lp=lim?Number($('x_lp').value):Number(c.p),q=Math.floor($('x_q').value||0);if(!(lp>0)||!Number.isFinite(lp)){$('x_est').textContent=lim?'指値価格を入力してください':'初値未設定';return}
  $('x_est').textContent=f(lp*q)+' KCO（手数料 '+f(lp*q*FEE)+'）'}
 async function go(side){
  const c=cur(),q=Math.floor($('x_q').value),lim=$('x_ot').value==='l',lp=+$('x_lp').value,el=$('x_msg');
@@ -1090,15 +1090,6 @@ async function go(side){
  if(!lim&&(!(Number(c?.p)>0)||!(Number(c?.o)>0))){el.style.color='var(--up)';el.textContent='初値未成立です。買い・売りの指値注文を出すと、最初の約定価格が初値になります。';return}
  if(!(q>0)){el.style.color='var(--up)';el.textContent='数量を1以上の整数で入力してください';return}
  if(lim&&!(lp>0)){el.style.color='var(--up)';el.textContent='指値価格を入力してください';return}
- if(side==='sell'){
-  const held=Math.max(0,Math.floor(Number(S.hold?.[c.s]?.q)||0));
-  const reserved=(Array.isArray(S.ord)?S.ord:[]).reduce((sum,order)=>{
-   return String(order?.sym||'').toUpperCase()===c.s&&String(order?.side||'').toLowerCase()==='sell'
-    ?sum+Math.max(0,Math.floor(Number(order?.q)||0)):sum;
-  },0);
-  const available=Math.max(0,held-reserved);
-  if(q>available){el.style.color='var(--up)';el.textContent='売却可能株数を超えています。保有 '+f(held,0)+' 株／注文予約 '+f(reserved,0)+' 株／今回売却可能 '+f(available,0)+' 株です。';return}
- }
  el.style.color='var(--sub)';el.textContent='サーバーに注文を送信しています…';
  let result;
  try{
@@ -1110,9 +1101,15 @@ async function go(side){
  el.style.color='var(--sub)';
  const execution=result.marketExecution;
  if(lim){
-  el.textContent=side==='sell'
-   ?'指値売り注文を処理しました。約定・未約定の結果は売買履歴と注文中一覧に反映されています。'
-   :'指値買い注文を処理しました。約定・未約定の結果は売買履歴と注文中一覧に反映されています。';
+  const openOrder=(Array.isArray(result.account?.ord)?result.account.ord:[]).find(order=>
+   String(order?.sym||'').toUpperCase()===String(c.s||'').toUpperCase()&&
+   String(order?.side||'').toLowerCase()===side&&order?.treasurySale!==true);
+  if(openOrder){
+   el.textContent=(side==='sell'?'売り注文を板に掲載しました：':'買い注文を板に掲載しました：')+
+    f(openOrder.q,0)+'株／指値 '+f(openOrder.lp)+' KCO。注文一覧から編集・取消できます。';
+  }else{
+   el.textContent=(side==='sell'?'売り':'買い')+'指値注文は価格が合い、約定しました。売買履歴を確認してください。';
+  }
  }else if(execution){
   const filled=Math.max(0,Math.floor(Number(execution.filledQuantity)||0));
   const remaining=Math.max(0,Math.floor(Number(execution.remainingQuantity)||0));
