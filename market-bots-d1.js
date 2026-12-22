@@ -1,7 +1,8 @@
 import {
   marketJson, marketParseJson, marketGetAll, marketRequireAdmin, marketGetSharedRow,
   marketExecutePendingOrders, marketApplyStockTrade, marketGetHeldStockShares,
-  marketEnsureCompanyShareInventory, marketGuardedBatch, marketAdminAudit, marketNormalizeState
+  marketEnsureCompanyShareInventory, marketGuardedBatch, marketAdminAudit, marketNormalizeState,
+  marketMatchAggregateBotOrders
 } from "./kuro-market-d1.js";
 
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
@@ -576,16 +577,16 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
     };
     const orderedCompanies=rankAggregateCompanies(companies,state,strategyMode,batchId);
-    const intents=[],usedSymbols=new Set(),humanHeldBySymbol=new Map();
-
+    const desiredOrders=[],buyPlans=new Map(),usedSymbols=new Set();
     const diagnostics={
       noUsableQuote:0,noSignal:0,buySignals:0,sellSignals:0,
       noAvailableInventory:0,noAffordableQuantity:0,primaryOfferOutsideStrategy:0,
-      noSellableShares:0,rejectedTrades:0,primarySubscriptions:0
+      noSellableShares:0,rejectedTrades:0,primarySubscriptions:0,
+      matchedCounterpartyOrders:0,unmatchedSellQuantity:0
     };
 
     for(const company of orderedCompanies){
-      if(intents.length>=maxTrades)break;
+      if(desiredOrders.length>=maxTrades)break;
       if(usedSymbols.has(company.s))continue;
       const quote=resolveAggregateQuote(company,state);
       if(!quote){diagnostics.noUsableQuote++;continue;}
@@ -593,107 +594,118 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       const holding=account.hold[company.s]||{q:0,a:0};
       const side=chooseAggregateSide(strategyCompany,state,holding,level,strategyMode);
       if(!side){diagnostics.noSignal++;continue;}
-      let quantity=0,availableShares=Infinity;
-      let tradeType="secondary",issueLotId="",tradePrice=Number(company.p)>0?Number(company.p):quote.price;
 
       if(side==="sell"){
         diagnostics.sellSignals++;
-        if(!(Number(company.p)>0&&Number(company.o)>0)){
-          diagnostics.noSellableShares++;
-          continue;
-        }
-        const targetQuantity=aggregateTargetQuantity(company,tradePrice,strategySettings);
-        quantity=Math.min(Math.floor(Number(holding.q)||0),targetQuantity);
+        const targetQuantity=aggregateTargetQuantity(company,quote.price,strategySettings);
+        const quantity=Math.min(Math.floor(Number(holding.q)||0),targetQuantity);
         if(!(quantity>0)){diagnostics.noSellableShares++;continue;}
-      }else{
-        diagnostics.buySignals++;
-        if(!humanHeldBySymbol.has(company.s)){
-          humanHeldBySymbol.set(company.s,await marketGetHeldStockShares(db,company.s));
-        }
-        const humanHeld=humanHeldBySymbol.get(company.s);
-        const botHeld=Math.max(0,Number(holding.q)||0);
-        const totalHeld=humanHeld+botHeld;
-        const corp=marketEnsureCompanyShareInventory(state,company.s,totalHeld);
-        const totalUnheld=Math.max(0,Math.floor(Number(company.sh)-totalHeld-Number(corp?.treasury||0)));
-        const secondaryStored=corp
-          ?Math.max(0,Math.floor(Number(corp.secondaryAvailableShares)||0))
-          :totalUnheld;
-        const secondaryAvailable=Math.min(totalUnheld,secondaryStored);
-        const hasMarketQuote=Number(company.p)>0&&Number(company.o)>0;
+        desiredOrders.push({
+          key:company.s+"|sell",symbol:company.s,side:"sell",
+          quantity,limitPrice:quote.price
+        });
+        usedSymbols.add(company.s);
+        continue;
+      }
 
-        if(hasMarketQuote&&secondaryAvailable>0){
-          tradeType="secondary";
-          tradePrice=Number(company.p);
-          availableShares=secondaryAvailable;
-          const targetQuantity=aggregateTargetQuantity(company,tradePrice,strategySettings);
-          const affordable=aggregateBuyQuantity(company,tradePrice,account.cash,strategySettings);
-          if(!(affordable>0)){diagnostics.noAffordableQuantity++;continue;}
-          quantity=Math.min(targetQuantity,affordable,availableShares);
-        }else{
-          const lots=Array.isArray(corp?.primaryIssueLots)?corp.primaryIssueLots:[];
-          const lot=lots.find(item=>
-            Math.floor(Number(item?.quantity??item?.q))>0&&Number(item?.price)>0
-          );
-          const primaryAvailable=Math.min(
-            totalUnheld,
-            Math.max(0,Math.floor(Number(corp?.primaryAvailableShares)||0))
-          );
-          if(corp&&lot&&primaryAvailable>0){
-            tradeType="primary";
-            issueLotId=String(lot.id||"");
-            tradePrice=Number(lot.price);
-            const primaryStrategyCompany={
-              ...company,
-              p:tradePrice,
-              o:Number(company.o)>0?Number(company.o):tradePrice
-            };
-            const primarySide=chooseAggregateSide(
-              primaryStrategyCompany,state,holding,level,strategyMode
-            );
-            if(primarySide!=="buy"){
-              diagnostics.primaryOfferOutsideStrategy++;
-              continue;
-            }
-            availableShares=primaryAvailable;
-            const targetQuantity=aggregateTargetQuantity(
-              primaryStrategyCompany,tradePrice,strategySettings
-            );
-            const affordable=aggregateBuyQuantity(
-              primaryStrategyCompany,tradePrice,account.cash,strategySettings
-            );
-            if(!(affordable>0)){diagnostics.noAffordableQuantity++;continue;}
-            quantity=Math.min(
-              targetQuantity,
-              affordable,
-              Math.max(0,Math.floor(Number(lot.quantity??lot.q)||0)),
-              availableShares
-            );
-          }else{
-            diagnostics.noAvailableInventory++;
-            continue;
-          }
-        }
-        if(!(quantity>0)){
+      diagnostics.buySignals++;
+      const limitPrice=Number(company.p)>0?Number(company.p):quote.price;
+      const buyCompany={...company,p:limitPrice};
+      const targetQuantity=aggregateTargetQuantity(buyCompany,limitPrice,strategySettings);
+      const affordable=aggregateBuyQuantity(buyCompany,limitPrice,account.cash,strategySettings);
+      const quantity=Math.min(targetQuantity,affordable);
+      if(!(quantity>0)){diagnostics.noAffordableQuantity++;continue;}
+      if(!humanHeldBySymbol.has(company.s)){
+        humanHeldBySymbol.set(company.s,await marketGetHeldStockShares(db,company.s));
+      }
+      const totalHeldBefore=humanHeldBySymbol.get(company.s)+Math.max(0,Number(holding.q)||0);
+      const key=company.s+"|buy";
+      buyPlans.set(key,{company,quote,quantity,limitPrice,totalHeldBefore});
+      desiredOrders.push({key,symbol:company.s,side:"buy",quantity,limitPrice});
+      usedSymbols.add(company.s);
+    }
+
+    const matches=await marketMatchAggregateBotOrders(db,state,account,desiredOrders,scheduledAt);
+    const intents=matches.fills.map(item=>({...item}));
+    diagnostics.matchedCounterpartyOrders=matches.fills.length;
+
+    for(const desired of desiredOrders){
+      if(desired.side!=="sell")continue;
+      const remaining=matches.remainingByKey.get(desired.key)||0;
+      if(remaining>0)diagnostics.unmatchedSellQuantity+=remaining;
+    }
+
+    for(const [key,plan] of buyPlans){
+      let remaining=matches.remainingByKey.get(key)||0;
+      if(!(remaining>0))continue;
+      const company=state.cos.find(item=>item.s===plan.company.s);
+      if(!company)continue;
+      const corp=marketEnsureCompanyShareInventory(state,company.s,plan.totalHeldBefore);
+      const totalUnheld=Math.max(
+        0,
+        Math.floor(Number(company.sh)-plan.totalHeldBefore-Number(corp?.treasury||0))
+      );
+      const secondaryStored=corp
+        ?Math.max(0,Math.floor(Number(corp.secondaryAvailableShares)||0))
+        :totalUnheld;
+      const secondaryAvailable=Math.min(totalUnheld,secondaryStored);
+      const hasMarketQuote=Number(company.p)>0&&Number(company.o)>0;
+      let tradeType="secondary",issueLotId="",tradePrice=plan.limitPrice,availableShares=secondaryAvailable;
+
+      if(!(hasMarketQuote&&secondaryAvailable>0)){
+        const lots=Array.isArray(corp?.primaryIssueLots)?corp.primaryIssueLots:[];
+        const lot=lots.find(item=>
+          Math.floor(Number(item?.quantity??item?.q))>0&&Number(item?.price)>0
+        );
+        const primaryAvailable=Math.min(
+          totalUnheld,
+          Math.max(0,Math.floor(Number(corp?.primaryAvailableShares)||0))
+        );
+        if(!corp||!lot||!(primaryAvailable>0)){
           diagnostics.noAvailableInventory++;
           continue;
         }
+        tradeType="primary";
+        issueLotId=String(lot.id||"");
+        tradePrice=Number(lot.price);
+        availableShares=primaryAvailable;
+        const primaryStrategyCompany={
+          ...company,
+          p:tradePrice,
+          o:Number(company.o)>0?Number(company.o):tradePrice
+        };
+        const primarySide=chooseAggregateSide(
+          primaryStrategyCompany,state,account.hold[company.s]||{q:0,a:0},level,strategyMode
+        );
+        if(primarySide!=="buy"){
+          diagnostics.primaryOfferOutsideStrategy++;
+          continue;
+        }
       }
 
-      const result=marketApplyStockTrade(
-        account,state,side,company.s,quantity,tradePrice,availableShares,tradeType,issueLotId
-      );
-      if(result.error){
-        diagnostics.rejectedTrades++;
-        continue;
+      const targetQuantity=aggregateTargetQuantity({...company,p:tradePrice},tradePrice,strategySettings);
+      const affordable=aggregateBuyQuantity({...company,p:tradePrice},tradePrice,account.cash,strategySettings);
+      if(!(affordable>0)){diagnostics.noAffordableQuantity++;continue;}
+      let quantity=Math.min(remaining,targetQuantity,affordable,availableShares);
+      if(tradeType==="primary"){
+        const lot=(Array.isArray(corp?.primaryIssueLots)?corp.primaryIssueLots:[])
+          .find(item=>String(item?.id||"")===issueLotId);
+        quantity=Math.min(quantity,Math.max(0,Math.floor(Number(lot?.quantity??lot?.q)||0)));
       }
+      if(!(quantity>0)){diagnostics.noAvailableInventory++;continue;}
+
+      const result=marketApplyStockTrade(
+        account,state,"buy",company.s,quantity,tradePrice,availableShares,tradeType,issueLotId
+      );
+      if(result.error){diagnostics.rejectedTrades++;continue;}
       const trade=account.hist[0]||{};
       intents.push({
-        symbol:company.s,side,quantity,price:tradePrice,
+        symbol:company.s,side:"buy",quantity,price:tradePrice,
         notional:tradePrice*quantity,fee:Number(trade.fee)||0
       });
       if(tradeType==="primary")diagnostics.primarySubscriptions++;
-      usedSymbols.add(company.s);
     }
+
     const totalVolume=intents.reduce((sum,item)=>sum+item.quantity,0);
     const totalNotional=intents.reduce((sum,item)=>sum+item.notional,0);
     const operations=[
@@ -702,15 +714,18 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       db.prepare("UPDATE market_bot_runtime SET cursor_bot_id=?,last_run_at=?,last_batch_id=?,version=version+1,updated_at=? WHERE id=1 AND version=? AND EXISTS(SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1)")
         .bind(MARKET_BOT_ID,now,batchId,now,Number(runtime.version)||1)
     ];
+    operations.push(...matches.accountUpdates);
     if(intents.length){
       operations.push(db.prepare("UPDATE market_bot_portfolio SET cash=?,holdings_json=?,trade_count=trade_count+?,last_trade_at=?,version=version+1,updated_at=? WHERE id=1 AND version=?")
         .bind(account.cash,JSON.stringify(account.hold),intents.length,now,now,Number(portfolio.version)||1));
-      operations.push(db.prepare("UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=?,updated_at=?,updated_by=NULL WHERE id=1 AND version=?")
-        .bind(JSON.stringify(state),scheduledAt,now,Number(shared.version)));
-      for(const item of intents){
-        operations.push(db.prepare("INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
-          .bind(crypto.randomUUID(),MARKET_BOT_ID,item.symbol,item.side,item.quantity,item.price,item.notional,item.fee,now));
-      }
+    }
+    if(intents.length||matches.accountUpdates.length){
+      operations.push(db.prepare("UPDATE market_shared_state SET state_json=?,version=version+1,last_tick_ms=CASE WHEN ?=1 THEN ? ELSE last_tick_ms END,updated_at=?,updated_by=NULL WHERE id=1 AND version=?")
+        .bind(JSON.stringify(state),intents.length?1:0,scheduledAt,now,Number(shared.version)));
+    }
+    for(const item of intents){
+      operations.push(db.prepare("INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(crypto.randomUUID(),MARKET_BOT_ID,item.symbol,item.side,item.quantity,item.price,item.notional,item.fee,now));
     }
     await marketGuardedBatch(db,operations);
 
