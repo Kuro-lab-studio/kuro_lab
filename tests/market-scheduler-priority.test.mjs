@@ -25,6 +25,12 @@ test("heavy KURO MARKET scheduled jobs use exclusive minute lanes", () => {
   assert.match(workerSource, /const runMarketEconomy = minuteOfHour % 15 === 10;/);
   assert.match(workerSource, /const runMarketAiCompanies = minuteOfHour === 5 \|\| minuteOfHour === 35;/);
   assert.match(workerSource, /const runMarketSnapshot = minuteOfHour % 10 === 9;/);
+  assert.match(workerSource, /if \(runMarketNews\) \{/);
+  assert.match(workerSource, /runMarketAiCompanies\s*\?/);
+  assert.match(workerSource, /runMarketPayroll\s*\?/);
+  assert.match(workerSource, /runMarketSupplyReview\s*\?/);
+  assert.match(workerSource, /runMarketEconomy\s*\?/);
+  assert.match(workerSource, /if \(runMarketSnapshot\) \{/);
 
   for (let minute = 0; minute < 60; minute++) {
     const lanes = [
