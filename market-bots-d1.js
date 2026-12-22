@@ -240,6 +240,7 @@ async function readBotAdmin(db){
   const strategyLevels=normalizeMarketBotStrategyLevels(setting.strategy_levels_json,Number(setting.level)||50);
   return {
     ok:true,
+    databaseSource:db?.__kuroMarketDatabaseSource==="turso"?"turso":"d1",
     settings:{
       enabled:Number(setting.enabled)===1,
       maxTradesPerTick:Math.max(1,Math.min(30,Number(setting.max_symbols_per_tick)||3)),
@@ -402,6 +403,7 @@ export async function handleKuroMarketBotsRequest(request, env) {
 export async function handleKuroMarketScheduledBots(env, options = {}) {
   const db=await getKuroMarketDb(env);
   if(!db)return{skipped:true,reason:"market_database_unavailable"};
+  const databaseSource=db?.__kuroMarketDatabaseSource==="turso"?"turso":"d1";
   try{
     await ensureAggregateBotPortfolio(db);
     const [setting,portfolio,runtime]=await Promise.all([
@@ -562,6 +564,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       catch(error){console.error("[KURO MARKET BOT] pending order pass failed",String(error?.message||error).slice(0,160));}
     }
     return{
+      databaseSource,
       batchId,evaluated:companies.length,executed:intents.length,volume:totalVolume,notional:totalNotional,
       executedAt:now,engine:"aggregate_market_ai",portfolioWrites:intents.length?1:0,
       pendingOrdersProcessed:Boolean(pendingOrders),
