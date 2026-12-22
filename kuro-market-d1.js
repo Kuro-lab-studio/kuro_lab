@@ -3591,7 +3591,7 @@ export async function handleKuroMarketScheduledPayroll(env, scheduledTime = Date
   try {
     await ensureCompanyWorkSchema(db);
     const due = await db.prepare(
-      "SELECT id,company_symbol FROM market_company_employees WHERE status='active' AND salary>0 AND next_pay_at<=? AND (last_attempt_at=0 OR last_attempt_at<=?) ORDER BY next_pay_at ASC LIMIT 100"
+      "SELECT id,company_symbol FROM market_company_employees WHERE status='active' AND salary>0 AND next_pay_at<=? AND (last_attempt_at=0 OR last_attempt_at<=?) ORDER BY next_pay_at ASC LIMIT 1"
     ).bind(nowMs, nowMs - 60 * 60 * 1000).all();
     let paid = 0, failed = 0;
     const results = [];
