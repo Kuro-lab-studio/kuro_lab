@@ -1784,6 +1784,53 @@ test("market refuses immediate sells and duplicate limit sells that use already 
   });
 });
 
+test("personal sell orders remain available alongside company treasury-sale orders", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 10000,
+      holdings_json: JSON.stringify({ KRTC: { q: 10, a: 100 } }),
+      wallets_json: "{}",
+      orders_json: JSON.stringify([
+        { id: "treasury-ask", side: "sell", sym: "KRTC", q: 100, lp: 120, createdAtMs: 10, treasurySale: true }
+      ]),
+      history_json: "[]", fx_history_json: "[]", version: 5,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const state = { ...STATE, orderPolicyVersion: 1, corp: {
+      ...(STATE.corp || {}),
+      KRTC: { cash: 1000, treasury: 100, auth: 1000000, log: [] }
+    } };
+    const db = fakeDb({ state, account, accounts: [account] });
+    const placed = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "sell", symbol: "KRTC", quantity: 10, limitPrice: 130
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const placedResult = await placed.json();
+    assert.equal(placed.status, 200, JSON.stringify(placedResult));
+    assert.deepEqual(
+      placedResult.account.ord.map(order => order.id).sort(),
+      ["treasury-ask", placedResult.account.ord.find(order => !order.treasurySale).id].sort()
+    );
+    assert.deepEqual(placedResult.orderBook.KRTC.asks, [
+      { price: 120, quantity: 100, orderCount: 1 },
+      { price: 130, quantity: 10, orderCount: 1 }
+    ]);
+
+    const personalOrder = placedResult.account.ord.find(order => order.treasurySale !== true);
+    const edited = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "edit_order", orderId: personalOrder.id, quantity: 8, limitPrice: 131
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const editedResult = await edited.json();
+    assert.equal(edited.status, 200, JSON.stringify(editedResult));
+    assert.equal(editedResult.account.ord.find(order => order.id === personalOrder.id).q, 8);
+  });
+});
+
 test("market sell orders can be edited but cannot be increased above unreserved holdings", async () => {
   await withAuthFetch(async () => {
     const account = {
