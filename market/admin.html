@@ -492,6 +492,13 @@ async function setMarketBotRunState(enabled){
    toast(starting?'市場AIエンジンを再開しました':'市場AIエンジンを停止しました');
   }catch(error){toast(error?.message||(starting?'エンジンを再開できませんでした':'エンジンを停止できませんでした'),1);}
 }
+function syncMarketBotStrategyLevel(){
+ const mode=$('marketBotStrategy')?.value||'balanced';
+ const levels=marketBotData?.settings?.strategyLevels||{};
+ const fallback=mode==='active'?500:50;
+ const input=$('marketBotStrategyLevel');
+ if(input)input.value=Number(levels[mode])||fallback;
+}
 function saveMarketBotSettings(){
   if(!need())return;
   const settings=marketBotData.settings||{};
@@ -712,7 +719,7 @@ bots(){
   '<p class="note">1つの市場AIエンジンが共通ポートフォリオを使って市場全体を分析します。BOTユーザー・参加人数は作成せず、注文は通常の株式売買・在庫確認・約定処理を通します。ここで設定するのは実行頻度、取引規模、判断レベルです。</p>'+
   '<div class="frm mt" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
   field('自動売買','<label class="chk"><input type="checkbox" id="marketBotEnabled" '+(settings.enabled?'checked':'')+'> 市場AIエンジンを稼働')+
-  field('売買戦略','<select id="marketBotStrategy">'+strategyModeOptions+'</select>')+
+  field('売買戦略','<select id="marketBotStrategy" onchange="syncMarketBotStrategyLevel()">'+strategyModeOptions+'</select>')+
    field('選択中の戦略レベル（Lv.1〜1000）','<input id="marketBotStrategyLevel" type="number" min="1" max="1000" value="'+currentStrategyLevel+'">')+
    field('取引タイミング','<select id="marketBotTiming">'+modeOptions+'</select>')+
   field('実行間隔','<select id="marketBotInterval">'+intervalOptions+'</select>')+
