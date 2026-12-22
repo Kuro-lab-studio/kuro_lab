@@ -6779,7 +6779,17 @@ export default {
         }
 
         const scheduledAt = Number(controller?.scheduledTime) > 0 ? Number(controller.scheduledTime) : Date.now();
-        const isHourlyMaintenance = controller?.cron === "* * * * *" && new Date(scheduledAt).getUTCMinutes() === 0;
+        const minuteOfHour = new Date(scheduledAt).getUTCMinutes();
+        const isHourlyMaintenance = controller?.cron === "* * * * *" && minuteOfHour === 0;
+
+        // MARKET_BACKGROUND_SCHEDULER_LANES: keep the BOT on every minute,
+        // but run only one heavier market subsystem in each remaining minute.
+        const runMarketNews = isHourlyMaintenance || minuteOfHour % 5 === 1;
+        const runMarketPayroll = minuteOfHour % 5 === 2;
+        const runMarketSupplyReview = minuteOfHour % 5 === 3;
+        const runMarketEconomy = minuteOfHour % 15 === 10;
+        const runMarketAiCompanies = minuteOfHour % 10 === 5;
+        const runMarketSnapshot = minuteOfHour % 10 === 9;
 
         // MARKET_BOT_PRIORITY_SCHEDULER: run the market engine before maintenance and other
         // scheduled jobs so their D1/Turso calls cannot consume its invocation subrequest budget.
@@ -6802,7 +6812,7 @@ export default {
         }
 
         let maintenance = { skipped: !isHourlyMaintenance };
-        let marketNews = { skipped: !isHourlyMaintenance };
+        let marketNews = { skipped: !runMarketNews };
 
         // KURO MARKET reset/cutover is manual and admin-authorized only.
         // No background migration may copy or erase business rows.
@@ -6820,16 +6830,35 @@ export default {
           }
         }
 
-        marketNews = await handleKuroMarketScheduledNews(env, { periodic: isHourlyMaintenance });
-        const marketAiCompanies = await handleKuroMarketScheduledAiCompanies(env);
-        const marketPayroll = await handleKuroMarketScheduledPayroll(env, scheduledAt);
-        const marketSupplyReview = await handleKuroMarketSupplyReviewQueue(env);
-        const marketEconomy = await handleKuroMarketScheduledEconomy(env);
-        try {
-          const published = await publishKuroMarketPublicSnapshot(env);
-          if (published?.published) console.log("KURO MARKET public Turso snapshot refreshed", published.version);
-        } catch (publishError) {
-          console.error("KURO MARKET scheduled Turso snapshot refresh failed", String(publishError?.message || publishError).slice(0, 180));
+        const marketAiCompanies = runMarketAiCompanies
+          ? await handleKuroMarketScheduledAiCompanies(env)
+          : { skipped: true, reason: "not_this_scheduler_lane" };
+        const marketPayroll = runMarketPayroll
+          ? await handleKuroMarketScheduledPayroll(env, scheduledAt)
+          : { skipped: true, reason: "not_this_scheduler_lane" };
+        const marketSupplyReview = runMarketSupplyReview
+          ? await handleKuroMarketSupplyReviewQueue(env)
+          : { skipped: true, reason: "not_this_scheduler_lane" };
+        const marketEconomy = runMarketEconomy
+          ? await handleKuroMarketScheduledEconomy(env)
+          : { skipped: true, reason: "not_this_scheduler_lane" };
+
+        if (runMarketNews) {
+          try {
+            marketNews = await handleKuroMarketScheduledNews(env, { periodic: isHourlyMaintenance });
+          } catch (newsError) {
+            marketNews = { skipped: true, reason: "news_scheduler_error" };
+            console.error("KURO MARKET scheduled news failed", String(newsError?.message || newsError).slice(0, 180));
+          }
+        }
+
+        if (runMarketSnapshot) {
+          try {
+            const published = await publishKuroMarketPublicSnapshot(env);
+            if (published?.published) console.log("KURO MARKET public Turso snapshot refreshed", published.version);
+          } catch (publishError) {
+            console.error("KURO MARKET scheduled Turso snapshot refresh failed", String(publishError?.message || publishError).slice(0, 180));
+          }
         }
 
         // Emergency AI shutdown: do not load AI runtime settings, inspect bot queues,
