@@ -1233,6 +1233,7 @@ async function matchAggregateBotOrders(db, state, botAccount, desiredOrders, tim
       if (!(price > 0) || !Number.isFinite(price)) continue;
 
       let quantity = 0;
+      let treasurySaleFill = false;
       if (intent.side === "buy") {
         const treasuryAsk = entry.order?.treasurySale === true;
         const seller = entry.participant.account;
@@ -1253,6 +1254,7 @@ async function matchAggregateBotOrders(db, state, botAccount, desiredOrders, tim
         }
 
         if (treasuryAsk) {
+          treasurySaleFill = true;
           const corp = state.corp?.[intent.symbol];
           const gross = quantity * price;
           const fee = gross * MARKET_FEE;
@@ -1329,7 +1331,8 @@ async function matchAggregateBotOrders(db, state, botAccount, desiredOrders, tim
         quantity,
         price,
         notional: price * quantity,
-        fee: Number(botTrade.fee) || 0
+        fee: Number(botTrade.fee) || 0,
+        treasurySale: treasurySaleFill
       });
 
       if (intent.side === "buy" && entry.order?.treasurySale !== true) {
