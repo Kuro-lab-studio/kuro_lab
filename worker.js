@@ -6782,13 +6782,13 @@ export default {
         const minuteOfHour = new Date(scheduledAt).getUTCMinutes();
         const isHourlyMaintenance = controller?.cron === "* * * * *" && minuteOfHour === 0;
 
-        // MARKET_BACKGROUND_SCHEDULER_LANES: keep the BOT on every minute,
+        // MARKET_BACKGROUND_SCHEDULER_LANES_V2: keep the BOT on every minute,
         // but run only one heavier market subsystem in each remaining minute.
         const runMarketNews = isHourlyMaintenance || minuteOfHour % 5 === 1;
         const runMarketPayroll = minuteOfHour % 5 === 2;
         const runMarketSupplyReview = minuteOfHour % 5 === 3;
         const runMarketEconomy = minuteOfHour % 15 === 10;
-        const runMarketAiCompanies = minuteOfHour % 10 === 5;
+        const runMarketAiCompanies = minuteOfHour === 5 || minuteOfHour === 35;
         const runMarketSnapshot = minuteOfHour % 10 === 9;
 
         // MARKET_BOT_PRIORITY_SCHEDULER: run the market engine before maintenance and other
