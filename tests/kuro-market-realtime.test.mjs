@@ -18,7 +18,8 @@ function makeRealtimeState(sockets = []) {
       async put(key, value) { values.set(key, value); calls.storageWrites.push([key, value]); },
       async getAlarm() { return values.get("alarm") ?? null; },
       async setAlarm(value) { values.set("alarm", value); calls.alarms.push(value); },
-      async deleteAlarm() { values.delete("alarm"); calls.deletes++; }
+      async deleteAlarm() { values.delete("alarm"); calls.deletes++; },
+      async delete(key) { values.delete(key); calls.deletes++; }
     }
   };
   return { state, values, calls, sockets };
@@ -97,6 +98,33 @@ test("market realtime event does not query Turso when no browser sockets are con
   assert.equal(body.skipped, "no_connected_clients");
   assert.equal(dbCalls.reads, 0);
   assert.equal(calls.alarms.length, 0);
+});
+
+test("public snapshot refresh requests are coalesced even with no connected clients", async () => {
+  const { state, values, calls } = makeRealtimeState([]);
+  const dbCalls = { reads: 0 };
+  const realtime = new KuroMarketRealtime(state, makeMarketEnv({}, dbCalls));
+  const refresh = () => new Request("https://kuro-market-realtime.internal/snapshot-refresh", {
+    method: "POST",
+    headers: { "X-Kuro-Market-Event": "worker-internal" }
+  });
+
+  const first = await realtime.fetch(refresh());
+  const second = await realtime.fetch(refresh());
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal((await first.json()).sequence, 1);
+  assert.equal((await second.json()).sequence, 2);
+  assert.equal(values.get("market-public-snapshot-refresh").sequence, 2);
+  assert.ok(calls.alarms.length >= 1);
+  assert.equal(dbCalls.reads, 0, "queue requests never read the market database");
+
+  // The first short alarm only arms the five-second coalescing deadline.
+  await state.storage.deleteAlarm();
+  await realtime.alarm();
+  assert.equal(values.get("alarm"), values.get("market-public-snapshot-refresh").requestedAt + 5000);
+  assert.equal(values.get("market-public-snapshot-refresh").sequence, 2);
+  assert.equal(dbCalls.reads, 0, "no-socket snapshot refresh waits without an extra database query");
 });
 
 test("market realtime event endpoint rejects public and malformed requests", async () => {
