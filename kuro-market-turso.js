@@ -24,6 +24,7 @@ async function runTursoPipeline(url, token, requests) {
   if (failed) throw new Error(String(failed.error?.message || "Turso SQL operation failed").slice(0, 180));
   return payload.results;
 }
+const PUBLIC_SNAPSHOT_CACHE_MS = 15000;
 let cachedPublicSnapshot = null;
 let cachedPublicSnapshotAt = 0;
 
@@ -66,7 +67,7 @@ export function getKuroMarketPublicConfig(env) {
 export async function readKuroMarketPublicSnapshot(env, options = {}) {
   const force = options?.force === true;
   const now = Date.now();
-  if (!force && cachedPublicSnapshot && now - cachedPublicSnapshotAt < 2000) {
+  if (!force && cachedPublicSnapshot && now - cachedPublicSnapshotAt < PUBLIC_SNAPSHOT_CACHE_MS) {
     return cachedPublicSnapshot;
   }
 
@@ -94,8 +95,10 @@ export async function readKuroMarketPublicSnapshot(env, options = {}) {
   // even when the canonical market version has restarted after a restore.
   if (isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)) {
     cachedPublicSnapshot = snapshot;
-    cachedPublicSnapshotAt = Date.now();
   }
+  // A successful storage read also confirms that the retained snapshot is still
+  // the newest available value, even when the stored copy is older than memory.
+  cachedPublicSnapshotAt = Date.now();
   return cachedPublicSnapshot;
 }
 export async function publishKuroMarketPublicSnapshot(env) {
