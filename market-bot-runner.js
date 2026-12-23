@@ -37,7 +37,8 @@ export class KuroMarketBotRunner {
   }
 
   async start(scheduledTime = Date.now()) {
-    const startAt = minuteStart(Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now());
+    const exactScheduledAt = Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now();
+    const startAt = minuteStart(exactScheduledAt);
     const minuteKey = String(startAt);
     const current = await this.state.storage.get(RUN_STORAGE_KEY);
     if (current && current.minuteKey === minuteKey) {
@@ -51,7 +52,10 @@ export class KuroMarketBotRunner {
 
     const run = {
       minuteKey,
-      scheduledAt: startAt,
+      // Preserve Cloudflare's exact per-minute Cron timestamp. Rounding this
+      // value to the minute boundary shortens the next interval by the cron's
+      // seconds offset and can trigger the BOT minimum-interval guard.
+      scheduledAt: exactScheduledAt,
       nextRoundIndex: 0,
       totalRounds: 1,
       inFlightRound: null
