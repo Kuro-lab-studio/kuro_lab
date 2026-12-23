@@ -23,7 +23,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
     config_version: 1, last_tick_ms: now, updated_at: new Date(now).toISOString()
   };
   const portfolio = {
-    id: 1, cash: 125000000, holdings_json: "{}", trade_count: 0,
+    id: 1, cash: 125000000, holdings_json: "{}", orders_json: "[]", trade_count: 0,
     last_trade_at: null, version: 1
   };
   const runtime = { cursor_bot_id: "", last_run_at: null, last_batch_id: null, version: 1 };
@@ -88,8 +88,9 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
         if (/UPDATE market_bot_portfolio SET/.test(sql)) {
           portfolio.cash = values[0];
           portfolio.holdings_json = values[1];
-          portfolio.trade_count += values[2];
-          portfolio.last_trade_at = values[3];
+          portfolio.orders_json = values[2];
+          portfolio.trade_count += Number(values[3] || 0);
+          if (Number(values[4] || 0) > 0) portfolio.last_trade_at = values[5];
           portfolio.version++;
           calls.portfolioUpdates++;
           return { meta: { changes: 1 } };
@@ -165,7 +166,8 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   const first = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
   );
-  assert.equal(first.executed, 1);
+  assert.equal(first.executed, 0);
+  assert.ok(first.marketMakerOrdersPlaced > 0);
   assert.equal(first.settings.strategyMode, "active");
   assert.equal(first.settings.level, 1000);
   assert.equal(first.settings.effectiveIntervalSeconds, 60);
@@ -193,17 +195,18 @@ test("scheduled market AI run uses one portfolio and records actual analyzed com
     { scheduledTime: fixture.now }
   );
   assert.equal(result.evaluated, 1);
-  assert.equal(result.executed, 1);
+  assert.equal(result.executed, 0);
+  assert.ok(result.marketMakerOrdersPlaced > 0);
   assert.equal("virtualPopulation" in result, false);
   assert.equal(result.portfolioWrites, 1);
-  assert.equal(fixture.calls.portfolioUpdates, 1);
-  assert.equal(fixture.trades.length, 1);
-  assert.equal(fixture.trades[0].bot_id, "kuro-market-aggregate");
+  assert.ok(fixture.calls.portfolioUpdates >= 1);
+  assert.equal(fixture.trades.length, 0);
+  assert.deepEqual(JSON.parse(fixture.portfolio.orders_json).map(order => order.side), ["buy"]);
   assert.equal(fixture.runtime.cursor_bot_id, "kuro-market-aggregate");
-  assert.equal(fixture.portfolio.trade_count, 1);
-  assert.ok(fixture.portfolio.cash < 125000000);
+  assert.equal(fixture.portfolio.trade_count, 0);
+  assert.equal(fixture.portfolio.cash, 125000000);
   const holdings = JSON.parse(fixture.portfolio.holdings_json);
-  assert.ok(holdings.KRTC.q > 0);
+  assert.equal(holdings.KRTC, undefined);
 
   const retry = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
@@ -211,7 +214,7 @@ test("scheduled market AI run uses one portfolio and records actual analyzed com
   );
   assert.equal(retry.reason, "duplicate_batch");
   assert.equal(fixture.calls.portfolioUpdates, 1);
-  assert.equal(fixture.trades.length, 1);
+  assert.equal(fixture.trades.length, 0);
 });
 
 test("market AI stop switch prevents automatic trades", async () => {
