@@ -808,7 +808,7 @@ test("selected stock order book refreshes through the shared public snapshot cac
   assert.match(source, /S\.orderBook=snapshot\.orderBook/);
   assert.match(source, /target\.innerHTML=mBoard\(company\)/);
   assert.match(source, /marketOrderBookRefreshBusy/);
-  assert.match(marketHtml, /setInterval\\(refreshMarketOrderBook,30000\\)/);
+  assert.match(marketHtml, /setInterval\(refreshMarketOrderBook,30000\)/);
   assert.match(marketHtml, /void refreshMarketOrderBook\(\)/);
   assert.match(marketHtml, /marketServerLastSyncAt>60000/);
   assert.match(marketHtml, /marketServerLastSyncAt=Date\.now\(\)/);
