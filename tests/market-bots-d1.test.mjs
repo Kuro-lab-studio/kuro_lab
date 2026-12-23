@@ -1,10 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   chooseAggregateSide,
   handleKuroMarketBotsRequest,
   handleKuroMarketScheduledBots
 } from "../market-bots-d1.js";
+
+const workerConfig = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+
+test("KURO MARKET high-activity scheduler has bounded CPU and subrequest headroom", () => {
+  assert.equal(workerConfig.limits?.cpu_ms, 5000);
+  assert.equal(workerConfig.limits?.subrequests, 10000);
+});
 
 function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = {} } = {}) {
   const now = Date.UTC(2026, 11, 17, 0, 0, 0);
