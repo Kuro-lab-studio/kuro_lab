@@ -140,7 +140,9 @@ export class KuroMarketBotRunner {
       });
     }
 
-    if (result && result.skipped !== true) await this.publishRealtimeEvent();
+    // A BOT round may commit order/portfolio changes before returning an error.
+    // Refresh the open market feed after every completed round attempt.
+    await this.publishRealtimeEvent();
 
     const current = await this.state.storage.get(RUN_STORAGE_KEY);
     if (!current || current.minuteKey !== run.minuteKey) return;
