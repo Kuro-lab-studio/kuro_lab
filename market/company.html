@@ -8,12 +8,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f3f5f8;--panel:#fff;--ink:#141a24;--sub:#667085;--line:#e1e5ec;--brand:#12374a;--gold:#b5862a;--up:#d4303f;--down:#1d6fd0;--hover:#f0f4fa;--ok:#1a8a5a;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1219;--panel:#151c26;--ink:#e8edf4;--sub:#8c98aa;--line:#26303f;--brand:#0c2a38;--gold:#d9a94a;--up:#ff6070;--down:#5aa2ff;--hover:#1b2432;--ok:#3cc68a;color-scheme:dark}}
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#141a24;--sub:#667085;--line:#e1e5ec;--brand:#12374a;--gold:#b5862a;--up:#d4303f;--down:#1d6fd0;--market-up:#159447;--market-down:#d9303f;--hover:#f0f4fa;--ok:#1a8a5a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1219;--panel:#151c26;--ink:#e8edf4;--sub:#8c98aa;--line:#26303f;--brand:#0c2a38;--gold:#d9a94a;--up:#ff6070;--down:#5aa2ff;--market-up:#35c978;--market-down:#ff6572;--hover:#1b2432;--ok:#3cc68a;color-scheme:dark}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "IBM Plex Sans JP",system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .num{font-family:"IBM Plex Mono",ui-monospace,monospace;font-weight:500}
-.up{color:var(--up)}.down{color:var(--down)}.ok{color:var(--ok)}
+.up{color:var(--market-up)}.down{color:var(--market-down)}.ok{color:var(--ok)}
 header{background:var(--brand);color:#fff}
 .bar{max-width:1180px;margin:0 auto;padding:0 16px;display:flex;align-items:center;gap:14px;height:54px}
 .logo{font-weight:700;font-size:18px;letter-spacing:.04em;white-space:nowrap}.logo b{color:var(--gold)}
@@ -292,7 +292,7 @@ function paintLanding(){const cv=$('lcv');if(!cv)return;const dpr=devicePixelRat
  const d=LS.d;
  cv.style.height=H+'px';cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
  const vis=Math.min(d.length,GR[lrg].vis),vs=d.slice(-vis),L=6,R=64,T=24,AX=18,PB=H-AX,step=(W-L-R)/vis;
- const css=getComputedStyle(document.documentElement),C=n=>css.getPropertyValue(n).trim(),UP=C('--up'),DN=C('--down'),LN=C('--line'),SB=C('--sub'),INK=C('--ink');
+ const css=getComputedStyle(document.documentElement),C=n=>css.getPropertyValue(n).trim(),UP=C('--market-up'),DN=C('--market-down'),LN=C('--line'),SB=C('--sub'),INK=C('--ink');
  let mn=Math.min(...vs.map(k=>k.c)),mx=Math.max(...vs.map(k=>k.c));const pad=(mx-mn||1)*.1;mn-=pad;mx+=pad;
  const y=p=>T+(1-(p-mn)/(mx-mn))*(PB-T),X=i=>L+(i+.5)*step;
  g.font='11px "IBM Plex Mono",ui-monospace,monospace';g.textBaseline='middle';g.lineWidth=1;g.strokeStyle=LN;g.fillStyle=SB;g.textAlign='left';
