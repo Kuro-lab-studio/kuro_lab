@@ -1,0 +1,145 @@
+import { handleKuroMarketScheduledBots } from "./market-bots-d1.js";
+
+const ROUND_INTERVAL_MS = 3000;
+const MAX_ROUNDS_PER_MINUTE = 20;
+const RUN_STORAGE_KEY = "market-bot-activity-run";
+
+function minuteStart(timestamp) {
+  return Math.floor(Number(timestamp) / 60000) * 60000;
+}
+
+function boundedRoundCount(value) {
+  return Math.max(1, Math.min(MAX_ROUNDS_PER_MINUTE, Math.floor(Number(value) || 1)));
+}
+
+export class KuroMarketBotRunner {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async start(scheduledTime = Date.now()) {
+    const startAt = minuteStart(Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now());
+    const minuteKey = String(startAt);
+    const current = await this.state.storage.get(RUN_STORAGE_KEY);
+    if (current && current.minuteKey === minuteKey) {
+      return {
+        started: false,
+        reason: "minute_already_scheduled",
+        batchId: "market-bots-" + Math.floor(startAt / 60000),
+        nextRoundIndex: Number(current.nextRoundIndex) || 0
+      };
+    }
+
+    const run = {
+      minuteKey,
+      scheduledAt: startAt,
+      nextRoundIndex: 0,
+      totalRounds: 1,
+      inFlightRound: null
+    };
+    await this.state.storage.put(RUN_STORAGE_KEY, run);
+    await this.state.storage.setAlarm(Date.now() + 50);
+    return {
+      started: true,
+      reason: "activity_rounds_scheduled",
+      batchId: "market-bots-" + Math.floor(startAt / 60000),
+      intervalMs: ROUND_INTERVAL_MS,
+      maximumRounds: MAX_ROUNDS_PER_MINUTE
+    };
+  }
+
+  async alarm() {
+    let run = await this.state.storage.get(RUN_STORAGE_KEY);
+    if (!run || !run.minuteKey) return;
+
+    const now = Date.now();
+    if (now >= Number(run.scheduledAt) + 60000) {
+      await this.state.storage.delete(RUN_STORAGE_KEY);
+      return;
+    }
+
+    // If a previous alarm was interrupted after claiming a round, skip that
+    // uncertain round rather than risk submitting the same strategy twice.
+    if (run.inFlightRound !== null && run.inFlightRound !== undefined) {
+      console.warn("[KURO MARKET BOT RUNNER] skipped an interrupted round", {
+        batchId: "market-bots-" + Math.floor(Number(run.scheduledAt) / 60000),
+        roundIndex: run.inFlightRound
+      });
+      run = { ...run, inFlightRound: null };
+      await this.state.storage.put(RUN_STORAGE_KEY, run);
+    }
+
+    const roundIndex = Math.max(0, Math.floor(Number(run.nextRoundIndex) || 0));
+    const totalRounds = boundedRoundCount(run.totalRounds);
+    if (roundIndex >= totalRounds || roundIndex >= MAX_ROUNDS_PER_MINUTE) {
+      await this.state.storage.delete(RUN_STORAGE_KEY);
+      return;
+    }
+
+    const claimed = {
+      ...run,
+      nextRoundIndex: roundIndex + 1,
+      inFlightRound: roundIndex
+    };
+    await this.state.storage.put(RUN_STORAGE_KEY, claimed);
+
+    let result;
+    try {
+      result = await handleKuroMarketScheduledBots(this.env, {
+        scheduledTime: Number(run.scheduledAt) + roundIndex * ROUND_INTERVAL_MS,
+        roundIndex
+      });
+    } catch (error) {
+      result = {
+        skipped: true,
+        reason: "runner_error",
+        error: String(error?.message || error).slice(0, 180)
+      };
+      console.error("[KURO MARKET BOT RUNNER] round failed", {
+        roundIndex,
+        error: result.error
+      });
+    }
+
+    const current = await this.state.storage.get(RUN_STORAGE_KEY);
+    if (!current || current.minuteKey !== run.minuteKey) return;
+
+    if (roundIndex === 0) {
+      if (result?.skipped) {
+        console.info("[KURO MARKET BOT RUNNER] minute stopped before first round", {
+          reason: result.reason || "skipped"
+        });
+        await this.state.storage.delete(RUN_STORAGE_KEY);
+        return;
+      }
+      current.totalRounds = boundedRoundCount(result?.microRoundsTarget);
+    } else if (result?.skipped && [
+      "market_bots_disabled",
+      "market_halted",
+      "outside_trading_window",
+      "market_database_unavailable",
+      "market_bot_schema_not_ready",
+      "market_bot_runtime_not_ready",
+      "market_bot_portfolios_not_ready",
+      "micro_round_batch_mismatch",
+      "micro_round_limit"
+    ].includes(String(result.reason || ""))) {
+      await this.state.storage.delete(RUN_STORAGE_KEY);
+      return;
+    }
+
+    current.inFlightRound = null;
+    await this.state.storage.put(RUN_STORAGE_KEY, current);
+
+    const nextRoundIndex = roundIndex + 1;
+    if (nextRoundIndex >= boundedRoundCount(current.totalRounds) ||
+        Date.now() >= Number(run.scheduledAt) + 60000) {
+      await this.state.storage.delete(RUN_STORAGE_KEY);
+      return;
+    }
+
+    const targetTime = Number(run.scheduledAt) + nextRoundIndex * ROUND_INTERVAL_MS;
+    await this.state.storage.setAlarm(Math.max(Date.now() + 1000, targetTime));
+  }
+}
