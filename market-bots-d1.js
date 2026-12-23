@@ -754,9 +754,9 @@ export function splitAggregateTraderOrders(orders, sliceTarget = 1, maxTotalSlic
 async function seedMarketMakerInventory(db, state, companies, makerAccount, settings, maxSymbols, timestamp) {
   const seeds = [];
   const diagnostics = { attempted: 0, seeded: 0, skipped: {}, symbols: [] };
-  const noteSkip = (symbol, reason) => {
+  const noteSkip = (symbol, reason, details = {}) => {
     diagnostics.skipped[reason] = (diagnostics.skipped[reason] || 0) + 1;
-    diagnostics.symbols.push({ symbol, status: reason });
+    diagnostics.symbols.push({ symbol, status: reason, ...details });
   };
   const safeMaxSymbols = Math.max(1, Math.min(30, Math.floor(Number(maxSymbols) || 30)));
   const activity = Math.max(1, Math.min(1000, Number(settings.activity_percent) || 100)) / 100;
@@ -766,10 +766,7 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     const symbol = String(company?.s || "").trim().toUpperCase();
     if (!symbol) continue;
     diagnostics.attempted++;
-    if (Math.max(0, Math.floor(Number(makerAccount.hold?.[symbol]?.q) || 0)) > 0) {
-      noteSkip(symbol, "maker_already_holds");
-      continue;
-    }
+    const currentShares = Math.max(0, Math.floor(Number(makerAccount.hold?.[symbol]?.q) || 0));
     const quote = resolveAggregateQuote(company, state);
     if (!quote || !(Number(quote.price) > 0)) {
       noteSkip(symbol, "quote_unavailable");
@@ -801,15 +798,32 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     } else {
       available = Math.max(0, Math.floor(Number(company.sh) || 0) - totalHeld);
     }
-    if (!(available > 0)) {
-      noteSkip(symbol, "no_backed_shares_available");
+    const target = aggregateTargetQuantity(company, price, settings);
+    const topUpTarget = Math.max(0, target - currentShares);
+    if (!(topUpTarget > 0)) {
+      noteSkip(symbol, "maker_inventory_at_target", {
+        currentShares, targetShares: target, availableShares: available
+      });
       continue;
     }
-    const target = aggregateTargetQuantity(company, price, settings);
-    const cashLimit = Math.floor(Math.min(budget, Math.max(0, makerAccount.cash)) / (price * 1.001));
-    const seedQuantity = Math.min(available, Math.max(0, target), cashLimit);
+    if (!(available > 0)) {
+      noteSkip(symbol, "no_backed_shares_available", {
+        currentShares, targetShares: target, availableShares: 0
+      });
+      continue;
+    }
+    // Spread the seeding budget across the configured symbol universe.
+    // Positions already held are topped up only to the target, never duplicated.
+    const perSymbolCashBudget = Math.min(
+      budget / safeMaxSymbols, Math.max(0, makerAccount.cash) / safeMaxSymbols
+    );
+    const cashLimit = Math.floor(perSymbolCashBudget / (price * 1.001));
+    const seedQuantity = Math.min(available, topUpTarget, cashLimit);
     if (!(seedQuantity > 0)) {
-      noteSkip(symbol, makerAccount.cash < price * 1.001 ? "maker_cash_or_order_budget" : "target_quantity_zero");
+      noteSkip(symbol, makerAccount.cash < price * 1.001 ? "maker_cash_or_order_budget" : "target_quantity_zero", {
+        currentShares, targetShares: target, availableShares: available,
+        perSymbolCashBudget
+      });
       continue;
     }
     const notional = Math.round(seedQuantity * price * 100) / 100;
@@ -855,7 +869,12 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
       notional, fee, tradeType: "inventory_seed"
     });
     diagnostics.seeded++;
-    diagnostics.symbols.push({ symbol, status: "seeded", quantity: seedQuantity, price, notional });
+    diagnostics.symbols.push({
+      symbol, status: currentShares > 0 ? "topped_up" : "seeded",
+      previousShares: currentShares, targetShares: target,
+      quantity: seedQuantity, totalShares: currentShares + seedQuantity,
+      availableShares: available, price, notional
+    });
   }
   Object.defineProperty(seeds, "diagnostics", { value: diagnostics, enumerable: false });
   return seeds;
