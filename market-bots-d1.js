@@ -408,9 +408,11 @@ function aggregateTargetQuantity(company,price,settings={}){
   if(!(price>0))return 0;
   const activity=Math.max(1,Math.min(1000,Number(settings.activity_percent)||100))/100;
   const budget=Math.max(1000,Number(settings.max_order_value_kco)||625000)*activity;
-  // Target 0.25% of issued shares at 100% activity, scaling to 2.5% at 1000%.
-  // Actual orders remain capped by available BOT cash, holdings and market inventory.
-  const shares=Math.max(1,Math.floor(Math.max(0,Number(company.sh)||0)*.0025*activity));
+  // Normal mode targets 0.25% per 100% activity. Explicit max-activity mode
+  // doubles that to 0.5% per 100%, reaching 5% at 1000%, still capped by
+  // real BOT cash, holdings and unowned market inventory.
+  const shareRatio=settings.max_activity_mode?.005:.0025;
+  const shares=Math.max(1,Math.floor(Math.max(0,Number(company.sh)||0)*shareRatio*activity));
   return Math.max(0,Math.min(shares,Math.floor(budget/price)));
 }
 function aggregateBuyQuantity(company,price,cash,settings={}){
@@ -638,6 +640,27 @@ function buildAggregateTraderOrderPlan(
         row.status = canCrossMakerBid ? "maker_bid_candidate" : "resting_sell_no_maker_bid";
       } else {
         row.status = held > 0 ? "sell_blocked_order_cap" : "sell_blocked_no_inventory";
+      }
+      // At maximum activity, also take the maker's backed ask when the trader
+      // has cash. This creates a genuine two-sided BOT-to-BOT market on symbols
+      // where both portfolios have inventory, without minting shares or cash.
+      if (fullThrottle && makerAsk && makerAsk.lp <= price * 1.02) {
+        const buyLimitPrice = makerAsk.lp;
+        const buyQuantity = Math.min(
+          aggregateBuyQuantity(company,buyLimitPrice,remainingCash,settings),
+          makerAsk.q
+        );
+        if (buyQuantity > 0) {
+          orders.push({
+            id: "market-bot-trader-" + symbol + "-liquidity-buy-" + createdAtMs,
+            sym: symbol, side: "buy", q: buyQuantity, lp: buyLimitPrice,
+            createdAtMs: createdAtMs + 1, marketBot: "kuro-market-trader",
+            strategySignal: "liquidity-buy", counterpartyBotId: "kuro-market-maker"
+          });
+          remainingCash = Math.max(0,remainingCash-buyQuantity*buyLimitPrice*1.001);
+          row.liquidityBuyQuantity = buyQuantity;
+          row.liquidityBuyPrice = buyLimitPrice;
+        }
       }
     }
     diagnostics.push(row);
@@ -1109,7 +1132,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     // by up to twenty independent child orders, not twenty database/matcher cycles.
     const tradeSlicesPerOrder=fullThrottle?microRoundsTarget:1;
     const matchingPassesPerMinute=1;
-    const roundStrategySettings={...strategySettings,activity_percent:activityPercent};
+    const roundStrategySettings={...strategySettings,activity_percent:activityPercent,max_activity_mode:fullThrottle};
     const microRoundDelayMs=0;
     const priorTradeRows=await marketGetAll(db.prepare(
       "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"

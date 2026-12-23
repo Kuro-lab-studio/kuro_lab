@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  buildAggregateTraderOrders,
   chooseAggregateSide,
   handleKuroMarketBotsRequest,
   handleKuroMarketScheduledBots
@@ -213,6 +214,25 @@ test("strategy modes apply their own level to entry and exit decisions", () => {
   const positiveNews = { newsArticles: [{ status: "published", factIds: ["quote-KRTC"], title: "KRTC 業績好調", summary: "成長を発表" }] };
   assert.equal(chooseAggregateSide({ s: "KRTC", p: 100, o: 100 }, positiveNews, {}, 50, "news"), "buy");
  });
+
+test("maximum activity trader takes both backed maker sides when holdings and cash allow", () => {
+  const company = { s: "KRTC", p: 100, o: 100, sh: 1000 };
+  const counterpartyOrders = [
+    { sym: "KRTC", side: "buy", q: 50, lp: 100 },
+    { sym: "KRTC", side: "sell", q: 50, lp: 100 }
+  ];
+  const orders = buildAggregateTraderOrders(
+    [company],
+    { newsArticles: [] },
+    { cash: 1000000, hold: { KRTC: { q: 10, a: 100 } } },
+    { activity_percent: 1000, max_order_value_kco: 625000, max_activity_mode: true },
+    "active", 1000, 30, 1234, counterpartyOrders, 1000, true
+  );
+  assert.ok(orders.some(order => order.sym === "KRTC" && order.side === "sell"));
+  assert.ok(orders.some(order => order.sym === "KRTC" && order.side === "buy"));
+  assert.ok(orders.find(order => order.sym === "KRTC" && order.side === "buy").q > 0);
+  assert.ok(orders.find(order => order.sym === "KRTC" && order.side === "sell").q > 0);
+});
 
 test("active strategy uses its own level to keep quiet-market cadence active", async () => {
   const quietCompany = {
