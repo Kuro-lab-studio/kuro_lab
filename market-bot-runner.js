@@ -18,6 +18,24 @@ export class KuroMarketBotRunner {
     this.env = env;
   }
 
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method !== "POST" || url.pathname !== "/start") {
+      return new Response("Not found", { status: 404 });
+    }
+    let body;
+    try {
+      body = await request.json();
+    } catch (_) {
+      return Response.json({ error: "invalid_json" }, { status: 400 });
+    }
+    const scheduledTime = Number(body?.scheduledTime);
+    if (!Number.isFinite(scheduledTime) || scheduledTime <= 0) {
+      return Response.json({ error: "scheduled_time_required" }, { status: 400 });
+    }
+    return Response.json(await this.start(scheduledTime));
+  }
+
   async start(scheduledTime = Date.now()) {
     const startAt = minuteStart(Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now());
     const minuteKey = String(startAt);
