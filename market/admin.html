@@ -757,7 +757,7 @@ bots(){
   '<div class="grid g4">'+k('市場AIエンジン',settings.enabled?'稼働中':'停止中','独立したBOT 2体で共同運転')+
   k('設定上の取引頻度','最短 '+f(settings.minIntervalMinutes||5,0)+' 分','実際の間隔は市場状況・実行モードで変動')+
   k('BOT運転資金合計',f(summary.totalCash||0,0)+' KCO','A・Bそれぞれ独立口座')+
-  k('約定件数',f(summary.tradeCount||0,0),'BOT間 '+f(summary.botToBotTradeCount||0,0)+' ／ BOT・利用者間 '+f(summary.botToUserTradeCount||0,0)+'</div>'+
+  k('約定件数',f(summary.tradeCount||0,0),'BOT間 '+f(summary.botToBotTradeCount||0,0)+' ／ BOT・利用者間 '+f(summary.botToUserTradeCount||0,0))+'</div>'+
   '<div class="grid g2 mt">'+(botCards||'<div class="card body">BOT口座情報を読み込めません。</div>')+'</div>'+
   '<div class="card mt"><h2>2体の市場BOT設定</h2><div class="body">'+
   '<p class="note">BOT Aは保有株・資金の範囲で買い注文と売り注文を提示します。BOT Bは価格変動・保有損益・ニュースを判断して方向性注文を出します。両者は独立した資金・保有株を持ち、同じ注文板・約定エンジンを利用します。BOT間取引は利用者との取引と区別して記録します。</p>'+
