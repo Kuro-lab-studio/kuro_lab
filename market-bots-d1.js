@@ -223,16 +223,20 @@ async function ensureAggregateBotPortfolio(db) {
     const makerTrades = Math.floor(oldTradeCount / 2);
     const traderTrades = oldTradeCount - makerTrades;
     const now = new Date().toISOString();
-    await db.batch(MARKET_BOT_DEFINITIONS.map((bot, index) => db.prepare(
-      "INSERT OR IGNORE INTO market_bot_portfolios(bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at) " +
-      "VALUES(?,?,?,?,?,'[]',?,?,1,?)"
-    ).bind(
-      bot.botId, bot.botName, bot.role, index === 0 ? makerCash : traderCash,
-      JSON.stringify(index === 0 ? makerHoldings : traderHoldings),
-      index === 0 ? makerTrades : traderTrades,
-      legacyPortfolio?.last_trade_at || null, now
-    )));
-    // Old open orders are intentionally canceled; their reserved balances become available again.
+    await db.batch([
+      ...MARKET_BOT_DEFINITIONS.map((bot, index) => db.prepare(
+        "INSERT OR IGNORE INTO market_bot_portfolios(bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at) " +
+        "VALUES(?,?,?,?,?,'[]',?,?,1,?)"
+      ).bind(
+        bot.botId, bot.botName, bot.role, index === 0 ? makerCash : traderCash,
+        JSON.stringify(index === 0 ? makerHoldings : traderHoldings),
+        index === 0 ? makerTrades : traderTrades,
+        legacyPortfolio?.last_trade_at || null, now
+      )),
+      db.prepare("UPDATE market_bot_portfolio SET cash=0,holdings_json='{}',orders_json='[]',trade_count=0,version=version+1,updated_at=? WHERE id=1").bind(now)
+    ]);
+    // The old singleton is cleared after the two independent accounts are seeded,
+    // preventing a duplicate shadow balance. Old pending orders are intentionally canceled.
   } else {
     const rows = await marketGetAll(db.prepare(
       "SELECT bot_id FROM market_bot_portfolios"
