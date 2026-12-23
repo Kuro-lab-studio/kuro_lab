@@ -940,6 +940,26 @@ test("signed-in market state creates and returns a per-user wallet", async () =>
   });
 });
 
+test("account-only market bootstrap avoids public state, FX refresh, order matching and order-book scans", async () => {
+  await withAuthFetch(async () => {
+    const db = fakeDb();
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/state?account=1"),
+      { KURO_BACKEND_DB: db }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.userId, USER_ID);
+    assert.equal(result.account.cash, 10000);
+    const statements = db.calls.map(call => String(call.sql || "")).join("\n");
+    assert.doesNotMatch(statements, /FROM market_shared_state/);
+    assert.doesNotMatch(statements, /market_ai_companies/);
+    assert.doesNotMatch(statements, /market_bot_portfolios/);
+    assert.doesNotMatch(statements, /market_bot_trades/);
+    assert.doesNotMatch(statements, /market_user_accounts[^\n]*orders_json/);
+  });
+});
+
 test("legacy empty zero-cash accounts receive starting KCO despite version and timestamp drift", async () => {
   await withAuthFetch(async () => {
     const createdAt = "2026-12-01T00:00:00.000Z";
