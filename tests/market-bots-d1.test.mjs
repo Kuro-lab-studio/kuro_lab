@@ -228,6 +228,8 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   assert.equal(first.settings.strategyMode, "active");
   assert.equal(first.settings.level, 1000);
   assert.equal(first.settings.effectiveIntervalSeconds, 60);
+  assert.equal(first.executed,1,"BOT B should buy against BOT A's backed midpoint ask");
+  assert.equal(first.diagnostics.botToBotMatches,1);
   const nextMinute = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
   );
@@ -269,13 +271,13 @@ test("scheduled market AI initializes two independent portfolios and sends both 
   assert.ok(JSON.parse(trader.orders_json).some(order=>order.side==="buy"));
   assert.equal(fixture.portfolio.cash,0,"the legacy singleton is cleared after splitting assets");
 
+  const savedTradeCount=fixture.trades.length;
   const retry = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
     { scheduledTime: fixture.now }
   );
   assert.equal(retry.reason, "duplicate_batch");
-  assert.ok(fixture.portfolios.length>=0);
-  assert.equal(fixture.trades.length, 0);
+  assert.equal(fixture.trades.length,savedTradeCount,"duplicate batches cannot create additional BOT trades");
 });
 
 test("market AI stop switch prevents automatic trades", async () => {
