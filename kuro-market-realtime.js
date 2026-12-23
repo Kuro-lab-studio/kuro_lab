@@ -1,6 +1,8 @@
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 
 const MARKET_ORIGINS = new Set(["https://kurolab.cc.cd", "https://kurolab.games"]);
+const PUBLISH_PATH = "/publish";
+const EVENT_DEBOUNCE_MS = 120;
 
 function marketPayload(row, now, lastPublishedAt) {
   let state = {};
@@ -31,47 +33,72 @@ export class KuroMarketRealtime {
 
   async fetch(request) {
     const url = new URL(request.url);
+
+    // This route is invoked only through the Worker-owned Durable Object binding.
+    // It accepts a lightweight event signal and never reads Turso in the request.
+    if (url.pathname === PUBLISH_PATH) {
+      if (request.method !== "POST" || request.headers.get("X-Kuro-Market-Event") !== "worker-internal") {
+        return Response.json({ error: "not_found" }, { status: 404 });
+      }
+      const sockets = this.state.getWebSockets();
+      if (!sockets.length) return Response.json({ ok: true, skipped: "no_connected_clients" });
+      const alarm = await this.state.storage.getAlarm();
+      if (alarm === null) await this.state.storage.setAlarm(Date.now() + EVENT_DEBOUNCE_MS);
+      return Response.json({ ok: true, queued: true });
+    }
+
     const origin = request.headers.get("Origin") || "";
     if (!MARKET_ORIGINS.has(origin)) return new Response("Origin not allowed", { status: 403 });
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return Response.json({ ok: true, service: "kuro-market-realtime" });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return Response.json({ ok: true, service: "kuro-market-realtime", mode: "event-driven" });
+    }
+
     const db = await getKuroMarketDb(this.env);
     if (!db) return Response.json({ error: "market_database_unavailable" }, { status: 503 });
-    const existingSockets = this.state.getWebSockets().length;
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
     this.state.acceptWebSocket(server);
     try {
       const connectedAt = Date.now();
+      let lastPublishedAt = Number(await this.state.storage.get("lastPublishedAt")) || 0;
+      if (!lastPublishedAt && this.state.getWebSockets().length === 1) {
+        lastPublishedAt = connectedAt;
+        await this.state.storage.put("lastPublishedAt", lastPublishedAt);
+      }
       const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
-      server.send(JSON.stringify(marketPayload(row, connectedAt, connectedAt)));
-      const lastPublishedAt = await this.state.storage.get("lastPublishedAt");
-      if (existingSockets === 0 || lastPublishedAt == null) await this.state.storage.put("lastPublishedAt", connectedAt);
+      server.send(JSON.stringify(marketPayload(row, connectedAt, lastPublishedAt || connectedAt)));
     } catch (error) {
       server.close(1011, "market snapshot unavailable");
       return Response.json({ error: "market_snapshot_unavailable" }, { status: 503 });
     }
-    const alarm = await this.state.storage.getAlarm();
-    if (alarm === null) await this.state.storage.setAlarm(Date.now() + 1000);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async alarm() {
+    // Alarms are scheduled only by market-change events. There is deliberately
+    // no self-rescheduling timer or periodic Turso read while sockets are open.
     const sockets = this.state.getWebSockets();
     if (!sockets.length) return;
+    const now = Date.now();
     try {
-      const now = Date.now();
       const db = await getKuroMarketDb(this.env);
       if (!db) throw new Error("market database unavailable");
       const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
       const lastPublishedAt = Number(await this.state.storage.get("lastPublishedAt")) || 0;
       const payload = marketPayload(row, now, lastPublishedAt);
       const encoded = JSON.stringify(payload);
-      for (const socket of sockets) { try { socket.send(encoded); } catch (_) { try { socket.close(1011, "send failed"); } catch (_) {} } }
-      await this.state.storage.put("lastPublishedAt", now);
+      let delivered = 0;
+      for (const socket of sockets) {
+        try { socket.send(encoded); delivered++; }
+        catch (_) { try { socket.close(1011, "send failed"); } catch (_) {} }
+      }
+      if (delivered) await this.state.storage.put("lastPublishedAt", now);
     } catch (error) {
-      console.error("KURO MARKET realtime snapshot failed", error?.message || error);
+      console.error("KURO MARKET realtime event publish failed", error?.message || error);
+      // Cloudflare retries failed Durable Object alarms; never create a timer
+      // loop here. A later market event can also request another publish.
+      throw error;
     }
-    if (this.state.getWebSockets().length) await this.state.storage.setAlarm(Date.now() + 1000);
   }
 
   webSocketMessage(socket, message) {
