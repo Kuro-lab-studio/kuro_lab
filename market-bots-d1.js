@@ -629,10 +629,13 @@ async function readBotAdmin(db){
     db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,updated_at FROM market_bot_settings WHERE id=1").first(),
     marketGetAll(db.prepare("SELECT bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version FROM market_bot_portfolios ORDER BY bot_id")),
     db.prepare(
-      "SELECT COUNT(DISTINCT CASE WHEN trade_type='bot_to_bot' AND match_id<>'' THEN match_id ELSE id END) AS trade_count,"+
-      "COALESCE(SUM(CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 ELSE quantity END),0) AS volume,"+
-      "COALESCE(SUM(CASE WHEN trade_type='bot_to_bot' THEN notional*0.5 ELSE notional END),0) AS notional,"+
-      "COUNT(DISTINCT CASE WHEN trade_type='bot_to_bot' AND match_id<>'' THEN match_id END) AS bot_to_bot_count "+
+      "SELECT COUNT(DISTINCT CASE WHEN trade_type='bot_to_bot' AND match_id<>'' THEN match_id " +
+      "WHEN trade_type='bot_user' THEN id ELSE NULL END) AS trade_count,"+
+      "COALESCE(SUM(CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 WHEN trade_type='bot_user' THEN quantity ELSE 0 END),0) AS volume,"+
+      "COALESCE(SUM(CASE WHEN trade_type='bot_to_bot' THEN notional*0.5 WHEN trade_type='bot_user' THEN notional ELSE 0 END),0) AS notional,"+
+      "COUNT(DISTINCT CASE WHEN trade_type='bot_to_bot' AND match_id<>'' THEN match_id END) AS bot_to_bot_count,"+
+      "COUNT(DISTINCT CASE WHEN trade_type='bot_user' THEN id END) AS bot_user_count,"+
+      "COUNT(CASE WHEN trade_type='inventory_seed' THEN 1 END) AS inventory_seed_count "+
       "FROM market_bot_trades"
     ).first(),
     marketGetAll(db.prepare(
@@ -687,7 +690,8 @@ async function readBotAdmin(db){
       notional:Number(tradeTotals?.notional)||0,
       portfolioTradeCount:totalPortfolioTrades,
       botToBotTradeCount:Number(tradeTotals?.bot_to_bot_count)||0,
-      botToUserTradeCount:Math.max(0,(Number(tradeTotals?.trade_count)||0)-(Number(tradeTotals?.bot_to_bot_count)||0))
+      botToUserTradeCount:Number(tradeTotals?.bot_user_count)||0,
+      inventorySeedTradeCount:Number(tradeTotals?.inventory_seed_count)||0
     },
     runtime:{lastRunAt:runtime?.last_run_at||null,lastBatchId:runtime?.last_batch_id||null},
     batches,trades
