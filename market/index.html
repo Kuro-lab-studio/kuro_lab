@@ -1201,7 +1201,7 @@ const fxQuote=x=>{const c=ccy(x.k);return`<div class="est" style="margin:0"><spa
  <div class="est"><span>${c}を売る（KCOを買う）</span><span class="num down" style="font-size:18px">${f(askA(x),fd(x))}</span></div>
  <div class="est"><span>スプレッド</span><span class="num">${f(SPR*100,2)}%</span></div>`};
 function fxStats(x){const c=ccy(x.k),d=fd(x),w=fxCandles(x.k,'1か月').slice(-260),hi=w.length?f(Math.max(...w.map(k=>k.h)),d):'-',lo=w.length?f(Math.min(...w.map(k=>k.l)),d):'-';
- const it=[['前日終値',f(x.o,d)],['直近1年の高値',hi],['直近1年の安値',lo],['連動先',`1 KCO = ${f(S.peg.n,4)} ${S.peg.c}`],['1 KCO',f(x.v,d)+' '+c],['1 '+c,f(1/x.v,5)+' KCO'],['スプレッド',f(SPR*100,2)+' %'],['レート日付',RT.date||'-']];
+ const it=[['前日終値',f(x.o,d)],['直近1年の高値',hi],['直近1年の安値',lo],['連動先',`1 KCO = ${f(S.peg.n,4)} ${S.peg.c}`],['1 KCO',f(x.v,d)+' '+c],['1 '+c,f(1/x.v,5)+' KCO'],['スプレッド',f(SPR*100,2)+' %'],['レート日付',RT.date||S.fxSourceDate||'-']];
  return it.map(([a,b])=>`<div><small>${a}</small><span class="num">${b}</span></div>`).join('')}
 const fxHold=x=>{const c=ccy(x.k),w=S.wal[c];return`<span>保有 ${c}</span><span class="num">${w?f(w.q)+' ／ 平均 '+f(w.q/w.c,fd(x)):'なし'}</span>`};
 const fxhead='<thead><tr><th>通貨ペア</th><th>外貨を買う</th><th>外貨を売る</th><th>前日比</th><th>推移</th></tr></thead>';
@@ -1229,7 +1229,7 @@ fxpos(){const rows=Object.entries(S.wal).map(([c,w])=>{const x=S.fx.find(y=>y.k=
  return`<div class="card"><h2>保有通貨一覧<span class="num">評価額 ${f(fxv())} KCO ／ 現金 ${f(S.cash)} KCO</span></h2><div class="scroll"><table><thead><tr><th>通貨</th><th>保有数量</th><th>平均レート</th><th>現在レート</th><th>評価額 (KCO)</th><th>評価損益</th></tr></thead><tbody>${table(rows,'保有している通貨はありません。「取引」からKCOで買えます。')}</tbody></table></div></div>`},
 fxhist(){const rows=S.fxh.map(h=>{const x=S.fx.find(y=>y.k===h.k),d=x?fd(x):4;return`<tr><td>${h.t}</td><td class="${h.side==='buy'?'buy':'sell'}" style="text-align:left">${h.side==='buy'?'買い':'売り'}</td><td style="text-align:left">${h.k}</td><td class="num">${f(h.u)}</td><td class="num">${f(h.r,d)}</td><td class="num">${f(h.kc)}</td><td class="num ${h.pl==null?'':cls(h.pl)}">${h.pl==null?'-':sg(h.pl)}</td></tr>`}).join('');
  return`<div class="card"><h2>為替の取引履歴</h2><div class="scroll"><table><thead><tr><th>日時</th><th style="text-align:left">売買</th><th style="text-align:left">通貨ペア</th><th>数量（外貨）</th><th>約定レート</th><th>KCO金額</th><th>実現損益</th></tr></thead><tbody>${table(rows,'まだ為替の取引がありません。')}</tbody></table></div></div>`}});
-function setMode(m){mode=m;tab=m==='fx'?'fxmkt':'home';if(m==='stock')marketScreen='overview';$('sq').placeholder=m==='fx'?'通貨ペア・通貨名で検索（例：JPY、ドル）':'銘柄名・コード・業種で検索';$('sq').value='';$('sr').hidden=true;render();scrollTo(0,0)}
+function setMode(m){mode=m;tab=m==='fx'?'fxmkt':'home';if(m==='stock')marketScreen='overview';$('sq').placeholder=m==='fx'?'通貨ペア・通貨名で検索（例：JPY、ドル）':'銘柄名・コード・業種で検索';$('sq').value='';$('sr').hidden=true;render();scrollTo(0,0);if(m==='fx')void fxLoad()}
 function pickFx(k){fsel=k;delete CS.fc;$('sq').value='';$('sr').hidden=true;setTab('fxtrade')}
 function setFr(r){fr=r;delete CS.fc;render()}
 function fest(){const x=fxx(),u=+$('f_u').value||0;if($('f_est'))$('f_est').textContent='買う −'+f(u/bidA(x))+' ／ 売る +'+f(u/askA(x))}
@@ -1247,17 +1247,40 @@ function fxUpd(){const x=fxx();$('fp').innerHTML=fxHead(x);$('fq').innerHTML=fxQ
 /* ===== 為替API：Frankfurter（ECBの日次基準レート・キー不要・CORS対応） =====
    KCOは S.peg（連動先通貨 c と比率 n）に連動：KCO/X = n × (X/c)。 */
 const FX_API='https://api.frankfurter.dev/v1',FX_CCYS=['USD','EUR','JPY','GBP','AUD','CAD','CHF','CNY','KRW'];
-let RT=(()=>{try{const j=JSON.parse(sessionStorage.getItem('kuro_market_fx'));if(j&&j.R){j.state='loading';return j}}catch(e){}return{R:{},R0:{},date:null,H:[],state:'loading'}})();
+let RT=(()=>{try{const j=JSON.parse(sessionStorage.getItem('kuro_market_fx'));if(j&&Array.isArray(j.H)){return{R:{},R0:{},date:null,H:[],cachedAt:0,...j,state:'cached'}}}catch(e){}return{R:{},R0:{},date:null,H:[],cachedAt:0,state:'loading'}})();
+let fxHistoryLoadPromise=null;
 function rebuildFx(){}
 function fxStatus(){return 'KURO MARKET共通レート（サーバー管理）'}
-async function fxLoad(){try{
- const syms=FX_CCYS.filter(c=>c!=='USD').join(','),start=new Date(Date.now()-760*864e5).toISOString().slice(0,10);
- const [a,b]=await Promise.all([fetch(`${FX_API}/latest?base=USD&symbols=${syms}`).then(r=>{if(!r.ok)throw 0;return r.json()}),fetch(`${FX_API}/${start}..?base=USD&symbols=${syms}`).then(r=>{if(!r.ok)throw 0;return r.json()})]);
- const H=Object.keys(b.rates).sort().map(d=>({d,R:{USD:1,...b.rates[d]}})),prev=H.filter(h=>h.d<a.date).pop();
- RT={R:{USD:1,...a.rates},R0:prev?prev.R:{USD:1,...a.rates},date:a.date,H,state:'live'};
- try{sessionStorage.setItem('kuro_market_fx',JSON.stringify({R:RT.R,R0:RT.R0,date:RT.date,H:RT.H}))}catch(e){}
-}catch(e){RT.state='fail'}
- rebuildFx();buildTape();delete CS.fc;if(mode==='fx')render();else refresh()}
+async function fxLoad(){
+ const cacheFresh=Array.isArray(RT.H)&&RT.H.length>=3&&Boolean(RT.date)&&
+  Number(RT.cachedAt)>0&&Date.now()-Number(RT.cachedAt)<6*60*60*1000;
+ if(cacheFresh)return;
+ if(fxHistoryLoadPromise)return fxHistoryLoadPromise;
+ fxHistoryLoadPromise=(async()=>{
+  try{
+   const start=new Date(Date.now()-760*864e5).toISOString().slice(0,10);
+   const response=await fetch(`${FX_API}/${start}..?base=USD&symbols=${FX_CCYS.filter(c=>c!=='USD').join(',')}`,{
+    headers:{Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(10000)
+   });
+   if(!response.ok)throw new Error('FX history provider returned '+response.status);
+   const payload=await response.json(),ratesByDate=payload?.rates&&typeof payload.rates==='object'?payload.rates:{};
+   const H=Object.keys(ratesByDate).filter(date=>/^\\d{4}-\\d{2}-\\d{2}$/.test(date)).sort().map(date=>{
+    const rates=ratesByDate[date]&&typeof ratesByDate[date]==='object'?ratesByDate[date]:{};
+    return{d:date,R:{USD:1,...rates}};
+   }).filter(row=>FX_CCYS.some(currency=>Number.isFinite(Number(row.R[currency]))&&Number(row.R[currency])>0));
+   if(H.length<2)throw new Error('FX history provider returned insufficient data');
+   const latest=H[H.length-1],previous=H[H.length-2];
+   RT={R:latest.R,R0:previous.R,date:latest.d,H,state:'live',cachedAt:Date.now()};
+   try{sessionStorage.setItem('kuro_market_fx',JSON.stringify(RT))}catch(_){}
+  }catch(error){
+   RT={...RT,state:'fail'};
+   console.warn('[KURO MARKET FX history]',String(error?.message||error).slice(0,160));
+  }
+  rebuildFx();buildTape();delete CS.fc;
+  if(mode==='fx')render();else refresh();
+ })();
+ try{return await fxHistoryLoadPromise}finally{fxHistoryLoadPromise=null}
+}
 function fxCandles(k,r){if(r==='1秒')return (realtime.fx[k]||[]).map(bar=>({...bar}));const c=ccy(k),P=S.peg,H=RT.H;if(H.length<3)return[];
  const val=h=>P.n*h.R[c]/h.R[P.c];
  let d=H.map((h,i)=>{const cl=val(h),o=i?val(H[i-1]):cl;return{t:Date.parse(h.d),o,c:cl,h:Math.max(o,cl),l:Math.min(o,cl),v:0}});
