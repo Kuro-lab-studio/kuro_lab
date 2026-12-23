@@ -124,14 +124,14 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           runtime.version++;
           return { meta: { changes: 1 } };
         }
-        if (/UPDATE market_bot_batches SET evaluated_count/.test(sql)) {
-          const row=savedBatches.get(values[1]);
-          if(row)row.evaluated_count=Number(values[0]);
-          return {meta:{changes:1}};
-        }
-        if (/UPDATE market_bot_batches SET trade_count/.test(sql)) {
-          const row=savedBatches.get(values[3]);
-          if(row){row.trade_count=values[0];row.volume=values[1];row.notional=values[2];}
+        if (/UPDATE market_bot_batches SET evaluated_count=evaluated_count\\+/.test(sql)) {
+          const row=savedBatches.get(values[4]);
+          if(row){
+            row.evaluated_count=Number(row.evaluated_count||0)+Number(values[0]||0);
+            row.trade_count=Number(row.trade_count||0)+Number(values[1]||0);
+            row.volume=Number(row.volume||0)+Number(values[2]||0);
+            row.notional=Number(row.notional||0)+Number(values[3]||0);
+          }
           return {meta:{changes:1}};
         }
         if (/INSERT INTO market_bot_trades/.test(sql)) {
@@ -366,7 +366,7 @@ test("maximum activity tops up an existing maker position from backed secondary 
   assert.ok(JSON.parse(finalMaker.holdings_json).KRTC.q > 1);
 });
 
-test("active 1000% mode creates twenty real fills in one bounded matcher pass", async () => {
+test("active 1000% mode distributes twenty fresh matcher rounds across the minute", async () => {
   const fixture = makeAggregateDb({
     settings: {
       activity_percent: 1000,
@@ -376,25 +376,32 @@ test("active 1000% mode creates twenty real fills in one bounded matcher pass", 
       })
     }
   });
-  const result = await handleKuroMarketScheduledBots(
-    { KURO_BACKEND_DB: fixture.db },
-    { scheduledTime: fixture.now }
-  );
-  assert.equal(result.microRounds, 1, "the Worker should run the shared order matcher once");
-  assert.equal(result.microRoundsTarget, 1);
-  assert.equal(result.settings.microRoundsPerMinute, 1);
-  assert.equal(result.tradeSlicesPerOrder, 20);
-  assert.equal(result.settings.tradeSlicesPerOrder, 20);
-  assert.equal(result.evaluated, 1);
-  assert.equal(result.traderOrdersPlaced, 20, "BOT B should submit twenty backed child orders");
-  assert.equal(result.executed, 20, "all twenty child orders should become actual fills");
-  assert.equal(result.diagnostics.botToBotMatches, 20);
-  assert.equal(fixture.calls.accountReads, 1, "the matcher should only read the order-book accounts once");
-  assert.equal(fixture.savedBatches.size, 1);
-  assert.equal(fixture.savedBatches.get(result.batchId).evaluated_count, 1);
-  assert.equal(result.inventorySeedTrades, 1, "opening inventory is seeded only once per minute");
+  let executedTotal = 0;
+  for (let roundIndex = 0; roundIndex < 20; roundIndex++) {
+    const result = await handleKuroMarketScheduledBots(
+      { KURO_BACKEND_DB: fixture.db },
+      { scheduledTime: fixture.now + roundIndex * 3000, roundIndex }
+    );
+    assert.equal(result.skipped, undefined, JSON.stringify(result));
+    assert.equal(result.microRounds, 1, "each alarm invocation should run exactly one matcher pass");
+    assert.equal(result.microRoundIndex, roundIndex);
+    assert.equal(result.microRoundsTarget, 20);
+    assert.equal(result.tradeSliceBudgetPerRound, 2);
+    assert.equal(result.tradeSliceBudgetPerMinute, 40);
+    assert.ok(result.traderOrdersPlaced <= 2, "each round must stay within its two-slice budget");
+    executedTotal += result.executed;
+    if (roundIndex === 0) {
+      assert.equal(result.inventorySeedTrades, 1, "backed inventory is prepared only in the first round");
+    } else {
+      assert.equal(result.inventorySeedTrades, 0, "later rounds must not reseed inventory");
+    }
+  }
+  const batchId = "market-bots-" + Math.floor(fixture.now / 60000);
+  assert.equal(fixture.savedBatches.size, 1, "all rounds should aggregate into one minute batch");
+  assert.equal(fixture.savedBatches.get(batchId).evaluated_count, 20);
+  assert.equal(fixture.calls.accountReads, 20, "each round should obtain a fresh order-book account snapshot");
+  assert.ok(executedTotal > 0, "distributed rounds should still produce real matches when backed liquidity exists");
 });
-
 test("unauthorized BOT API requests do not initialize market BOT storage", async () => {
   const fixture = makeAggregateDb();
   const response = await handleKuroMarketBotsRequest(
