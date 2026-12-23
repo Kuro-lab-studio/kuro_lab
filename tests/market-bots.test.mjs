@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies } from "../market-bots-d1.js";
+import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies, buildAggregateMarketMakerOrders } from "../market-bots-d1.js";
 import { marketMatchAggregateBotOrders } from "../kuro-market-d1.js";
 
 const state={newsArticles:[]};
@@ -227,3 +227,44 @@ test("aggregate BOT cannot sell more shares than its portfolio owns",async()=>{
  assert.equal(JSON.parse(db.updates[0].row.holdings_json).KRTC.q,3);
 });
 
+
+
+test("market maker posts a cash-backed bid and does not invent an ask without held shares",()=>{
+ const company={s:"KRTC",p:100,o:100,sh:1000000};
+ const quotes=buildAggregateMarketMakerOrders(
+  [company],{newsArticles:[]},{cash:10000,hold:{}},
+  {activity_percent:100,max_order_value_kco:625000},"active",1000,10,1700000000000
+ );
+ const bids=quotes.filter(order=>order.side==="buy");
+ const asks=quotes.filter(order=>order.side==="sell");
+ assert.equal(bids.length,1);
+ assert.equal(asks.length,0);
+ assert.ok(bids[0].lp<company.p);
+ assert.ok(bids[0].q*bids[0].lp*1.001<=10000+1e-7);
+ assert.equal(bids[0].marketMaker,true);
+});
+
+test("market maker adds an inventory-backed ask when the BOT owns shares",()=>{
+ const company={s:"KRTC",p:100,o:100,sh:1000000};
+ const quotes=buildAggregateMarketMakerOrders(
+  [company],{newsArticles:[]},{cash:10000,hold:{KRTC:{q:40,a:90}}},
+  {activity_percent:100,max_order_value_kco:625000},"active",1000,10,1700000000000
+ );
+ const bid=quotes.find(order=>order.side==="buy");
+ const ask=quotes.find(order=>order.side==="sell");
+ assert.ok(bid);
+ assert.ok(ask);
+ assert.ok(ask.lp>company.p);
+ assert.ok(bid.lp<ask.lp);
+ assert.ok(ask.q<=40);
+ assert.equal(ask.sym,"KRTC");
+});
+
+test("market maker skips unquoted companies without a verified primary quote and never creates phantom inventory",()=>{
+ const company={s:"KNEW",p:0,o:0,sh:1000000};
+ const quotes=buildAggregateMarketMakerOrders(
+  [company],{newsArticles:[],corp:{}},{cash:10000,hold:{}},
+  {activity_percent:100,max_order_value_kco:625000},"active",1000,10,1700000000000
+ );
+ assert.deepEqual(quotes,[]);
+});
