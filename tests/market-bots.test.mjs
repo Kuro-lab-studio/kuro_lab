@@ -1,9 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies, buildAggregateMarketMakerOrders, buildAggregateTraderOrders } from "../market-bots-d1.js";
+import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies, buildAggregateMarketMakerOrders, buildAggregateTraderOrders, resolveMarketBotMicroRoundsTarget } from "../market-bots-d1.js";
 import { marketMatchAggregateBotOrders } from "../kuro-market-d1.js";
 
 const state={newsArticles:[]};
+
+test("maximum active mode runs up to 20 micro-rounds per minute",()=>{
+ assert.equal(resolveMarketBotMicroRoundsTarget(100,1000,"active"),1);
+ assert.equal(resolveMarketBotMicroRoundsTarget(1000,1000,"active"),20);
+ assert.equal(resolveMarketBotMicroRoundsTarget(1000,1,"active"),11);
+ assert.equal(resolveMarketBotMicroRoundsTarget(1000,1000,"balanced"),1);
+});
 
 test("market AI creates buy demand within its entry range",()=>{
  assert.equal(chooseAggregateSide({s:"KRTC",p:1100,o:1000},state,{}),"buy");
@@ -11,6 +18,30 @@ test("market AI creates buy demand within its entry range",()=>{
 test("market AI sells a profitable consolidated holding",()=>{
  assert.equal(chooseAggregateSide({s:"KRTC",p:1129.72,o:1000},state,{q:20,a:1000}),"sell");
 });
+test("maximum active trader sells held inventory even without a profit signal",()=>{
+ const company={s:"KRTC",p:100,o:100,sh:100000};
+ assert.equal(chooseAggregateSide(company,state,{q:12,a:100},1000,"active",1000),null);
+ assert.equal(chooseAggregateSide(company,state,{q:12,a:100},1000,"active",1000,true),"sell");
+
+ const sellOrders=buildAggregateTraderOrders(
+  [company],state,{cash:10000,hold:{KRTC:{q:12,a:100}}},
+  {activity_percent:50,max_order_value_kco:50000000},"active",1000,10,1700000000000,
+  [{sym:"KRTC",side:"buy",q:5,lp:100}],1000,true
+ );
+ assert.equal(sellOrders.length,1);
+ assert.equal(sellOrders[0].side,"sell");
+ assert.equal(sellOrders[0].q,5,"sell quantity must be backed by the trader's holdings and maker bid");
+
+ const buyOrders=buildAggregateTraderOrders(
+  [company],state,{cash:10000,hold:{}},
+  {activity_percent:50,max_order_value_kco:50000000},"active",1000,10,1700000000000,
+  [{sym:"KRTC",side:"sell",q:40,lp:100}],1000,true
+ );
+ assert.equal(buyOrders.length,1);
+ assert.equal(buyOrders[0].side,"buy");
+ assert.equal(buyOrders[0].q,40,"buy quantity must remain within cash and maker inventory");
+});
+
 test("market AI avoids a new purchase after a sharp price increase without positive news",()=>{
  assert.equal(chooseAggregateSide({s:"KRTC",p:1400,o:1000},state,{}),null);
 });

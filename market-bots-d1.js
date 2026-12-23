@@ -350,7 +350,7 @@ export function rankAggregateCompanies(companies,state,strategyMode="balanced",b
   });
 }
 
-export function chooseAggregateSide(company,state,holding={},level=50,strategyMode="balanced",activityPercent=100){
+export function chooseAggregateSide(company,state,holding={},level=50,strategyMode="balanced",activityPercent=100,fullThrottle=false){
   const price=Number(company?.p),open=Number(company?.o);
   if(!(price>0)||!(open>0))return null;
   const lv=Math.max(1,Math.min(1000,Math.floor(Number(level)||50)));
@@ -366,7 +366,10 @@ export function chooseAggregateSide(company,state,holding={},level=50,strategyMo
   if(mode==="active"){
     const takeProfit=Math.max(.0005,.015-skill*.013-activityBoost*.0015);
     const stopLoss=.12;
-    if(quantity>0)return gain>=takeProfit||gain<=-stopLoss||bias<0?"sell":null;
+    // Maximum activity is a deliberate inventory-turnover mode: once the trader
+    // owns shares it sells them into the maker's backed bid, then buys again when flat.
+    // The fill matcher still enforces real cash, holdings, symbol and price constraints.
+    if(quantity>0)return fullThrottle||gain>=takeProfit||gain<=-stopLoss||bias<0?"sell":null;
     if(bias<0)return null;
     const lowerBound=-.02-skill*.08-activityBoost*.08;
     const upperBound=.08+skill*.17+activityBoost*.20;
@@ -511,7 +514,8 @@ export function buildAggregateMarketMakerOrders(
 
 function buildAggregateTraderOrderPlan(
   companies, state, portfolio, settings = {}, strategyMode = "active",
-  level = 1000, maxSymbols = 30, timestamp = Date.now(), counterpartyOrders = []
+  level = 1000, maxSymbols = 30, timestamp = Date.now(), counterpartyOrders = [],
+  signalActivityPercent = Number(settings?.activity_percent) || 100, fullThrottle = false
 ) {
   const cash = Math.max(0, Number(portfolio?.cash) || 0);
   const holdings = portfolio?.hold && typeof portfolio.hold === "object" && !Array.isArray(portfolio.hold)
@@ -519,6 +523,7 @@ function buildAggregateTraderOrderPlan(
   const createdAtMs = Math.max(0, Number(timestamp) || Date.now());
   const safeMaxSymbols = Math.max(1, Math.min(30, Math.floor(Number(maxSymbols) || 30)));
   const activityPercent = Math.max(1, Math.min(1000, Number(settings.activity_percent) || 100));
+  const decisionActivityPercent = Math.max(1, Math.min(1000, Number(signalActivityPercent) || activityPercent));
   const orders = [];
   const diagnostics = [];
   let symbols = 0;
@@ -545,7 +550,7 @@ function buildAggregateTraderOrderPlan(
     const signal = quote
       ? chooseAggregateSide(
           { ...company, p: quote.price, o: Number(quote.open) > 0 ? quote.open : quote.price },
-          state, holding, level, strategyMode, activityPercent
+          state, holding, level, strategyMode, decisionActivityPercent, fullThrottle
         )
       : null;
     const executableMakerQuote = (signal === "buy" && makerAsks.has(symbol)) ||
@@ -642,10 +647,12 @@ function buildAggregateTraderOrderPlan(
 
 export function buildAggregateTraderOrders(
   companies, state, portfolio, settings = {}, strategyMode = "active",
-  level = 1000, maxSymbols = 30, timestamp = Date.now(), counterpartyOrders = []
+  level = 1000, maxSymbols = 30, timestamp = Date.now(), counterpartyOrders = [],
+  signalActivityPercent = Number(settings?.activity_percent) || 100, fullThrottle = false
 ) {
   return buildAggregateTraderOrderPlan(
-    companies, state, portfolio, settings, strategyMode, level, maxSymbols, timestamp, counterpartyOrders
+    companies, state, portfolio, settings, strategyMode, level, maxSymbols, timestamp, counterpartyOrders,
+    signalActivityPercent, fullThrottle
   ).orders;
 }
 
@@ -732,6 +739,15 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     });
   }
   return seeds;
+}
+
+export function resolveMarketBotMicroRoundsTarget(activityPercent=100,level=50,strategyMode="balanced"){
+  if(normalizeMarketBotStrategyMode(strategyMode)!=="active")return 1;
+  const activity=Math.max(100,Math.min(1000,Math.floor(Number(activityPercent)||100)));
+  const safeLevel=Math.max(1,Math.min(1000,Math.floor(Number(level)||50)));
+  const levelScale=.5+.5*((safeLevel-1)/999);
+  const activityProgress=(activity-100)/900;
+  return Math.max(1,Math.min(20,Math.ceil(1+activityProgress*19*levelScale)));
 }
 
 function botMinuteOfDay(timestamp){
@@ -1052,17 +1068,16 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       activity_percent:activityPercent,
       max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
     };
-    // One Cloudflare Cron invocation still starts each minute. At high activity,
-    // run several fresh order/matching rounds inside that minute instead of only
-    // increasing the size of one order.
-    const activityRoundScale=strategyMode==="active"?(.5+.5*levelSkill):0;
-    const microRoundsTarget=strategyMode==="active"
-      ?Math.max(1,Math.min(10,Math.ceil(activityPercent/100*activityRoundScale)))
-      :1;
+    // One Cloudflare Cron invocation starts each minute. Activity controls how
+    // many fresh decision/order-book matching rounds run inside that minute.
+    const microRoundsTarget=resolveMarketBotMicroRoundsTarget(activityPercent,level,strategyMode);
+    const perRoundActivityPercent=Math.max(1,Math.min(1000,Math.floor(activityPercent/microRoundsTarget)));
+    const roundStrategySettings={...strategySettings,activity_percent:perRoundActivityPercent};
+    const fullThrottle=strategyMode==="active"&&level>=900&&activityPercent>=900;
     const configuredRoundDelay=Number(options?.microRoundDelayMs);
     const microRoundDelayMs=Number.isFinite(configuredRoundDelay)&&configuredRoundDelay>=0
       ?Math.min(5000,configuredRoundDelay)
-      :(microRoundsTarget>1?2500:0);
+      :(microRoundsTarget>1?750:0);
     const priorTradeRows=await marketGetAll(db.prepare(
       "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
     ));
@@ -1090,7 +1105,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         const latestSetting=await db.prepare("SELECT enabled FROM market_bot_settings WHERE id=1").first();
         if(Number(latestSetting?.enabled)!==1)break;
       }
-      const roundScheduledAt=scheduledAt+roundIndex*3000;
+      const roundScheduledAt=scheduledAt+roundIndex*1000;
       const roundNow=new Date(roundScheduledAt).toISOString();
       const roundShared=roundIndex===0?shared:await marketGetSharedRow(db);
       if(!roundShared)break;
@@ -1116,15 +1131,15 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       );
       const seedTrades=roundIndex===0
         ?await seedMarketMakerInventory(
-          db,roundState,orderedCompanies,makerAccount,strategySettings,maxSymbols,roundScheduledAt
+          db,roundState,orderedCompanies,makerAccount,roundStrategySettings,maxSymbols,roundScheduledAt
         )
         :[];
       const makerOrders=buildAggregateMarketMakerOrders(
-        orderedCompanies,roundState,makerAccount,strategySettings,strategyMode,level,maxSymbols,roundScheduledAt
+        orderedCompanies,roundState,makerAccount,roundStrategySettings,strategyMode,level,maxSymbols,roundScheduledAt
       );
       const traderPlan=buildAggregateTraderOrderPlan(
-        orderedCompanies,roundState,traderAccount,strategySettings,strategyMode,level,maxSymbols,
-        roundScheduledAt,makerOrders
+        orderedCompanies,roundState,traderAccount,roundStrategySettings,strategyMode,level,maxSymbols,
+        roundScheduledAt,makerOrders,activityPercent,fullThrottle
       );
       const traderOrders=traderPlan.orders;
       makerAccount.ord=makerOrders;
