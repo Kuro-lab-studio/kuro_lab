@@ -486,6 +486,89 @@ test("unauthorized BOT API requests do not initialize market BOT storage", async
   assert.equal(fixture.calls.batches, 0);
 });
 
+test("maximum activity allocates only already-issued unallocated shares to BOT A", async () => {
+  const fixture = makeAggregateDb({
+    settings: {
+      activity_percent: 1000,
+      max_order_value_kco: 50000000,
+      strategy_mode: "active",
+      max_symbols_per_tick: 1,
+      strategy_levels_json: JSON.stringify({
+        active: 1000, balanced: 50, trend: 50, volatility: 50, defensive: 50, news: 50
+      })
+    }
+  });
+  const before = JSON.parse(fixture.shared.state_json);
+  before.corp.KRTC.secondaryAvailableShares = 0;
+  before.corp.KRTC.primaryAvailableShares = 0;
+  before.corp.KRTC.treasury = 0;
+  fixture.shared.state_json = JSON.stringify(before);
+  const issuedShares = Number(before.cos[0].sh);
+  const result = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db },
+    { scheduledTime: fixture.now }
+  );
+
+  const after = JSON.parse(fixture.shared.state_json);
+  const botHeld = fixture.portfolios.reduce((sum, row) => {
+    const holdings = JSON.parse(row.holdings_json || "{}");
+    return sum + Math.max(0, Number(holdings.KRTC?.q) || 0);
+  }, 0);
+  const seededShares = fixture.trades
+    .filter(row => row.trade_type === "inventory_seed" && row.bot_id === "kuro-market-maker")
+    .reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+  const primary = Number(after.corp.KRTC.primaryAvailableShares) || 0;
+  const treasury = Number(after.corp.KRTC.treasury) || 0;
+  const secondary = Number(after.corp.KRTC.secondaryAvailableShares) || 0;
+  const unallocatedAfter = issuedShares - botHeld - primary - treasury - secondary;
+
+  assert.ok(seededShares > 0, "BOT A should receive backed stock from unallocated issued shares");
+  assert.equal(result.inventorySeedTrades, 1);
+  assert.equal(
+    result.diagnostics.activity.inventorySeed.allocatedFromUnallocatedShares,
+    seededShares,
+    "the diagnostic must account for all shares sourced from unallocated inventory"
+  );
+  assert.equal(issuedShares, botHeld + primary + treasury + secondary + unallocatedAfter,
+    "issued shares must remain fully conserved after allocation");
+  assert.equal(unallocatedAfter, issuedShares - seededShares,
+    "allocation must reduce unallocated shares by exactly the BOT holdings created");
+});
+
+test("BOT inventory allocation cannot use shares already held in treasury", async () => {
+  const fixture = makeAggregateDb({
+    settings: {
+      activity_percent: 1000,
+      max_order_value_kco: 50000000,
+      strategy_mode: "active",
+      max_symbols_per_tick: 1,
+      strategy_levels_json: JSON.stringify({
+        active: 1000, balanced: 50, trend: 50, volatility: 50, defensive: 50, news: 50
+      })
+    }
+  });
+  const state = JSON.parse(fixture.shared.state_json);
+  state.corp.KRTC.secondaryAvailableShares = 0;
+  state.corp.KRTC.primaryAvailableShares = 0;
+  state.corp.KRTC.treasury = Number(state.cos[0].sh);
+  fixture.shared.state_json = JSON.stringify(state);
+
+  const result = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db },
+    { scheduledTime: fixture.now }
+  );
+  assert.equal(result.inventorySeedTrades, 0);
+  assert.equal(result.diagnostics.activity.inventorySeed.allocatedFromUnallocatedShares, 0);
+  assert.equal(
+    fixture.portfolios.reduce((sum, row) => {
+      const holdings = JSON.parse(row.holdings_json || "{}");
+      return sum + Math.max(0, Number(holdings.KRTC?.q) || 0);
+    }, 0),
+    0,
+    "treasury stock must never be allocated as BOT-held market inventory"
+  );
+});
+
 test("scheduled market AI initializes two independent portfolios and sends both sides to the shared book", async () => {
   const fixture = makeAggregateDb();
   const result = await handleKuroMarketScheduledBots(

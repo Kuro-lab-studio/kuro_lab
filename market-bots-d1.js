@@ -768,7 +768,11 @@ export function splitAggregateTraderOrders(orders, sliceTarget = 1, maxTotalSlic
 
 async function seedMarketMakerInventory(db, state, companies, makerAccount, settings, maxSymbols, timestamp) {
   const seeds = [];
-  const diagnostics = { attempted: 0, seeded: 0, skipped: {}, symbols: [] };
+  const diagnostics = {
+    attempted: 0, seeded: 0, skipped: {}, symbols: [],
+    availableShares: 0, unallocatedShares: 0,
+    allocatedFromSecondaryShares: 0, allocatedFromUnallocatedShares: 0
+  };
   const noteSkip = (symbol, reason, details = {}) => {
     diagnostics.skipped[reason] = (diagnostics.skipped[reason] || 0) + 1;
     diagnostics.symbols.push({ symbol, status: reason, ...details });
@@ -795,9 +799,11 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     const totalHeld = Math.max(0, userHeld + botHeld);
     const corp = marketEnsureCompanyShareInventory(state, symbol, totalHeld);
     let available = 0;
+    let explicitSecondaryAvailable = 0;
+    let unallocatedAvailable = 0;
     let tradeType = "secondary";
     let issueLotId = "";
-    let price = Math.max(0.01, Math.round(Number(quote.price) * 100) / 100);
+    const price = Math.max(0.01, Math.round(Number(quote.price) * 100) / 100);
     if (quote.source === "primary" && Number(quote.availableShares) > 0) {
       available = Math.max(0, Math.floor(Number(quote.availableShares)));
       tradeType = "primary";
@@ -805,25 +811,37 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     } else if (corp) {
       const primary = Math.max(0, Math.floor(Number(corp.primaryAvailableShares) || 0));
       const treasury = Math.max(0, Math.floor(Number(corp.treasury) || 0));
-      const theoreticalSecondary = Math.max(0, Math.floor(Number(company.sh) || 0) - totalHeld - primary - treasury);
-      available = Math.min(
-        Math.max(0, Math.floor(Number(corp.secondaryAvailableShares) || 0)),
-        theoreticalSecondary
+      const theoreticalSecondary = Math.max(0,
+        Math.floor(Number(company.sh) || 0) - totalHeld - primary - treasury
       );
+      const storedSecondary = Math.max(0, Math.floor(Number(corp.secondaryAvailableShares) || 0));
+      explicitSecondaryAvailable = Math.min(storedSecondary, theoreticalSecondary);
+      // Shares already issued but not held, in treasury, in a primary offer,
+      // or in the recorded secondary pool are unallocated inventory. They may
+      // be allocated to BOT A only when the existing BOT budget can pay for them.
+      unallocatedAvailable = Math.max(0, theoreticalSecondary - explicitSecondaryAvailable);
+      available = explicitSecondaryAvailable + unallocatedAvailable;
     } else {
       available = Math.max(0, Math.floor(Number(company.sh) || 0) - totalHeld);
     }
+    diagnostics.availableShares += available;
+    diagnostics.unallocatedShares += unallocatedAvailable;
+
     const target = aggregateTargetQuantity(company, price, settings);
     const topUpTarget = Math.max(0, target - currentShares);
     if (!(topUpTarget > 0)) {
       noteSkip(symbol, "maker_inventory_at_target", {
-        currentShares, targetShares: target, availableShares: available
+        currentShares, targetShares: target, availableShares: available,
+        explicitSecondaryShares: explicitSecondaryAvailable,
+        unallocatedShares: unallocatedAvailable
       });
       continue;
     }
     if (!(available > 0)) {
       noteSkip(symbol, "no_backed_shares_available", {
-        currentShares, targetShares: target, availableShares: 0
+        currentShares, targetShares: target, availableShares: 0,
+        explicitSecondaryShares: explicitSecondaryAvailable,
+        unallocatedShares: unallocatedAvailable
       });
       continue;
     }
@@ -837,6 +855,8 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     if (!(seedQuantity > 0)) {
       noteSkip(symbol, makerAccount.cash < price * 1.001 ? "maker_cash_or_order_budget" : "target_quantity_zero", {
         currentShares, targetShares: target, availableShares: available,
+        explicitSecondaryShares: explicitSecondaryAvailable,
+        unallocatedShares: unallocatedAvailable,
         perSymbolCashBudget
       });
       continue;
@@ -866,9 +886,13 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
       }
       corp.cash = Math.round((companyCash + notional) * 100) / 100;
     } else if (corp) {
-      const secondaryAvailable = Math.max(0, Math.floor(Number(corp.secondaryAvailableShares) || 0));
-      if (seedQuantity > secondaryAvailable) continue;
-      corp.secondaryAvailableShares = secondaryAvailable - seedQuantity;
+      // Consume the explicitly listed secondary pool first. Any remainder is
+      // taken from pre-existing unallocated issued shares and moves directly
+      // into BOT A's holdings. Treasury and primary-offer shares are excluded.
+      const fromSecondary = Math.min(seedQuantity, explicitSecondaryAvailable);
+      corp.secondaryAvailableShares = explicitSecondaryAvailable - fromSecondary;
+      diagnostics.allocatedFromSecondaryShares += fromSecondary;
+      diagnostics.allocatedFromUnallocatedShares += Math.max(0, seedQuantity - fromSecondary);
     }
 
     const holding = makerAccount.hold[symbol] || { q: 0, a: 0 };
@@ -888,7 +912,12 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
       symbol, status: currentShares > 0 ? "topped_up" : "seeded",
       previousShares: currentShares, targetShares: target,
       quantity: seedQuantity, totalShares: currentShares + seedQuantity,
-      availableShares: available, price, notional
+      availableShares: available,
+      explicitSecondaryShares: explicitSecondaryAvailable,
+      unallocatedShares: unallocatedAvailable,
+      allocatedFromSecondaryShares: Math.min(seedQuantity, explicitSecondaryAvailable),
+      allocatedFromUnallocatedShares: Math.max(0, seedQuantity - explicitSecondaryAvailable),
+      price, notional
     });
   }
   Object.defineProperty(seeds, "diagnostics", { value: diagnostics, enumerable: false });
