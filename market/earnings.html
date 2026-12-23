@@ -168,7 +168,11 @@ function chartPeriod(row){
  if(row?.q)return String(row.q).slice(0,16);
  const raw=row?.at||row?.createdAt;
  const date=new Date(raw||"");
- return Number.isNaN(date.getTime())?"—":date.toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"});
+ if(Number.isNaN(date.getTime()))return "—";
+ const hasTime=!!raw&&!(date.getHours()===0&&date.getMinutes()===0);
+ return date.toLocaleString("ja-JP",hasTime?
+  {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}:
+  {month:"numeric",day:"numeric"});
 }
 function metricChart(rows,selector,label,unit,color){
  const values=rows.map(row=>num(selector(row)));
