@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#ffffff">
 <title>KURO MARKET NEWS</title>
 <style>
-:root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--ink:#17202c;--sub:#697789;--line:#dfe5ec;--navy:#102b46;--navy2:#1b4569;--gold:#c59a4a;--green:#168653;--green-bg:#e9f7ef;--red:#c43d4b;--red-bg:#fff0f1;--blue:#2873b9;--blue-bg:#edf5fc;--muted:#eef2f6;--shadow:0 8px 24px rgba(20,38,58,.05)}
+:root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--ink:#17202c;--sub:#697789;--line:#dfe5ec;--navy:#102b46;--navy2:#1b4569;--gold:#c59a4a;--green:#168653;--green-bg:#e9f7ef;--red:#c43d4b;--red-bg:#fff0f1;--market-up:var(--green);--market-down:var(--red);--market-flat:var(--sub);--blue:#2873b9;--blue-bg:#edf5fc;--muted:#eef2f6;--shadow:0 8px 24px rgba(20,38,58,.05)}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d131b;--panel:#151e29;--ink:#e9eef5;--sub:#9aa8b8;--line:#2b3746;--navy:#0b2035;--navy2:#173b5b;--gold:#d6aa59;--green:#4ed08b;--green-bg:#123728;--red:#ff7884;--red-bg:#3c2027;--blue:#71b7f1;--blue-bg:#172f45;--muted:#1d2937;--shadow:none}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 "IBM Plex Sans JP",system-ui,sans-serif}a{color:inherit}
 header{background:var(--navy);color:#fff;border-bottom:3px solid var(--gold)}.top{max-width:1180px;margin:auto;min-height:58px;padding:0 20px;display:flex;align-items:center;gap:18px}.brand{font-size:17px;font-weight:700;letter-spacing:.05em;text-decoration:none;white-space:nowrap}.brand b{color:var(--gold)}.topnav{margin-left:auto;display:flex;gap:18px;align-items:center}.topnav a{color:#dbe5ef;text-decoration:none;font-size:12px}.topnav a:hover{color:#fff}.topnav a.earnings-link{display:inline-flex;align-items:center;justify-content:center;padding:6px 12px;border:1px solid var(--gold);border-radius:5px;background:rgba(197,154,74,.14);color:#fff;font-weight:700;white-space:nowrap}.topnav a.earnings-link:hover{background:var(--gold);color:#102b46}
@@ -14,11 +14,11 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px 64px}.hero{display:flex;al
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;min-width:0;box-shadow:var(--shadow)}.panel-head{padding:12px 15px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700}.panel-body{padding:14px 15px}
 .market-pulse{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:hidden;margin:0 0 18px}.pulse-item{padding:14px 16px;border-right:1px solid var(--line);min-width:0}.pulse-item:last-child{border:0}.pulse-item small{display:block;color:var(--sub);font-size:10px;margin-bottom:4px}.pulse-value{font:600 22px/1.25 "IBM Plex Mono",monospace;letter-spacing:-.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pulse-note{font-size:10px;color:var(--sub);margin-top:4px}
 .section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:20px 0 10px}.section-head h2{font-size:16px;margin:0}.section-head small{color:var(--sub);font-size:11px}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 286px;gap:16px;align-items:start}.panel-head .left{display:flex;align-items:center;gap:9px}.live-dot{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block;box-shadow:0 0 0 4px var(--green-bg)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 286px;gap:16px;align-items:start}.panel-head .left{display:flex;align-items:center;gap:9px}.live-dot{width:7px;height:7px;border-radius:50%;background:var(--market-up);display:inline-block;box-shadow:0 0 0 4px var(--green-bg)}
 .filters{display:flex;gap:6px;flex-wrap:wrap;padding:11px 14px;border-bottom:1px solid var(--line)}.filter{appearance:none;border:1px solid var(--line);background:transparent;color:var(--sub);border-radius:20px;padding:5px 10px;font:inherit;font-size:11px;cursor:pointer}.filter[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
-.article{padding:17px 18px;border-bottom:1px solid var(--line);position:relative}.article-hero{margin:12px 0 10px;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--bg);aspect-ratio:16/9}.article-hero img{display:block;width:100%;height:100%;object-fit:cover}.article:last-child{border-bottom:0}.article.is-high{border-left:3px solid var(--red);padding-left:15px}.article-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:var(--sub);font-size:10px}.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;background:var(--muted);color:var(--sub);font-size:10px;font-weight:600}.tag.market{background:var(--blue-bg);color:var(--blue)}.tag.high{background:var(--red-bg);color:var(--red)}.tag.low{background:var(--muted);color:var(--sub)}.tag.normal{background:var(--green-bg);color:var(--green)}
+.article{padding:17px 18px;border-bottom:1px solid var(--line);position:relative}.article-hero{margin:12px 0 10px;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--bg);aspect-ratio:16/9}.article-hero img{display:block;width:100%;height:100%;object-fit:cover}.article:last-child{border-bottom:0}.article.is-high{border-left:3px solid var(--market-down);padding-left:15px}.article-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:var(--sub);font-size:10px}.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;background:var(--muted);color:var(--sub);font-size:10px;font-weight:600}.tag.market{background:var(--blue-bg);color:var(--blue)}.tag.high{background:var(--red-bg);color:var(--market-down)}.tag.low{background:var(--muted);color:var(--sub)}.tag.normal{background:var(--green-bg);color:var(--market-up)}
 .article h3{font-size:16px;line-height:1.55;margin:8px 0 3px}.article-summary{margin:4px 0 0;color:var(--sub);font-size:12px;line-height:1.8}.article-full{margin-top:10px}.article-full details{border-top:1px solid var(--line);padding-top:8px}.article-full summary{cursor:pointer;color:var(--blue);font-size:11px;font-weight:600;list-style:none}.article-full summary::-webkit-details-marker{display:none}.article-full summary:after{content:"＋";float:right;color:var(--sub)}.article-full details[open] summary:after{content:"−"}.article-body{margin:8px 0;color:var(--ink);font-size:12px;line-height:1.95;white-space:pre-wrap}.article-sources{margin:10px 0 0;padding-top:8px;border-top:1px dashed var(--line);font-size:10px;color:var(--sub)}
-.article-market{margin-top:12px;padding:11px 12px;background:var(--bg);border:1px solid var(--line);border-radius:6px}.related-title{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10px;color:var(--sub);margin-bottom:5px}.related-company{font-size:12px;font-weight:700;color:var(--ink)}.related-numbers{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:2px}.related-price{font:600 17px "IBM Plex Mono",monospace}.change{font:600 12px "IBM Plex Mono",monospace}.up{color:var(--green)}.down{color:var(--red)}.flat{color:var(--sub)}.mini-chart{height:62px;width:100%;display:block;margin:5px 0 0}.mini-chart svg{width:100%;height:62px;overflow:visible}.chart-caption{display:flex;justify-content:space-between;color:var(--sub);font-size:9px;margin-top:1px}.no-history{font-size:10px;color:var(--sub);margin-top:6px}.fx-article{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.article-market{margin-top:12px;padding:11px 12px;background:var(--bg);border:1px solid var(--line);border-radius:6px}.related-title{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10px;color:var(--sub);margin-bottom:5px}.related-company{font-size:12px;font-weight:700;color:var(--ink)}.related-numbers{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:2px}.related-price{font:600 17px "IBM Plex Mono",monospace}.change{font:600 12px "IBM Plex Mono",monospace}.up{color:var(--market-up)}.down{color:var(--market-down)}.flat{color:var(--market-flat)}.mini-chart{height:62px;width:100%;display:block;margin:5px 0 0}.mini-chart svg{width:100%;height:62px;overflow:visible}.chart-caption{display:flex;justify-content:space-between;color:var(--sub);font-size:9px;margin-top:1px}.no-history{font-size:10px;color:var(--sub);margin-top:6px}.fx-article{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .empty{padding:34px 18px;text-align:center;color:var(--sub);font-size:12px}.empty strong{display:block;color:var(--ink);font-size:14px;margin-bottom:6px}
 .sidebar{display:grid;gap:14px}.move-list,.fx-list{display:grid;gap:11px}.move-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}.move-name{font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.move-symbol{font:10px "IBM Plex Mono",monospace;color:var(--sub);margin-left:5px}.move-value{font:600 11px "IBM Plex Mono",monospace;white-space:nowrap}.move-track{height:5px;background:var(--muted);border-radius:8px;position:relative;overflow:hidden;margin-top:4px}.move-track:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--sub);opacity:.5}.move-bar{position:absolute;top:0;bottom:0;border-radius:8px}.fx-row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding-bottom:9px;border-bottom:1px solid var(--line)}.fx-row:last-child{border:0;padding-bottom:0}.fx-name{font:600 11px "IBM Plex Mono",monospace}.fx-rate{text-align:right;font:500 12px "IBM Plex Mono",monospace}.fx-change{display:block;font-size:10px;margin-top:2px}
 .note{padding:12px 14px;background:var(--panel);border:1px solid var(--line);color:var(--sub);font-size:10px;line-height:1.8;border-radius:6px}.note strong{color:var(--ink)}.status{font-size:11px;color:var(--sub)}.refresh{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:4px;padding:6px 10px;font:inherit;font-size:11px;cursor:pointer}.refresh:hover{border-color:var(--gold)}.source-label{font-size:9px;color:var(--sub)}
@@ -123,7 +123,7 @@ main{max-width:1220px;padding:25px 24px 70px}
 #lead-story>.editorial-article>.article-hero{grid-area:image;width:100%;margin:0;aspect-ratio:3/2;border:0;border-radius:0;background:var(--muted)}
 #lead-story .article-top{color:var(--sub);gap:9px}
 .article-category{color:var(--gold);font-size:11px;font-weight:700;letter-spacing:.04em}
-.article-importance{color:var(--red);font-size:10px;font-weight:700}
+.article-importance{color:var(--market-down);font-size:10px;font-weight:700}
 .article-top time{color:var(--sub);font:11px "IBM Plex Mono",monospace}
 #lead-story .editorial-article h3{margin:13px 0 10px;color:var(--ink);font:700 clamp(25px,3.3vw,38px)/1.5 "Noto Serif JP",serif;letter-spacing:-.035em}
 #lead-story .editorial-article .article-summary{color:var(--sub);font-size:14px;line-height:2}
@@ -134,8 +134,8 @@ main{max-width:1220px;padding:25px 24px 70px}
 #lead-story .article-market{background:transparent;border-color:var(--line)}
 #lead-story .related-title,#lead-story .source-label,#lead-story .chart-caption,#lead-story .no-history{color:var(--sub)}
 #lead-story .related-company,#lead-story .related-price{color:var(--ink)}
-#lead-story .article-market .up{color:var(--green)}
-#lead-story .article-market .down{color:var(--red)}
+#lead-story .article-market .up{color:var(--market-up)}
+#lead-story .article-market .down{color:var(--market-down)}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:34px;align-items:start}
 .layout>section.panel{min-width:0;padding:0;background:transparent;border:0;border-radius:0;box-shadow:none}
 .news-list-head{display:flex;align-items:baseline;justify-content:space-between;padding:0 0 10px;border-top:2px solid var(--ink);border-bottom:1px solid var(--line);background:transparent;font:600 19px/1.5 "Noto Serif JP",serif}
@@ -178,9 +178,9 @@ footer{max-width:1220px;margin:0 auto;padding:17px 24px 28px;border-top:3px doub
 .empty strong{color:var(--ink);font-family:"Noto Serif JP",serif;font-size:16px}
 .tag{border-radius:0;background:transparent;color:var(--sub);padding:0}
 .tag.market{background:transparent;color:var(--gold)}
-.tag.high{background:transparent;color:var(--red)}
+.tag.high{background:transparent;color:var(--market-down)}
 .tag.normal,.tag.low{background:transparent;color:var(--sub)}
-.up{color:var(--green)}.down{color:var(--red)}
+.up{color:var(--market-up)}.down{color:var(--market-down)}
 a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 @media(prefers-color-scheme:dark){
  header{background:var(--bg);border-color:var(--ink)}
@@ -190,7 +190,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
  #lead-story .article-body{color:var(--ink)}
  #lead-story .article-sources{color:var(--sub);border-color:var(--line)}
  #lead-story .article-market{background:transparent;border-color:var(--line)}
- #lead-story .article-market .up{color:var(--green)}#lead-story .article-market .down{color:var(--red)}
+ #lead-story .article-market .up{color:var(--market-up)}#lead-story .article-market .down{color:var(--market-down)}
  .filter[aria-pressed=true]{background:transparent;color:var(--ink);border-color:var(--gold)}
 }
 @media(max-width:900px){
@@ -470,7 +470,7 @@ footer{
  color:#888;
  font-family:inherit;
 }
-.up{color:#16834a!important}.down{color:#c43131!important}.flat{color:#666!important}
+.up{color:var(--market-up)!important}.down{color:var(--market-down)!important}.flat{color:var(--market-flat)!important}
 a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #777;outline-offset:2px}
 @media(prefers-color-scheme:dark){
  html,body,header,main,.panel,.note,#lead-story>.editorial-article,#articles>.editorial-article,.filters,.filter,.news-list-head,.sidebar>.panel,.sidebar .panel-head,.article-market,footer{
@@ -617,7 +617,7 @@ main{max-width:1220px;padding:26px 22px 62px}
 }
 #lead-story .article-top{color:var(--sub);gap:10px}
 .article-category{color:var(--blue)!important;font-size:11px;font-weight:650}
-.article-importance{color:var(--red);font-size:10px;font-weight:650}
+.article-importance{color:var(--market-down);font-size:10px;font-weight:650}
 .article-top time{color:#7b8790;font-family:inherit;font-size:11px}
 #lead-story .editorial-article h3{
  margin:11px 0 8px;
@@ -742,8 +742,8 @@ main{max-width:1220px;padding:26px 22px 62px}
  font-weight:500;
 }
 .tag.market{color:var(--blue)}
-.tag.high{color:var(--red)}
-.tag.normal{color:var(--green)}
+.tag.high{color:var(--market-down)}
+.tag.normal{color:var(--market-up)}
 .article-sources{color:var(--sub);border-color:var(--line)}
 .sidebar{
  display:grid;
@@ -795,7 +795,7 @@ main{max-width:1220px;padding:26px 22px 62px}
 .empty{padding:30px 7px;color:var(--sub);text-align:left}
 .empty strong{color:var(--ink);font-size:15px}
 footer{max-width:1220px;padding:15px 22px 24px;border-top:1px solid var(--line);color:#84909a}
-.up{color:#197a52!important}.down{color:#bd4d4d!important}.flat{color:#687681!important}
+.up{color:var(--market-up)!important}.down{color:var(--market-down)!important}.flat{color:var(--market-flat)!important}
 a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #6c9bb9;outline-offset:3px}
 @media(prefers-color-scheme:dark){
  html,body,header,main,.panel,.note,#lead-story>.editorial-article,#articles>.editorial-article,.filters,.filter,.news-list-head,.sidebar,.sidebar>.panel,.article-market,footer{
@@ -930,7 +930,7 @@ function quoteChart(quote){
  const dateOptions={month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"};
  const fromLabel=startAt?startAt.toLocaleString("ja-JP",dateOptions):firstDate.toLocaleString("ja-JP",dateOptions);
  const toLabel=endAt?endAt.toLocaleString("ja-JP",dateOptions):lastDate.toLocaleString("ja-JP",dateOptions);
- return '<div class="article-market">'+heading+'<div class="mini-chart"><svg viewBox="0 0 320 62" preserveAspectRatio="none" role="img" aria-label="'+esc(quote.name)+'のニュース公開前後24時間の固定価格履歴"><line x1="0" y1="55" x2="320" y2="55" stroke="currentColor" opacity=".12" stroke-dasharray="3 4"></line><polyline points="'+coords+'" fill="none" stroke="'+(tone==="down"?"var(--red)":"var(--green)")+'" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline></svg></div><div class="chart-caption"><span>'+esc(fromLabel)+'</span><span>公開前24h〜公開後24h · '+esc(phase)+'</span><span>'+esc(toLabel)+'</span></div></div>';
+ return '<div class="article-market">'+heading+'<div class="mini-chart"><svg viewBox="0 0 320 62" preserveAspectRatio="none" role="img" aria-label="'+esc(quote.name)+'のニュース公開前後24時間の固定価格履歴"><line x1="0" y1="55" x2="320" y2="55" stroke="currentColor" opacity=".12" stroke-dasharray="3 4"></line><polyline points="'+coords+'" fill="none" stroke="'+(tone==="up"?"var(--market-up)":tone==="down"?"var(--market-down)":"var(--market-flat)")+'" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline></svg></div><div class="chart-caption"><span>'+esc(fromLabel)+'</span><span>公開前24h〜公開後24h · '+esc(phase)+'</span><span>'+esc(toLabel)+'</span></div></div>';
 }
 function fxForArticle(article){
  const snapshotRates=Array.isArray(article.marketSnapshot?.fxRates)?article.marketSnapshot.fxRates:[];
@@ -985,9 +985,9 @@ function applyFilter(){
 function renderMovers(){
  const items=Array.isArray(marketData.topMovers)?marketData.topMovers:[];
  $("movers").innerHTML=items.length?'<div class="move-list">'+items.map(item=>{
-  const pct=Number(item.changePercent)||0,amount=Math.min(48,Math.abs(pct)*4);
+  const pct=Number(item.changePercent)||0,move=moveClass(pct),amount=Math.min(48,Math.abs(pct)*4);
   const left=pct>=0?50:50-amount;
-  return '<div><div class="move-row"><div class="move-name">'+esc(item.name)+'<span class="move-symbol">'+esc(item.symbol)+'</span></div><div class="move-value '+moveClass(pct)+'">'+formatPct(pct)+'</div></div><div class="move-track"><div class="move-bar" style="left:'+left+'%;width:'+amount+'%;background:'+(pct>=0?"var(--green)":"var(--red)")+'"></div></div></div>';
+  return '<div><div class="move-row"><div class="move-name">'+esc(item.name)+'<span class="move-symbol">'+esc(item.symbol)+'</span></div><div class="move-value '+moveClass(pct)+'">'+formatPct(pct)+'</div></div><div class="move-track"><div class="move-bar" style="left:'+left+'%;width:'+amount+'%;background:'+(move==="up"?"var(--market-up)":move==="down"?"var(--market-down)":"var(--market-flat)")+'"></div></div></div>';
  }).join("")+'</div>':'<div class="status">比較可能な株価データはありません。</div>';
 }
 function renderFx(){
