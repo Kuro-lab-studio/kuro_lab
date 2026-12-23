@@ -1133,9 +1133,14 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     if(!makerRow||!traderRow)return{skipped:true,reason:"market_bot_portfolios_not_ready"};
 
     const scheduledAt=Number(options?.scheduledTime)>0?Number(options.scheduledTime):Date.now();
+    // A 20-round activity cycle can cross the wall-clock minute boundary when
+    // Cron fires late in the minute. Keep every continuation tied to the first
+    // round's batch key, while each round still uses its own exact execution time.
+    const batchScheduledAt=Number(options?.batchScheduledTime)>0
+      ?Number(options.batchScheduledTime):scheduledAt;
     const requestedRoundIndex=Math.max(0,Math.min(MARKET_BOT_MAX_MICRO_ROUNDS-1,Math.floor(Number(options?.roundIndex)||0)));
     const isContinuation=requestedRoundIndex>0;
-    const batchId="market-bots-"+Math.floor(scheduledAt/BOT_SCHEDULE_INTERVAL_MS);
+    const batchId="market-bots-"+Math.floor(batchScheduledAt/BOT_SCHEDULE_INTERVAL_MS);
     const prior=await db.prepare("SELECT batch_id FROM market_bot_batches WHERE batch_id=? LIMIT 1").bind(batchId).first();
     if(prior&&!isContinuation)return{skipped:true,reason:"duplicate_batch",batchId};
     if(isContinuation&&(!prior||String(runtime.last_batch_id||"")!==batchId)){
