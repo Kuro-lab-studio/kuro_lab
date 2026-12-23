@@ -255,6 +255,18 @@ test("maximum activity splits real orders across symbols within a forty-fill min
     "unselected orders must not create quantity beyond their original intents");
 });
 
+test("maximum activity does not leave a resting buy without backed BOT liquidity", () => {
+  const orders = buildAggregateTraderOrders(
+    [{ s: "KRTC", p: 110, o: 100, sh: 1000000 }],
+    { newsArticles: [] },
+    { cash: 1000000, hold: {} },
+    { activity_percent: 1000, max_order_value_kco: 625000, max_activity_mode: true },
+    "active", 1000, 30, 1234, [], 1000, true
+  );
+  assert.deepEqual(orders, [],
+    "maximum-activity mode must not accumulate unfillable resting orders without a backed maker ask");
+});
+
 test("active strategy uses its own level to keep quiet-market cadence active", async () => {
   const quietCompany = {
     s: "KRTC", n: "KURO TECH", sec: "Technology",
