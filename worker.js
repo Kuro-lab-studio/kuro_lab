@@ -85,24 +85,26 @@ async function activateKuroMarketRuntimeOnce(env) {
   ).bind(now).run();
   if (Number(aiUpdate?.meta?.changes || 0) !== 1) throw new Error("KURO MARKET AI company settings could not be activated");
 
-  const [botState, aiState, sharedState, botPortfolio, aiCounts] = await Promise.all([
+  const [botState, aiState, sharedState, legacyBotPortfolio, botPortfolios, aiCounts] = await Promise.all([
     db.prepare("SELECT enabled FROM market_bot_settings WHERE id=1").first(),
     db.prepare("SELECT enabled FROM market_ai_company_settings WHERE id=1").first(),
     db.prepare("SELECT state_json FROM market_shared_state WHERE id=1").first(),
     db.prepare("SELECT COUNT(*) AS total FROM market_bot_portfolio WHERE id=1").first(),
+    db.prepare("SELECT COUNT(*) AS total FROM market_bot_portfolios WHERE bot_id IN ('kuro-market-maker','kuro-market-trader')").first(),
     db.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS enabled FROM market_ai_companies").first()
   ]);
   let verifiedState = {};
   try { verifiedState = JSON.parse(String(sharedState?.state_json || "{}")); } catch (_) {}
   const verifiedNews = verifiedState?.newsSettings || {};
   if (Number(botState?.enabled) !== 1 || Number(aiState?.enabled) !== 1 ||
-      verifiedState?.halt === true || verifiedNews.autoGenerate !== true || Number(botPortfolio?.total) !== 1) {
+      verifiedState?.halt === true || verifiedNews.autoGenerate !== true ||
+      Number(legacyBotPortfolio?.total) !== 1 || Number(botPortfolios?.total) !== 2) {
     throw new Error("KURO MARKET runtime activation verification failed");
   }
   return {
     ok: true, status: "active", botsEnabled: true,
-    enabledBotAccounts: Number(botPortfolio?.total) || 0,
-    totalBotAccounts: Number(botPortfolio?.total) || 0,
+    enabledBotAccounts: Number(botPortfolios?.total) || 0,
+    totalBotAccounts: Number(botPortfolios?.total) || 0,
     aiCompanyManagementEnabled: true,
     enabledAiCompanies: Number(aiCounts?.enabled) || 0,
     totalAiCompanies: Number(aiCounts?.total) || 0,
