@@ -1,6 +1,6 @@
 import {
   marketJson, marketParseJson, marketGetAll, marketRequireAdmin, marketGetSharedRow,
-  marketExecutePendingOrders, marketApplyStockTrade, marketGetHeldStockShares,
+  marketExecutePendingOrders, marketGetHeldStockShares,
   marketEnsureCompanyShareInventory, marketGuardedBatch, marketAdminAudit, marketNormalizeState
 } from "./kuro-market-d1.js";
 
@@ -595,15 +595,44 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     const cashLimit = Math.floor(Math.min(budget, Math.max(0, makerAccount.cash)) / (price * 1.001));
     const seedQuantity = Math.min(available, Math.max(0, target), cashLimit);
     if (!(seedQuantity > 0)) continue;
-    const result = marketApplyStockTrade(
-      makerAccount, state, "buy", symbol, seedQuantity, price, available, tradeType, issueLotId
-    );
-    if (result?.error) continue;
+    const notional = Math.round(seedQuantity * price * 100) / 100;
+    const fee = Math.round(notional * 0.001 * 100) / 100;
+    if (makerAccount.cash + 1e-8 < notional + fee) continue;
+
+    if (tradeType === "primary" && corp) {
+      const lots = Array.isArray(corp.primaryIssueLots) ? corp.primaryIssueLots : [];
+      if (issueLotId.startsWith("legacy-")) {
+        const primaryAvailable = Math.max(0, Math.floor(Number(corp.primaryAvailableShares) || 0));
+        if (seedQuantity > primaryAvailable) continue;
+        corp.primaryAvailableShares = primaryAvailable - seedQuantity;
+      } else {
+        const lot = lots.find(item => String(item?.id || "") === issueLotId);
+        const lotQuantity = Math.max(0, Math.floor(Number(lot?.quantity) || 0));
+        if (!lot || seedQuantity > lotQuantity) continue;
+        lot.quantity = lotQuantity - seedQuantity;
+        corp.primaryIssueLots = lots.filter(item => Math.max(0, Math.floor(Number(item?.quantity) || 0)) > 0);
+        corp.primaryAvailableShares = Math.max(0, Math.floor(Number(corp.primaryAvailableShares) || 0) - seedQuantity);
+      }
+      const companyCash = Math.max(0, Number(corp.cash) || 0);
+      if (companyCash + notional > 1e15) continue;
+      corp.cash = Math.round((companyCash + notional) * 100) / 100;
+    } else if (corp) {
+      const secondaryAvailable = Math.max(0, Math.floor(Number(corp.secondaryAvailableShares) || 0));
+      if (seedQuantity > secondaryAvailable) continue;
+      corp.secondaryAvailableShares = secondaryAvailable - seedQuantity;
+    }
+
+    const holding = makerAccount.hold[symbol] || { q: 0, a: 0 };
+    const previousQuantity = Math.max(0, Number(holding.q) || 0);
+    holding.a = previousQuantity > 0
+      ? ((Math.max(0, Number(holding.a) || 0) * previousQuantity) + notional) / (previousQuantity + seedQuantity)
+      : price;
+    holding.q = previousQuantity + seedQuantity;
+    makerAccount.hold[symbol] = holding;
+    makerAccount.cash = Math.max(0, makerAccount.cash - notional - fee);
     seeds.push({
       symbol, side: "buy", quantity: seedQuantity, price,
-      notional: seedQuantity * price,
-      fee: seedQuantity * price * 0.001,
-      tradeType: "inventory_seed"
+      notional, fee, tradeType: "inventory_seed"
     });
   }
   return seeds;
