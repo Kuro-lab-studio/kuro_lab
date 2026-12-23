@@ -391,7 +391,15 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
   };
   const runner = new KuroMarketBotRunner({ storage }, { KURO_BACKEND_DB: fixture.db });
   const startedAt = Date.now();
-  const started = await runner.start(startedAt);
+  const invalidMethod = await runner.fetch(new Request("https://market-bot-runner.internal/start", { method: "GET" }));
+  assert.equal(invalidMethod.status, 404);
+  const startedResponse = await runner.fetch(new Request("https://market-bot-runner.internal/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scheduledTime: startedAt })
+  }));
+  assert.equal(startedResponse.status, 200);
+  const started = await startedResponse.json();
   assert.equal(started.started, true);
   assert.equal(started.intervalMs, 3000);
 
