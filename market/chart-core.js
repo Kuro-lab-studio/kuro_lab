@@ -213,7 +213,9 @@
             ![t, o, h, l, c].every(Number.isFinite)) return null;
         return { t, o, h, l, c, v: Math.max(0, Number.isFinite(v) ? v : 0) };
       }).filter(Boolean);
-      const liveBars = toOHLC(historyPoints.slice()
+      const liveBars = toOHLC(historyPoints
+        .filter(point => Number(point?.[2]) > 0)
+        .slice()
         .sort((a, b) => Number(a?.[0]) - Number(b?.[0]))
         .map(point => ({
           t: Number(point?.[0]), price: Number(point?.[1]), volume: Math.max(0, Number(point?.[2]) || 0)
