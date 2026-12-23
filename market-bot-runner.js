@@ -110,6 +110,7 @@ export class KuroMarketBotRunner {
     try {
       result = await handleKuroMarketScheduledBots(this.env, {
         scheduledTime: Number(run.scheduledAt) + roundIndex * ROUND_INTERVAL_MS,
+        batchScheduledTime: Number(run.scheduledAt),
         roundIndex
       });
     } catch (error) {
