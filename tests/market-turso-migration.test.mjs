@@ -95,6 +95,9 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
     table.name,
     (table.indexes || []).map(sql => String(sql).match(/CREATE INDEX IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1]).filter(Boolean)
   ]));
+  const triggerNames = MARKET_TURSO_SYSTEM_SCHEMA.flatMap(table =>
+    (table.triggers || []).map(sql => String(sql).match(/CREATE TRIGGER IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1]).filter(Boolean)
+  );
   let fetchCalls = 0;
   globalThis.fetch = async (_input, init = {}) => {
     fetchCalls++;
@@ -124,6 +127,9 @@ test("fresh Turso preparation uses only canonical schema and never reads or copi
         cols = [{name:"name"}];
         const names = [...indexByTable.values()].flat();
         rows = names.map(name=>[{type:"text",value:name}]);
+      } else if (/^SELECT name FROM sqlite_master WHERE type='trigger'/i.test(sql)) {
+        cols = [{name:"name"}];
+        rows = triggerNames.map(name=>[{type:"text",value:name}]);
       } else if (/^SELECT status,tables_json/i.test(sql)) {
         cols = [{name:"status"},{name:"tables_json"}];
         rows = [];
