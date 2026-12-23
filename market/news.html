@@ -901,25 +901,35 @@ function quoteForArticle(article){
  return row&&Array.isArray(row.quotes)?row.quotes:[];
 }
 function quoteChart(quote){
- const points=Array.isArray(quote.points)?quote.points.filter(point=>Number.isFinite(Number(point.time))&&Number(point.price)>0):[];
+ const windowStart=Date.parse(quote.snapshotWindowStartAt||"");
+ const windowEnd=Date.parse(quote.snapshotWindowEndAt||"");
+ const points=(Array.isArray(quote.points)?quote.points:[])
+  .filter(point=>Number.isFinite(Number(point?.time))&&Number(point?.price)>0)
+  .filter(point=>(!Number.isFinite(windowStart)||Number(point.time)>=windowStart)&&
+    (!Number.isFinite(windowEnd)||Number(point.time)<=windowEnd))
+  .sort((a,b)=>Number(a.time)-Number(b.time));
  const tone=moveClass(quote.changePercent);
  const phase=quote.snapshotFinalized?"確定":"公開後24時間を集計中";
- const startAt=quote.snapshotWindowStartAt?new Date(quote.snapshotWindowStartAt):null;
- const endAt=quote.snapshotWindowEndAt?new Date(quote.snapshotWindowEndAt):null;
+ const startAt=Number.isFinite(windowStart)?new Date(windowStart):null;
+ const endAt=Number.isFinite(windowEnd)?new Date(windowEnd):null;
  const heading='<div class="related-title"><span>ニュース連動価格・公開後24時間</span><span>'+esc(phase)+'</span></div><div class="related-company">'+esc(quote.name)+' <span class="move-symbol">'+esc(quote.symbol)+'</span></div><div class="related-numbers"><span class="related-price">'+formatNum(quote.price)+' KCO</span><span class="change '+tone+'">'+formatPct(quote.changePercent)+'</span></div><div class="source-label">発表時点 '+formatNum(quote.publishedPrice)+' KCO</div>';
  if(points.length<2)return '<div class="article-market">'+heading+'<div class="no-history">固定期間内の価格履歴が2点未満のため、グラフは表示していません。発表時点の保存価格は固定されています。</div></div>';
  const values=points.map(point=>Number(point.price));
  let min=Math.min.apply(null,values),max=Math.max.apply(null,values);
  if(max===min){const pad=Math.max(max*.005,.01);min-=pad;max+=pad;}
- const coords=values.map((value,index)=>{
-  const x=(index/(values.length-1))*320;
-  const y=54-((value-min)/(max-min))*42;
-  return x.toFixed(1)+","+y.toFixed(1);
- }).join(" ");
- const firstTime=new Date(points[0].time),lastTime=new Date(points[points.length-1].time);
+ const firstTime=Number(points[0].time),lastTime=Number(points[points.length-1].time);
+ const domainStart=Number.isFinite(windowStart)?windowStart:firstTime;
+ const domainEnd=Number.isFinite(windowEnd)&&windowEnd>domainStart?windowEnd:lastTime;
+ const duration=Math.max(1,domainEnd-domainStart);
+ const coords=points.map(point=>{
+  const x=Math.max(0,Math.min(1,(Number(point.time)-domainStart)/duration))*320;
+  const y=54-((Number(point.price)-min)/(max-min))*42;
+  return x.toFixed(1)+','+y.toFixed(1);
+ }).join(' ');
+ const firstDate=new Date(firstTime),lastDate=new Date(lastTime);
  const dateOptions={month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"};
- const fromLabel=startAt&&!Number.isNaN(startAt.getTime())?startAt.toLocaleString("ja-JP",dateOptions):firstTime.toLocaleString("ja-JP",dateOptions);
- const toLabel=endAt&&!Number.isNaN(endAt.getTime())?endAt.toLocaleString("ja-JP",dateOptions):lastTime.toLocaleString("ja-JP",dateOptions);
+ const fromLabel=startAt?startAt.toLocaleString("ja-JP",dateOptions):firstDate.toLocaleString("ja-JP",dateOptions);
+ const toLabel=endAt?endAt.toLocaleString("ja-JP",dateOptions):lastDate.toLocaleString("ja-JP",dateOptions);
  return '<div class="article-market">'+heading+'<div class="mini-chart"><svg viewBox="0 0 320 62" preserveAspectRatio="none" role="img" aria-label="'+esc(quote.name)+'のニュース公開前後24時間の固定価格履歴"><line x1="0" y1="55" x2="320" y2="55" stroke="currentColor" opacity=".12" stroke-dasharray="3 4"></line><polyline points="'+coords+'" fill="none" stroke="'+(tone==="down"?"var(--red)":"var(--green)")+'" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline></svg></div><div class="chart-caption"><span>'+esc(fromLabel)+'</span><span>公開前24h〜公開後24h · '+esc(phase)+'</span><span>'+esc(toLabel)+'</span></div></div>';
 }
 function fxForArticle(article){
