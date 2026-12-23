@@ -81,6 +81,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       id INTEGER PRIMARY KEY CHECK (id=1),
       cash REAL NOT NULL DEFAULT 125000000,
       holdings_json TEXT NOT NULL DEFAULT '{}',
+      orders_json TEXT NOT NULL DEFAULT '[]',
       trade_count INTEGER NOT NULL DEFAULT 0,
       last_trade_at TEXT,
       version INTEGER NOT NULL DEFAULT 1,
