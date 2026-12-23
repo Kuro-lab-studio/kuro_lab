@@ -204,28 +204,47 @@
     for (const company of Array.isArray(companies) ? companies : []) {
       const symbol = String(company?.s || "").trim().toUpperCase();
       const symbolArchive = source[symbol] && typeof source[symbol] === "object" ? source[symbol] : {};
-      const rows = symbolArchive[String(interval)];
+      const storedRows = Array.isArray(symbolArchive[String(interval)]) ? symbolArchive[String(interval)] : [];
+      const historyPoints = Array.isArray(priceHistory?.[symbol]) ? priceHistory[symbol] : [];
+      const storedBars = storedRows.map(row => {
+        if (!Array.isArray(row) || row.length < 6) return null;
+        const [t, o, h, l, c, v] = row.map(Number);
+        if (!(t > 0 && o > 0 && h > 0 && l > 0 && c > 0) ||
+            ![t, o, h, l, c].every(Number.isFinite)) return null;
+        return { t, o, h, l, c, v: Math.max(0, Number.isFinite(v) ? v : 0) };
+      }).filter(Boolean);
+      const liveBars = toOHLC(historyPoints.slice()
+        .sort((a, b) => Number(a?.[0]) - Number(b?.[0]))
+        .map(point => ({
+          t: Number(point?.[0]), price: Number(point?.[1]), volume: Math.max(0, Number(point?.[2]) || 0)
+        })), range);
+      const rows = mergeLiveBars(storedBars, liveBars).map(bar =>
+        [bar.t, bar.o, bar.h, bar.l, bar.c, Math.max(0, Number(bar.v) || 0)]
+      );
       const hasAnyHistory = Object.values(symbolArchive).some(items => Array.isArray(items) && items.length) ||
-        (Array.isArray(priceHistory?.[symbol]) && priceHistory[symbol].length > 0);
+        historyPoints.length > 0;
       if (!symbol || !hasAnyHistory) continue;
       if (!Array.isArray(rows) || !rows.length) {
         let latestTimestamp = 0, latestPrice = null;
         for (const items of Object.values(symbolArchive)) {
-          const last = Array.isArray(items) ? items[items.length - 1] : null;
-          const timestamp = Number(last?.[0]), close = Number(last?.[4]);
-          if (timestamp > latestTimestamp && close > 0) {
-            latestTimestamp = timestamp;
-            latestPrice = close;
+          for (const row of Array.isArray(items) ? items : []) {
+            const timestamp = Number(row?.[0]), close = Number(row?.[4]);
+            if (timestamp > 0 && timestamp < firstBucket && timestamp > latestTimestamp &&
+                close > 0 && Number.isFinite(close)) {
+              latestTimestamp = timestamp;
+              latestPrice = close;
+            }
           }
         }
-        for (const point of Array.isArray(priceHistory?.[symbol]) ? priceHistory[symbol] : []) {
+        for (const point of historyPoints) {
           const timestamp = Number(point?.[0]), price = Number(point?.[1]);
-          if (timestamp > latestTimestamp && price > 0) {
+          if (timestamp > 0 && timestamp < firstBucket && timestamp > latestTimestamp &&
+              price > 0 && Number.isFinite(price)) {
             latestTimestamp = timestamp;
             latestPrice = price;
           }
         }
-        const baseline = latestPrice || Number(company?.p) || Number(company?.o);
+        const baseline = latestPrice || Number(company?.o);
         if (baseline > 0 && Number.isFinite(baseline)) {
           active.push({ symbol, map: new Map(), baseline });
         }
