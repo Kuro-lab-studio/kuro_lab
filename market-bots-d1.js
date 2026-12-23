@@ -1,8 +1,7 @@
 import {
   marketJson, marketParseJson, marketGetAll, marketRequireAdmin, marketGetSharedRow,
   marketExecutePendingOrders, marketApplyStockTrade, marketGetHeldStockShares,
-  marketEnsureCompanyShareInventory, marketGuardedBatch, marketAdminAudit, marketNormalizeState,
-  marketMatchAggregateBotOrders
+  marketEnsureCompanyShareInventory, marketGuardedBatch, marketAdminAudit, marketNormalizeState
 } from "./kuro-market-d1.js";
 
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
@@ -13,10 +12,14 @@ const ORIGINS = new Set([
   "https://admin.kurolab.cc.cd"
 ]);
 
-// A single background market engine owns one consolidated portfolio.
+// Two independent virtual market participants share the same real order book.
 const MARKET_BOT_INITIAL_CASH = 125000000;
-const MARKET_BOT_ID = "kuro-market-aggregate";
-const MARKET_BOT_NAME = "統合市場AI";
+const MARKET_BOT_DEFINITIONS = Object.freeze([
+  { botId: "kuro-market-maker", botName: "BOT A：マーケットメーカー", role: "market_maker" },
+  { botId: "kuro-market-trader", botName: "BOT B：アクティブトレーダー", role: "active_trader" }
+]);
+const MARKET_BOT_ID = "kuro-market-maker";
+const MARKET_BOT_NAME = "BOT A：マーケットメーカー";
 const BOT_SCHEDULE_INTERVAL_MS = 60 * 1000;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const aggregatePortfolioReady = new WeakSet();
@@ -60,17 +63,18 @@ function normalizeMarketBotStrategyLevels(value, fallbackBalancedLevel = 50) {
 }
 
 async function clearAggregateBotMakerOrders(db, now = new Date().toISOString()) {
-  const portfolio = await db.prepare(
-    "SELECT orders_json,version FROM market_bot_portfolio WHERE id=1 LIMIT 1"
-  ).first();
-  const orders = marketParseJson(portfolio?.orders_json, []);
-  if (!portfolio || !Array.isArray(orders) || !orders.length) return false;
+  const portfolios = await marketGetAll(db.prepare(
+    "SELECT bot_id,orders_json,version FROM market_bot_portfolios"
+  ));
+  const changed = portfolios.filter(row => {
+    const orders = marketParseJson(row.orders_json, []);
+    return Array.isArray(orders) && orders.length > 0;
+  });
+  if (!changed.length) return false;
   const shared = await marketGetSharedRow(db);
-  const operations = [
-    db.prepare(
-      "UPDATE market_bot_portfolio SET orders_json='[]',version=version+1,updated_at=? WHERE id=1 AND version=?"
-    ).bind(now, Number(portfolio.version) || 1)
-  ];
+  const operations = changed.map(row => db.prepare(
+    "UPDATE market_bot_portfolios SET orders_json='[]',version=version+1,updated_at=? WHERE bot_id=? AND version=?"
+  ).bind(now, row.bot_id, Number(row.version) || 1));
   if (shared) {
     operations.push(db.prepare(
       "UPDATE market_shared_state SET version=version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
@@ -109,6 +113,33 @@ async function ensureAggregateBotPortfolio(db) {
     }
   }
 
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_bot_portfolios (" +
+    "bot_id TEXT PRIMARY KEY,bot_name TEXT NOT NULL,role TEXT NOT NULL,cash REAL NOT NULL DEFAULT 0," +
+    "holdings_json TEXT NOT NULL DEFAULT '{}',orders_json TEXT NOT NULL DEFAULT '[]'," +
+    "trade_count INTEGER NOT NULL DEFAULT 0,last_trade_at TEXT,version INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS market_bot_trades (" +
+    "id TEXT PRIMARY KEY,bot_id TEXT NOT NULL,symbol TEXT NOT NULL,side TEXT NOT NULL CHECK(side IN ('buy','sell'))," +
+    "quantity INTEGER NOT NULL,price REAL NOT NULL,notional REAL NOT NULL,fee REAL NOT NULL DEFAULT 0," +
+    "created_at TEXT NOT NULL,match_id TEXT NOT NULL DEFAULT '',counterparty_bot_id TEXT NOT NULL DEFAULT ''," +
+    "trade_type TEXT NOT NULL DEFAULT 'bot_user')"
+  ).run();
+  const tradeInfo = await db.prepare("PRAGMA table_info(market_bot_trades)").all();
+  const tradeColumns = new Set((tradeInfo?.results || []).map(row => String(row.name || "")));
+  for (const [name, ddl] of [
+    ["match_id", "ALTER TABLE market_bot_trades ADD COLUMN match_id TEXT NOT NULL DEFAULT ''"],
+    ["counterparty_bot_id", "ALTER TABLE market_bot_trades ADD COLUMN counterparty_bot_id TEXT NOT NULL DEFAULT ''"],
+    ["trade_type", "ALTER TABLE market_bot_trades ADD COLUMN trade_type TEXT NOT NULL DEFAULT 'bot_user'"]
+  ]) {
+    if (tradeColumns.has(name)) continue;
+    try { await db.prepare(ddl).run(); }
+    catch (error) { if (!/duplicate column name/i.test(String(error?.message || error))) throw error; }
+  }
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_market_bot_portfolios_updated ON market_bot_portfolios(updated_at DESC)"
+  ).run();
   const info = await db.prepare("PRAGMA table_info(market_bot_settings)").all();
   const columns = new Set((info?.results || []).map(row => String(row.name || "")));
   const additions = [
@@ -165,6 +196,55 @@ async function ensureAggregateBotPortfolio(db) {
   await db.prepare(
     "INSERT OR IGNORE INTO market_bot_portfolio(id,cash,holdings_json,trade_count,last_trade_at,version,updated_at) VALUES(1,?,'{}',0,NULL,1,?)"
   ).bind(MARKET_BOT_INITIAL_CASH,new Date().toISOString()).run();
+
+  const existingBots = await marketGetAll(db.prepare(
+    "SELECT bot_id FROM market_bot_portfolios"
+  ));
+  const existingBotIds = new Set(existingBots.map(row => String(row.bot_id || "")));
+  if (existingBotIds.size === 0) {
+    const legacyPortfolio = await db.prepare(
+      "SELECT cash,holdings_json,orders_json,trade_count,last_trade_at FROM market_bot_portfolio WHERE id=1 LIMIT 1"
+    ).first();
+    const totalCash = Math.max(0, Number(legacyPortfolio?.cash) || 0);
+    const makerCash = Math.floor(totalCash * 5000) / 10000;
+    const traderCash = Math.max(0, totalCash - makerCash);
+    const oldHoldings = marketParseJson(legacyPortfolio?.holdings_json, {});
+    const makerHoldings = {}, traderHoldings = {};
+    for (const [symbol, raw] of Object.entries(oldHoldings && typeof oldHoldings === "object" ? oldHoldings : {})) {
+      const quantity = Math.max(0, Math.floor(Number(raw?.q) || 0));
+      if (!quantity) continue;
+      const makerQuantity = Math.floor(quantity / 2);
+      const traderQuantity = quantity - makerQuantity;
+      const average = Math.max(0, Number(raw?.a) || 0);
+      if (makerQuantity) makerHoldings[symbol] = { q: makerQuantity, a: average };
+      if (traderQuantity) traderHoldings[symbol] = { q: traderQuantity, a: average };
+    }
+    const oldTradeCount = Math.max(0, Math.floor(Number(legacyPortfolio?.trade_count) || 0));
+    const makerTrades = Math.floor(oldTradeCount / 2);
+    const traderTrades = oldTradeCount - makerTrades;
+    const now = new Date().toISOString();
+    await db.batch(MARKET_BOT_DEFINITIONS.map((bot, index) => db.prepare(
+      "INSERT OR IGNORE INTO market_bot_portfolios(bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at) " +
+      "VALUES(?,?,?,?,?,'[]',?,?,1,?)"
+    ).bind(
+      bot.botId, bot.botName, bot.role, index === 0 ? makerCash : traderCash,
+      JSON.stringify(index === 0 ? makerHoldings : traderHoldings),
+      index === 0 ? makerTrades : traderTrades,
+      legacyPortfolio?.last_trade_at || null, now
+    )));
+    // Old open orders are intentionally canceled; their reserved balances become available again.
+  } else {
+    const rows = await marketGetAll(db.prepare(
+      "SELECT bot_id FROM market_bot_portfolios"
+    ));
+    for (const bot of MARKET_BOT_DEFINITIONS) {
+      if (rows.some(row => String(row.bot_id) === bot.botId)) continue;
+      await db.prepare(
+        "INSERT OR IGNORE INTO market_bot_portfolios(bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at) " +
+        "VALUES(?,?,?,0,'{}','[]',0,NULL,1,?)"
+      ).bind(bot.botId, bot.botName, bot.role, new Date().toISOString()).run();
+    }
+  }
   aggregatePortfolioReady.add(db);
 }
 
