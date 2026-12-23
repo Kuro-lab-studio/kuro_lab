@@ -1493,6 +1493,44 @@ test("KCO FX trade is rejected while the shared market is halted", async () => {
   });
 });
 
+test("KCO FX buy and sell normalize legacy wallet strings and persist balances and history", async () => {
+  await withAuthFetch(async () => {
+    const now = new Date().toISOString();
+    const account = {
+      user_id: USER_ID, cash: 100, holdings_json: "{}",
+      wallets_json: JSON.stringify({ USD: { q: "10", c: "10" } }),
+      orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: now, updated_at: now
+    };
+    const db = fakeDb({ account });
+    const buy = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "fx_trade", side: "buy", currency: "USD", quantity: 5
+    }), { KURO_BACKEND_DB: db });
+    const bought = await buy.json();
+    assert.equal(buy.status, 200, JSON.stringify(bought));
+    const buyRate = 1 * (1 - 0.0004 / 2);
+    const buyCost = 5 / buyRate;
+    assert.ok(Math.abs(bought.account.cash - (100 - buyCost)) < 1e-8);
+    assert.deepEqual(bought.account.wal.USD, { q: 15, c: 10 + buyCost });
+    assert.equal(bought.account.fxh[0].side, "buy");
+
+    const sell = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "fx_trade", side: "sell", currency: "USD", quantity: 3
+    }), { KURO_BACKEND_DB: db });
+    const sold = await sell.json();
+    assert.equal(sell.status, 200, JSON.stringify(sold));
+    const sellRate = 1 * (1 + 0.0004 / 2);
+    const proceeds = 3 / sellRate;
+    const allocatedCost = (10 + buyCost) * (3 / 15);
+    assert.ok(Math.abs(sold.account.cash - (100 - buyCost + proceeds)) < 1e-8);
+    assert.ok(Math.abs(sold.account.wal.USD.q - 12) < 1e-8);
+    assert.ok(Math.abs(sold.account.wal.USD.c - (10 + buyCost - allocatedCost)) < 1e-8);
+    assert.ok(Math.abs(sold.account.fxh[0].pl - (proceeds - allocatedCost)) < 1e-8);
+    assert.equal(sold.account.fxh[0].side, "sell");
+    assert.equal(sold.account.fxh[1].side, "buy");
+  });
+});
+
 test("company share split updates only the shared market when no account holds shares", async () => {
   await withAuthFetch(async () => {
     const db = fakeDb();
