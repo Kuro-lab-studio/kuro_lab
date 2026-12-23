@@ -1,6 +1,7 @@
 const SUPABASE_URL = "https://cprvpphlfpmiegjiutjn.supabase.co";
 const SUPABASE_KEY = "sb_publishable_BYPUfB0lrh26jV8_6ZQnpQ_wfAKOVyn";
 const MARKET_FEE = 0.001;
+const MARKET_BOT_PARTICIPANT_ID = "kuro-market-aggregate";
 const MARKET_INITIAL_CASH = 10000;
 const FX_SPREAD = 0.0004;
 const MARKET_TICK_MS = 3000;
@@ -172,6 +173,62 @@ async function marketAccountWithOpenOrders(db) {
     "SELECT user_id,cash,holdings_json,wallets_json,orders_json,history_json,fx_history_json,version,created_at,updated_at " +
     "FROM market_user_accounts WHERE orders_json IS NOT NULL AND orders_json <> '' AND orders_json <> '[]'"
   ));
+}
+
+async function marketBotPortfolioWithOpenOrders(db) {
+  try {
+    const row = await db.prepare(
+      "SELECT id,cash,holdings_json,orders_json,version,updated_at " +
+      "FROM market_bot_portfolio WHERE id=1 LIMIT 1"
+    ).first();
+    if (!row) return null;
+    return {
+      user_id: MARKET_BOT_PARTICIPANT_ID,
+      cash: Number(row.cash) || 0,
+      holdings_json: String(row.holdings_json || "{}"),
+      wallets_json: "{}",
+      orders_json: String(row.orders_json || "[]"),
+      history_json: "[]",
+      fx_history_json: "[]",
+      version: Number(row.version) || 1,
+      created_at: row.updated_at || new Date().toISOString(),
+      updated_at: row.updated_at || null,
+      is_market_bot: true
+    };
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (/no such table.*market_bot_portfolio|no such column.*orders_json/i.test(message)) return null;
+    throw error;
+  }
+}
+
+function marketBotPortfolioPrepareUpdate(db, account, expectedVersion, tradeRows, now) {
+  const trades = Array.isArray(tradeRows) ? tradeRows : [];
+  const update = db.prepare(
+    "UPDATE market_bot_portfolio SET cash=?,holdings_json=?,orders_json=?," +
+    "trade_count=trade_count+?,last_trade_at=CASE WHEN ?>0 THEN ? ELSE last_trade_at END," +
+    "version=version+1,updated_at=? WHERE id=1 AND version=?"
+  ).bind(
+    Number(account.cash) || 0,
+    JSON.stringify(account.hold || {}),
+    JSON.stringify(Array.isArray(account.ord) ? account.ord : []),
+    trades.length,
+    trades.length,
+    now,
+    now,
+    Number(expectedVersion) || 1
+  );
+  const statements = [update];
+  for (const trade of trades) {
+    statements.push(db.prepare(
+      "INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at) " +
+      "VALUES(?,?,?,?,?,?,?,?,?)"
+    ).bind(
+      crypto.randomUUID(), MARKET_BOT_PARTICIPANT_ID, trade.symbol, trade.side,
+      trade.quantity, trade.price, trade.notional, trade.fee, now
+    ));
+  }
+  return statements;
 }
 function marketAccountRowFromModel(existing, userId, account, now) {
   return {
