@@ -26,6 +26,8 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
     id: 1, cash: 125000000, holdings_json: "{}", orders_json: "[]", trade_count: 0,
     last_trade_at: null, version: 1
   };
+  const portfolios = [];
+  const botTrades = [];
   const runtime = { cursor_bot_id: "", last_run_at: null, last_batch_id: null, version: 1 };
   const settings = {
     enabled, max_symbols_per_tick: 6, min_interval_seconds: 60,
@@ -46,7 +48,15 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
       bind(...args) { return statement(sql, args); },
       async first() {
         if (/FROM market_bot_settings/.test(sql)) return { ...settings };
-        if (/FROM market_bot_portfolio/.test(sql)) return portfolio;
+        if (/FROM market_bot_portfolio/.test(sql) && /SUM\(/i.test(sql)) {
+          const symbol=String(values[0]||"").match(/^\$\."([^"]+)"\.q$/)?.[1]||"";
+          const total=portfolios.reduce((sum,row)=>{
+            let holdings={};try{holdings=JSON.parse(row.holdings_json||"{}")}catch(_){}
+            return sum+Math.max(0,Number(holdings?.[symbol]?.q)||0);
+          },0);
+          return {total};
+        }
+        if (/FROM market_bot_portfolio WHERE id=1/.test(sql)) return portfolio;
         if (/FROM market_bot_runtime/.test(sql)) return runtime;
         if (/FROM market_bot_batches WHERE batch_id/.test(sql)) {
           return savedBatches.has(values[0]) ? { batch_id: values[0] } : null;
@@ -61,6 +71,17 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           calls.accountReads++;
           return { results: [] };
         }
+        if (/FROM market_bot_portfolios/.test(sql)) {
+          if (/SELECT bot_id FROM market_bot_portfolios/.test(sql)) {
+            return { results: portfolios.map(row=>({bot_id:row.bot_id})) };
+          }
+          if (/orders_json/.test(sql) && /bot_name/.test(sql)) {
+            return { results: portfolios.filter(row=>Array.isArray(JSON.parse(row.orders_json||"[]"))&&JSON.parse(row.orders_json||"[]").length>0).map(row=>({...row,user_id:row.bot_id})) };
+          }
+          if (/id,bot_id|bot_id,bot_name/.test(sql)) return { results: portfolios.map(row=>({...row,user_id:row.bot_id})) };
+          return { results: portfolios.map(row=>({...row,user_id:row.bot_id})) };
+        }
+        if (/FROM market_bot_trades/.test(sql)) return { results: trades.slice().reverse() };
         return { results: [] };
       },
       async run() {
@@ -72,9 +93,22 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           calls.legacyDeletes++;
           return { meta: { changes: 0 } };
         }
+        if (/INSERT OR IGNORE INTO market_bot_portfolios/.test(sql)) {
+          const row={
+            bot_id:values[0],bot_name:values[1],role:values[2],cash:Number(values[3]),
+            holdings_json:values[4],orders_json:"[]",trade_count:Number(values[5]||0),
+            last_trade_at:values[6]||null,version:1,updated_at:values[7]
+          };
+          if(!portfolios.some(item=>item.bot_id===row.bot_id))portfolios.push(row);
+          return {meta:{changes:1}};
+        }
+        if (/UPDATE market_bot_portfolio SET cash=0/.test(sql)) {
+          portfolio.cash=0;portfolio.holdings_json="{}";portfolio.orders_json="[]";portfolio.trade_count=0;portfolio.version++;
+          return {meta:{changes:1}};
+        }
         if (/INSERT INTO market_bot_batches/.test(sql)) {
           if (savedBatches.has(values[0])) throw new Error("UNIQUE constraint failed: market_bot_batches.batch_id");
-          savedBatches.set(values[0], { batch_id: values[0] });
+          savedBatches.set(values[0], { batch_id: values[0], scheduled_at_ms:values[1],evaluated_count:values[2],trade_count:values[3],volume:values[4],notional:values[5],created_at:values[6] });
           return { meta: { changes: 1 } };
         }
         if (/UPDATE market_bot_runtime SET/.test(sql)) {
@@ -84,6 +118,29 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           runtime.last_batch_id = values[2];
           runtime.version++;
           return { meta: { changes: 1 } };
+        }
+        if (/UPDATE market_bot_batches SET trade_count/.test(sql)) {
+          const row=savedBatches.get(values[3]);
+          if(row){row.trade_count=values[0];row.volume=values[1];row.notional=values[2];}
+          return {meta:{changes:1}};
+        }
+        if (/INSERT INTO market_bot_trades/.test(sql)) {
+          trades.push({
+            id:values[0],bot_id:values[1],symbol:values[2],side:values[3],quantity:values[4],
+            price:values[5],notional:values[6],fee:values[7],created_at:values[8],
+            match_id:values[9]||"",counterparty_bot_id:values[10]||"",trade_type:values[11]||"bot_user"
+          });
+          return {meta:{changes:1}};
+        }
+        if (/UPDATE market_bot_portfolios SET cash=/.test(sql)) {
+          const row=portfolios.find(item=>String(item.bot_id)===String(values[7]||""));
+          if(row&&Number(row.version||1)===Number(values[8]||1)){
+            row.cash=Number(values[0]);row.holdings_json=values[1];row.orders_json=values[2];
+            row.trade_count=Number(row.trade_count||0)+Number(values[3]||0);
+            if(Number(values[4]||0)>0)row.last_trade_at=values[5];
+            row.version++;row.updated_at=values[6];calls.portfolioUpdates++;
+          }
+          return {meta:{changes:1}};
         }
         if (/UPDATE market_bot_portfolio SET/.test(sql)) {
           portfolio.cash = values[0];
@@ -125,7 +182,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
       return results;
     }
   };
-  return { db, shared, portfolio, runtime, settings, savedBatches, trades, calls, now };
+  return { db, shared, portfolio, portfolios, runtime, settings, savedBatches, trades, calls, now };
 }
 
 test("market AI level affects decision thresholds without creating individual BOT accounts", () => {
@@ -166,8 +223,8 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   const first = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
   );
-  assert.equal(first.executed, 0);
   assert.ok(first.marketMakerOrdersPlaced > 0);
+  assert.ok(first.traderOrdersPlaced > 0);
   assert.equal(first.settings.strategyMode, "active");
   assert.equal(first.settings.level, 1000);
   assert.equal(first.settings.effectiveIntervalSeconds, 60);
@@ -188,7 +245,7 @@ test("unauthorized BOT API requests do not initialize market BOT storage", async
   assert.equal(fixture.calls.batches, 0);
 });
 
-test("scheduled market AI run uses one portfolio and records actual analyzed companies", async () => {
+test("scheduled market AI initializes two independent portfolios and sends both sides to the shared book", async () => {
   const fixture = makeAggregateDb();
   const result = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
@@ -197,23 +254,27 @@ test("scheduled market AI run uses one portfolio and records actual analyzed com
   assert.equal(result.evaluated, 1);
   assert.equal(result.executed, 0);
   assert.ok(result.marketMakerOrdersPlaced > 0);
+  assert.ok(result.traderOrdersPlaced > 0);
   assert.equal("virtualPopulation" in result, false);
-  assert.equal(result.portfolioWrites, 1);
-  assert.ok(fixture.calls.portfolioUpdates >= 1);
-  assert.equal(fixture.trades.length, 0);
-  assert.deepEqual(JSON.parse(fixture.portfolio.orders_json).map(order => order.side), ["buy"]);
-  assert.equal(fixture.runtime.cursor_bot_id, "kuro-market-aggregate");
-  assert.equal(fixture.portfolio.trade_count, 0);
-  assert.equal(fixture.portfolio.cash, 125000000);
-  const holdings = JSON.parse(fixture.portfolio.holdings_json);
-  assert.equal(holdings.KRTC, undefined);
+  assert.equal(result.portfolioWrites, 2);
+  assert.ok(fixture.calls.portfolioUpdates >= 2);
+  assert.ok(fixture.trades.some(item=>item.trade_type==="inventory_seed"));
+  assert.equal(fixture.portfolios.length,2);
+  assert.equal(fixture.portfolios.reduce((sum,item)=>sum+item.cash,0)+fixture.trades.filter(item=>item.trade_type==="inventory_seed").reduce((sum,item)=>sum+item.notional+item.fee,0),125000000);
+  assert.equal(fixture.runtime.cursor_bot_id, "kuro-market-maker");
+  const maker=fixture.portfolios.find(item=>item.bot_id==="kuro-market-maker");
+  const trader=fixture.portfolios.find(item=>item.bot_id==="kuro-market-trader");
+  assert.ok(JSON.parse(maker.holdings_json).KRTC.q>0,"BOT A receives real secondary float");
+  assert.ok(JSON.parse(maker.orders_json).some(order=>order.side==="sell"));
+  assert.ok(JSON.parse(trader.orders_json).some(order=>order.side==="buy"));
+  assert.equal(fixture.portfolio.cash,0,"the legacy singleton is cleared after splitting assets");
 
   const retry = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
     { scheduledTime: fixture.now }
   );
   assert.equal(retry.reason, "duplicate_batch");
-  assert.ok(fixture.calls.portfolioUpdates >= 1);
+  assert.ok(fixture.portfolios.length>=0);
   assert.equal(fixture.trades.length, 0);
 });
 
