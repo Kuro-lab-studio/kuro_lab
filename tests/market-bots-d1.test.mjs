@@ -439,7 +439,22 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
     async getAlarm() { return alarmTime; },
     async deleteAlarm() { alarmTime = null; }
   };
-  const runner = new KuroMarketBotRunner({ storage }, { KURO_BACKEND_DB: fixture.db });
+  const realtimeEvents = [];
+  const realtimeNamespace = {
+    idFromName(name) { assert.equal(name, "global-market-feed"); return name; },
+    get(id) {
+      return {
+        async fetch(request) {
+          realtimeEvents.push({ id, url: request.url, method: request.method, event: request.headers.get("X-Kuro-Market-Event") });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+      };
+    }
+  };
+  const runner = new KuroMarketBotRunner({ storage }, {
+    KURO_BACKEND_DB: fixture.db,
+    KURO_MARKET_REALTIME: realtimeNamespace
+  });
   const startedAt = fixture.now;
   const invalidMethod = await runner.fetch(new Request("https://market-bot-runner.internal/start", { method: "GET" }));
   assert.equal(invalidMethod.status, 404);
@@ -475,6 +490,11 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
   assert.equal(fixture.calls.accountReads, 20, "each alarm must obtain a fresh order-book account snapshot");
   assert.ok(fixture.trades.some(item => item.trade_type === "bot_to_bot"),
     "distributed rounds should continue to create actual backed matches");
+  assert.ok(realtimeEvents.length > 0, "executed BOT rounds should notify connected market charts");
+  assert.ok(realtimeEvents.every(event =>
+    event.id === "global-market-feed" && event.method === "POST" &&
+    event.event === "worker-internal" && event.url.endsWith("/publish")
+  ), "BOT realtime notifications must use the internal event endpoint");
 });
 test("unauthorized BOT API requests do not initialize market BOT storage", async () => {
   const fixture = makeAggregateDb();
