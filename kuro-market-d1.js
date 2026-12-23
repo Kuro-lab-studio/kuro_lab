@@ -3704,7 +3704,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
         "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0)=? THEN 1 ELSE 0 END FROM market_user_accounts"
       ).bind(quantityPath, humanShares);
       const botShareTotalGuard = db.prepare(
-        "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0)=? THEN 1 ELSE 0 END FROM market_bot_portfolio WHERE id=1"
+        "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0)=? THEN 1 ELSE 0 END FROM market_bot_portfolios"
       ).bind(quantityPath, botShares);
       const accountUpdate = db.prepare(
         "UPDATE market_user_accounts SET cash=cash+?*CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL),version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
