@@ -69,7 +69,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
               }, 0);
               return { total };
             }
-            return botPortfolio;
+            return botPortfolio || { id: 1, cash: 125000000, holdings_json: "{}", orders_json: "[]", trade_count: 0, last_trade_at: null, version: 1, updated_at: new Date().toISOString() };
           }
           if (/FROM market_company_sessions/.test(sql)) {
             const valid = String(values[0] || "") === companySessionHash && String(values[1] || "") === "KRTC" &&
