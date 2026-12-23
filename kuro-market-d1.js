@@ -179,7 +179,8 @@ async function marketBotPortfolioWithOpenOrders(db) {
   try {
     const row = await db.prepare(
       "SELECT id,cash,holdings_json,orders_json,version,updated_at " +
-      "FROM market_bot_portfolio WHERE id=1 LIMIT 1"
+      "FROM market_bot_portfolio WHERE id=1 " +
+      "AND EXISTS(SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1) LIMIT 1"
     ).first();
     if (!row) return null;
     const openOrders = parseJson(row.orders_json, []);
@@ -199,7 +200,7 @@ async function marketBotPortfolioWithOpenOrders(db) {
     };
   } catch (error) {
     const message = String(error?.message || error);
-    if (/no such table.*market_bot_portfolio|no such column.*orders_json/i.test(message)) return null;
+    if (/no such table.*market_bot_portfolio|no such table.*market_bot_settings|no such column.*orders_json/i.test(message)) return null;
     throw error;
   }
 }
