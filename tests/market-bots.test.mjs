@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies, buildAggregateMarketMakerOrders } from "../market-bots-d1.js";
+import { chooseAggregateSide, resolveAggregateQuote, rankAggregateCompanies, buildAggregateMarketMakerOrders, buildAggregateTraderOrders } from "../market-bots-d1.js";
 import { marketMatchAggregateBotOrders } from "../kuro-market-d1.js";
 
 const state={newsArticles:[]};
@@ -258,6 +258,31 @@ test("market maker adds an inventory-backed ask when the BOT owns shares",()=>{
  assert.equal(bid.lp,ask.lp,"active Lv.1000 should keep a zero-spread two-sided quote");
  assert.ok(ask.q<=40);
  assert.equal(ask.sym,"KRTC");
+});
+
+test("active trader places only a cash-backed buy when it has no shares",()=>{
+ const company={s:"KRTC",p:100,o:100,sh:1000000};
+ const orders=buildAggregateTraderOrders(
+  [company],{newsArticles:[]},{cash:10000,hold:{}},
+  {activity_percent:1000,max_order_value_kco:625000},"active",1000,10,1700000000000
+ );
+ assert.equal(orders.length,1);
+ assert.equal(orders[0].side,"buy");
+ assert.equal(orders[0].lp,100);
+ assert.ok(orders[0].q*orders[0].lp*1.001<=10000+1e-7);
+ assert.equal(orders[0].marketBot,"kuro-market-trader");
+});
+
+test("active trader sells only its own profitable inventory",()=>{
+ const company={s:"KRTC",p:101,o:100,sh:1000000};
+ const orders=buildAggregateTraderOrders(
+  [company],{newsArticles:[]},{cash:10000,hold:{KRTC:{q:12,a:100}}},
+  {activity_percent:1000,max_order_value_kco:625000},"active",1000,10,1700000000000
+ );
+ assert.equal(orders.length,1);
+ assert.equal(orders[0].side,"sell");
+ assert.equal(orders[0].q,12);
+ assert.equal(orders[0].lp,101);
 });
 
 test("market maker skips unquoted companies without a verified primary quote and never creates phantom inventory",()=>{
