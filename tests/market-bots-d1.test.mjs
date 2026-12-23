@@ -263,7 +263,7 @@ test("active 1000% mode runs twenty fresh market and matching rounds within one 
   assert.equal(result.evaluated, 20);
   assert.ok(result.marketMakerOrdersPlaced >= 10, "BOT A should refresh liquidity each micro-round");
   assert.equal(fixture.savedBatches.size, 1, "all micro-rounds belong to one minute batch");
-  assert.equal(fixture.savedBatches.get(result.batchId).evaluated_count, 10);
+  assert.equal(fixture.savedBatches.get(result.batchId).evaluated_count, 20);
   assert.equal(result.inventorySeedTrades, 1, "opening inventory is seeded only once per minute");
 });
 
