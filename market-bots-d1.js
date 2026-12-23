@@ -59,6 +59,27 @@ function normalizeMarketBotStrategyLevels(value, fallbackBalancedLevel = 50) {
   return levels;
 }
 
+async function clearAggregateBotMakerOrders(db, now = new Date().toISOString()) {
+  const portfolio = await db.prepare(
+    "SELECT orders_json,version FROM market_bot_portfolio WHERE id=1 LIMIT 1"
+  ).first();
+  const orders = marketParseJson(portfolio?.orders_json, []);
+  if (!portfolio || !Array.isArray(orders) || !orders.length) return false;
+  const shared = await marketGetSharedRow(db);
+  const operations = [
+    db.prepare(
+      "UPDATE market_bot_portfolio SET orders_json='[]',version=version+1,updated_at=? WHERE id=1 AND version=?"
+    ).bind(now, Number(portfolio.version) || 1)
+  ];
+  if (shared) {
+    operations.push(db.prepare(
+      "UPDATE market_shared_state SET version=version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
+    ).bind(now, Number(shared.version) || 1));
+  }
+  await marketGuardedBatch(db, operations);
+  return true;
+}
+
 async function ensureAggregateBotPortfolio(db) {
   if (!db || aggregatePortfolioReady.has(db)) return;
   if (typeof db.batch !== "function") throw Object.assign(new Error("BOT統合ポートフォリオを初期化できません。"), { status: 503 });
@@ -490,6 +511,7 @@ export async function handleKuroMarketBotsRequest(request, env) {
       if (Number(result?.meta?.changes || 0) !== 1) {
         throw Object.assign(new Error("BOT設定を更新できませんでした。"), { status: 503 });
       }
+      if (!enabled) await clearAggregateBotMakerOrders(db, now);
       await marketAdminAudit(
         db, auth.user.id,
         enabled ? "market_bots_resume" : "market_bots_stop",
@@ -560,6 +582,7 @@ export async function handleKuroMarketBotsRequest(request, env) {
         maxOrderValueKco,level,timingMode,adaptiveFrequency:Boolean(adaptiveFrequency),
         tradingStartTime:startText,tradingEndTime:endText,strategyMode,strategyLevels:normalizedLevels
       });
+      if (!enabled) await clearAggregateBotMakerOrders(db, now);
     } else if (action === "bot") {
       throw Object.assign(new Error("BOTは統合管理方式のため、投資家ごとの個別設定はできません。"), { status: 400 });
     } else {
