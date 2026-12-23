@@ -5980,8 +5980,8 @@ export async function handleKuroMarketRequest(request, env) {
   const db = await getKuroMarketDb(env);
   if (!db) return json({ error: "市場データベースに接続できません。" }, 503, origin);
   try {
-    await ensureMarketTradeAggregationSchema(db);
     if (url.pathname === "/api/kuro-market/trade-history" && request.method === "GET") {
+      await ensureMarketTradeAggregationSchema(db);
       const auth = await authenticate(request, env);
       const requestedLimit = Math.max(1, Math.min(730, Math.floor(Number(url.searchParams.get("limit")) || 365)));
       const daily = await readKuroMarketArchivedTradeSummary(db, auth.user.id, requestedLimit);
@@ -6015,7 +6015,10 @@ export async function handleKuroMarketRequest(request, env) {
       const initialVersion = Number(shared?.version || 1);
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
-      if (!companyOnly) shared = await executePendingOrders(db, shared);
+      if (!companyOnly) {
+        await ensureMarketTradeAggregationSchema(db);
+        shared = await executePendingOrders(db, shared);
+      }
       let account = null;
       if (auth.user) {
         const row = await ensureUserAccount(db, auth.user.id);
@@ -6122,6 +6125,7 @@ export async function handleKuroMarketRequest(request, env) {
       },200,origin);
     }
     if (url.pathname === "/api/kuro-market/trade" && request.method === "POST") {
+      await ensureMarketTradeAggregationSchema(db);
       const auth = await authenticate(request, env);
       const raw = await request.text();
       if (new TextEncoder().encode(raw).byteLength > 12000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
