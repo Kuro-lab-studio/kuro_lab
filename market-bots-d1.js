@@ -21,6 +21,8 @@ const MARKET_BOT_DEFINITIONS = Object.freeze([
 const MARKET_BOT_ID = "kuro-market-maker";
 const MARKET_BOT_NAME = "BOT A：マーケットメーカー";
 const BOT_SCHEDULE_INTERVAL_MS = 60 * 1000;
+const MARKET_BOT_MAX_MICRO_ROUNDS = 20;
+const MARKET_BOT_MICRO_ROUND_INTERVAL_MS = 3000;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const aggregatePortfolioReady = new WeakSet();
 const MARKET_BOT_STRATEGIES = new Set(["balanced","active","trend","volatility","defensive","news"]);
@@ -1131,9 +1133,14 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     if(!makerRow||!traderRow)return{skipped:true,reason:"market_bot_portfolios_not_ready"};
 
     const scheduledAt=Number(options?.scheduledTime)>0?Number(options.scheduledTime):Date.now();
+    const requestedRoundIndex=Math.max(0,Math.min(MARKET_BOT_MAX_MICRO_ROUNDS-1,Math.floor(Number(options?.roundIndex)||0)));
+    const isContinuation=requestedRoundIndex>0;
     const batchId="market-bots-"+Math.floor(scheduledAt/BOT_SCHEDULE_INTERVAL_MS);
     const prior=await db.prepare("SELECT batch_id FROM market_bot_batches WHERE batch_id=? LIMIT 1").bind(batchId).first();
-    if(prior)return{skipped:true,reason:"duplicate_batch",batchId};
+    if(prior&&!isContinuation)return{skipped:true,reason:"duplicate_batch",batchId};
+    if(isContinuation&&(!prior||String(runtime.last_batch_id||"")!==batchId)){
+      return{skipped:true,reason:"micro_round_batch_mismatch",batchId,roundIndex:requestedRoundIndex};
+    }
 
     const strategyMode=normalizeMarketBotStrategyMode(setting.strategy_mode);
     const strategyLevels=normalizeMarketBotStrategyLevels(setting.strategy_levels_json,Number(setting.level)||50);
@@ -1145,7 +1152,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       :configuredIntervalSeconds;
     const lastRunAt=runtime.last_run_at?Date.parse(runtime.last_run_at):0;
     const elapsedSeconds=lastRunAt>0?Math.max(0,(scheduledAt-lastRunAt)/1000):Infinity;
-    if(elapsedSeconds<minimumIntervalSeconds){
+    if(!isContinuation&&elapsedSeconds<minimumIntervalSeconds){
       return{skipped:true,reason:"minimum_interval",batchId,elapsedSeconds,effectiveIntervalSeconds:minimumIntervalSeconds};
     }
     if(!botInTradingWindow(scheduledAt,setting.trading_start_minute,setting.trading_end_minute)){
@@ -1174,16 +1181,16 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       :adaptive
         ?Math.ceil(configuredIntervalSeconds*(maxMove<.01?2:maxMove<.03?1.5:1))
         :configuredIntervalSeconds;
-    if(elapsedSeconds<effectiveIntervalSeconds){
+    if(!isContinuation&&elapsedSeconds<effectiveIntervalSeconds){
       return{skipped:true,reason:"adaptive_frequency_wait",batchId,elapsedSeconds,effectiveIntervalSeconds};
     }
     const timingMode=["interval","random","scheduled"].includes(setting.timing_mode)?setting.timing_mode:"interval";
     const intervalMinutes=Math.max(1,Math.ceil(effectiveIntervalSeconds/60));
     const localMinute=botMinuteOfDay(scheduledAt);
-    if(timingMode==="scheduled"&&localMinute%intervalMinutes!==0){
+    if(!isContinuation&&timingMode==="scheduled"&&localMinute%intervalMinutes!==0){
       return{skipped:true,reason:"not_scheduled_minute",batchId};
     }
-    if(timingMode==="random"&&lastRunAt>0&&!(strategyMode==="active"&&level>=1000)){
+    if(!isContinuation&&timingMode==="random"&&lastRunAt>0&&!(strategyMode==="active"&&level>=1000)){
       const randomDelay=(hashSeed("market-bot-jitter:"+String(lastRunAt))/0xFFFFFFFF)*configuredIntervalSeconds;
       if(elapsedSeconds<effectiveIntervalSeconds+randomDelay){
         return{skipped:true,reason:"randomized_wait",batchId};
@@ -1207,17 +1214,20 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       activity_percent:activityPercent,
       max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
     };
-    // One Cloudflare Cron invocation starts each minute. Activity controls how
-    // many fresh decision/order-book matching rounds run inside that minute.
+    // High activity is distributed across independent Durable Object alarm
+    // invocations. Each invocation performs one fresh read/decision/match pass.
     const microRoundsTarget=resolveMarketBotMicroRoundsTarget(activityPercent,level,strategyMode);
     const fullThrottle=strategyMode==="active"&&level>=900&&activityPercent>=900;
-    // Do one shared-book match per invocation. The activity target is represented
-    // by up to twenty independent child orders, not twenty database/matcher cycles.
-    const tradeSlicesPerOrder=fullThrottle?microRoundsTarget:1;
+    const matchingPassesPerMinute=fullThrottle?microRoundsTarget:1;
+    if(requestedRoundIndex>=matchingPassesPerMinute){
+      return{skipped:true,reason:"micro_round_limit",batchId,roundIndex:requestedRoundIndex,microRoundsTarget:matchingPassesPerMinute};
+    }
     const tradeSliceBudgetPerMinute=fullThrottle?40:30;
-    const matchingPassesPerMinute=1;
+    const tradeSliceBudgetPerRound=fullThrottle
+      ?Math.floor(tradeSliceBudgetPerMinute/matchingPassesPerMinute)+(requestedRoundIndex<tradeSliceBudgetPerMinute%matchingPassesPerMinute?1:0)
+      :30;
+    const tradeSlicesPerOrder=fullThrottle?Math.max(1,tradeSliceBudgetPerRound):1;
     const roundStrategySettings={...strategySettings,activity_percent:activityPercent,max_activity_mode:fullThrottle};
-    const microRoundDelayMs=0;
     const priorTradeRows=await marketGetAll(db.prepare(
       "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
     ));
@@ -1240,10 +1250,10 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     let marketMakerAskShares=0;
     let traderBuyShares=0;
     const traderDiagnostics=[];
-    for(let roundIndex=0;roundIndex<matchingPassesPerMinute;roundIndex++){
-      const roundScheduledAt=scheduledAt+roundIndex*1000;
+    for(let roundIndex=requestedRoundIndex;roundIndex<requestedRoundIndex+1;roundIndex++){
+      const roundScheduledAt=scheduledAt;
       const roundNow=new Date(roundScheduledAt).toISOString();
-      const roundShared=roundIndex===0?shared:await marketGetSharedRow(db);
+      const roundShared=shared;
       if(!roundShared)break;
       const roundState=marketNormalizeState(marketParseJson(roundShared.state_json,{}));
       if(roundState.halt)break;
@@ -1253,10 +1263,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         )
       );
       if(!roundCompanies.length)break;
-      const roundBotRows=roundIndex===0?botRows:await marketGetAll(db.prepare(
-        "SELECT bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at "+
-        "FROM market_bot_portfolios ORDER BY bot_id"
-      ));
+      const roundBotRows=botRows;
       const roundMakerRow=roundBotRows.find(row=>row.bot_id==="kuro-market-maker");
       const roundTraderRow=roundBotRows.find(row=>row.bot_id==="kuro-market-trader");
       if(!roundMakerRow||!roundTraderRow)break;
@@ -1281,7 +1288,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         roundScheduledAt,makerOrders,activityPercent,fullThrottle
       );
       const traderOrders=splitAggregateTraderOrders(
-        traderPlan.orders,tradeSlicesPerOrder,tradeSliceBudgetPerMinute
+        traderPlan.orders,tradeSlicesPerOrder,tradeSliceBudgetPerRound
       );
       makerAccount.ord=makerOrders;
       traderAccount.ord=traderOrders;
@@ -1370,11 +1377,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     const botToBotMatches=actualTrades.filter(item=>item.trade_type==="bot_to_bot").length;
     const botUserMatches=actualTrades.filter(item=>item.trade_type!=="bot_to_bot").length;
     await db.prepare(
-      "UPDATE market_bot_batches SET evaluated_count=? WHERE batch_id=?"
-    ).bind(evaluatedTotal,batchId).run();
-    await db.prepare(
-      "UPDATE market_bot_batches SET trade_count=?,volume=?,notional=? WHERE batch_id=?"
-    ).bind(actualTrades.length,totalVolume,totalNotional,batchId).run();
+      "UPDATE market_bot_batches SET evaluated_count=evaluated_count+?,"+
+      "trade_count=trade_count+?,volume=volume+?,notional=notional+? WHERE batch_id=?"
+    ).bind(evaluatedTotal,actualTrades.length,totalVolume,totalNotional,batchId).run();
 
     const freshBots=await marketGetAll(db.prepare(
       "SELECT bot_id,cash,holdings_json,orders_json FROM market_bot_portfolios"
@@ -1432,7 +1437,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     },{});
     console.info("[KURO MARKET BOT TRADE-SLICES]",JSON.stringify({
       batchId,activityPercent,strategyMode,level,
-      matchingPasses:roundsCompleted,tradeSlicesPerOrder,tradeSliceBudgetPerMinute,
+      roundIndex:requestedRoundIndex+1,matchingPasses:roundsCompleted,
+      microRoundsTarget:matchingPassesPerMinute,tradeSlicesPerOrder,
+      tradeSliceBudgetPerRound,tradeSliceBudgetPerMinute,
       tradeSlicesPlanned:traderOrdersPlaced,
       evaluated:evaluatedTotal,ordersPlaced:marketMakerOrdersPlaced+traderOrdersPlaced,
       traderSignalCount:traderDiagnostics.filter(item=>item.signal!=="none").length,
@@ -1447,8 +1454,8 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       engine:"dual_market_bots",portfolioWrites,
       pendingOrdersProcessed,pendingOrdersError:pendingOrdersError||null,
       microRounds:roundsCompleted,microRoundsTarget:matchingPassesPerMinute,
-      matchingPasses:roundsCompleted,tradeSlicesPerOrder,
-      tradeSliceBudgetPerMinute,tradeSlicesPlanned:traderOrdersPlaced,
+      microRoundIndex:requestedRoundIndex,matchingPasses:roundsCompleted,tradeSlicesPerOrder,
+      tradeSliceBudgetPerRound,tradeSliceBudgetPerMinute,tradeSlicesPlanned:traderOrdersPlaced,
       marketMakerOrdersPlaced,traderOrdersPlaced,inventorySeedTrades,
       diagnostics:{
         marketMakerBidOrders,marketMakerAskOrders,
@@ -1464,8 +1471,8 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         maxOrderValueKco:activityDiagnostics.maxOrderValueKco,
         scaledOrderBudgetPerSymbolKco:activityDiagnostics.scaledOrderBudgetPerSymbolKco,
         targetShareRatio:activityDiagnostics.targetShareRatio,
-        strategyLevels,timingMode,microRoundsPerMinute:roundsCompleted,tradeSlicesPerOrder,
-        tradeSliceBudgetPerMinute
+        strategyLevels,timingMode,microRoundsPerMinute:matchingPassesPerMinute,tradeSlicesPerOrder,
+        tradeSliceBudgetPerRound,tradeSliceBudgetPerMinute
       }
     };
   }catch(error){
