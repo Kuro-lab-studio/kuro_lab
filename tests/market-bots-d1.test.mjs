@@ -267,8 +267,7 @@ test("scheduled market AI initializes two independent portfolios and sends both 
   assert.equal(fixture.runtime.cursor_bot_id, "kuro-market-maker");
   const maker=fixture.portfolios.find(item=>item.bot_id==="kuro-market-maker");
   const trader=fixture.portfolios.find(item=>item.bot_id==="kuro-market-trader");
-  assert.ok(JSON.parse(maker.holdings_json).KRTC.q>0,"BOT A receives real secondary float");
-  assert.ok(JSON.parse(maker.holdings_json).KRTC.q>=0);
+  assert.ok(fixture.trades.some(item=>item.bot_id==="kuro-market-maker"&&item.side==="sell"),"BOT A's real inventory must be sold through a matched order");
   assert.ok(JSON.parse(trader.holdings_json).KRTC.q>0,"BOT B must receive shares from real matched BOT A asks");
   assert.ok(fixture.trades.some(item=>item.trade_type==="bot_to_bot"));
   assert.equal(fixture.portfolio.cash,0,"the legacy singleton is cleared after splitting assets");
