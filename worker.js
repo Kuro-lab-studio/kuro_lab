@@ -6024,7 +6024,7 @@ export default {
           status: 200,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": forceSnapshot ? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=30",
+            "Cache-Control": forceSnapshot ? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0",
             "Vary": "Accept-Encoding"
           }
         });
