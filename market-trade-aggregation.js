@@ -466,6 +466,44 @@ async function archiveBotTrades(db, cutoff) {
 }
 
 /**
+ * Return recent individual stock executions from the append-only ledger.
+ * Account JSON keeps only a small recent cache; this query is the full 30-day
+ * source for the personal history screen.
+ */
+export async function readKuroMarketRecentTradeHistory(db, userId, limit = 2000) {
+  await ensureMarketTradeAggregationSchema(db);
+  const safeLimit = Math.max(1,Math.min(5000,Math.floor(Number(limit)||2000)));
+  const cutoff = new Date(Date.now() - RETENTION_DAYS*24*60*60*1000).toISOString();
+  const rows = await all(db,
+    `SELECT event_id,user_id,trade_date,symbol,company_name,side,quantity,price,notional,fee,
+      trade_type,traded_at,metadata_json
+     FROM ${USER_LEDGER}
+     WHERE user_id=? AND traded_at>=?
+     ORDER BY traded_at DESC,event_id DESC
+     LIMIT ?`,
+    [String(userId),cutoff,safeLimit]
+  );
+  return rows.map(row => {
+    let metadata = {};
+    try { metadata = JSON.parse(String(row.metadata_json || "{}")); } catch (_) {}
+    return {
+      ...metadata,
+      eventId:String(row.event_id),
+      at:String(row.traded_at),
+      tradeDate:String(row.trade_date),
+      t:new Date(row.traded_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}),
+      sym:String(row.symbol),
+      n:String(row.company_name || ""),
+      side:String(row.side),
+      q:Number(row.quantity)||0,
+      p:Number(row.price)||0,
+      fee:Number(row.fee)||0,
+      tradeType:String(row.trade_type || "secondary")
+    };
+  });
+}
+
+/**
  * Return archived, per-user stock activity grouped by Japan date and symbol.
  * The UI reads this only when the user opens their history page.
  */
