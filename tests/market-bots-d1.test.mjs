@@ -382,7 +382,9 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
   // The runner expires a minute after the real Cron timestamp. Align the
   // in-memory market fixture with the test clock instead of its fixed historic
   // seed date so the alarm lifecycle is exercised rather than pre-expired.
-  fixture.now = Date.now();
+  // Start at +45 seconds so rounds 6-19 cross into the next wall-clock
+  // minute and exercise the stable batch anchor explicitly.
+  fixture.now = Math.floor(Date.now() / 60000) * 60000 + 45000;
   fixture.shared.last_tick_ms = fixture.now;
   fixture.shared.updated_at = new Date(fixture.now).toISOString();
 
