@@ -15,11 +15,16 @@ test("trade aggregation schema creates append-only ledgers, rollups and an atomi
   const db = {
     prepare(sql) {
       return {
+        sql: String(sql),
         async run() {
           executed.push(String(sql));
           return { success: true };
         }
       };
+    },
+    async batch(statements) {
+      for (const statement of statements) executed.push(statement.sql);
+      return statements.map(() => ({ success: true }));
     }
   };
 
@@ -29,8 +34,10 @@ test("trade aggregation schema creates append-only ledgers, rollups and an atomi
   assert.match(sql, /CREATE TABLE IF NOT EXISTS market_trade_archive/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS market_user_trade_daily_parts/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS market_bot_trade_daily_stats/);
+  assert.match(sql, /CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade_insert/);
   assert.match(sql, /CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade/);
   assert.match(sql, /json_extract\(NEW\.history_json,'\$\[0\]\.eventId'\)/);
+  assert.equal(executed.length, 13, "schema and triggers should be installed in one database batch");
   assert.match(sql, /INSERT OR IGNORE INTO market_user_trade_ledger/);
 
   const firstCount = executed.length;
