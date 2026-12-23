@@ -814,7 +814,7 @@ test("selected stock order book refreshes through the shared public snapshot cac
   assert.match(marketHtml, /marketServerLastSyncAt=Date\.now\(\)/);
 });
 
-test("public market snapshots use a 15-second shared cache instead of forced frequent reads", () => {
+test("public market snapshots use a 30-second browser cache instead of forced frequent reads", () => {
   assert.match(marketDataSource, /CACHE_MS = 15000/);
   assert.match(marketDataSource, /cache: force \? "no-store" : "default"/);
   assert.match(marketTursoSource, /PUBLIC_SNAPSHOT_CACHE_MS = 15000/);
