@@ -140,7 +140,7 @@ export class KuroMarketBotRunner {
       });
     }
 
-    if (Number(result?.executed) > 0 || Number(result?.portfolioWrites) > 0) await this.publishRealtimeEvent();
+    if (result && result.skipped !== true) await this.publishRealtimeEvent();
 
     const current = await this.state.storage.get(RUN_STORAGE_KEY);
     if (!current || current.minuteKey !== run.minuteKey) return;
