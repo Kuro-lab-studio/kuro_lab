@@ -2,18 +2,43 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { KuroMarketRealtime } from "../kuro-market-realtime.js";
 
-test("market realtime alarm broadcasts one-second quote, FX and executed volume snapshots", async () => {
-  const sent = [];
-  const values = new Map([["lastPublishedAt", 1000]]);
-  const socket = { send(value) { sent.push(JSON.parse(value)); }, close() {} };
+function makeRealtimeState(sockets = []) {
+  const values = new Map();
+  const calls = { alarms: [], storageWrites: [], deletes: 0 };
   const state = {
-    getWebSockets: () => [socket],
+    getWebSockets: () => sockets,
+    acceptWebSocket(socket) { sockets.push(socket); },
     storage: {
       async get(key) { return values.get(key) ?? null; },
-      async put(key, value) { values.set(key, value); },
-      async setAlarm(value) { values.set("alarm", value); }
+      async put(key, value) { values.set(key, value); calls.storageWrites.push([key, value]); },
+      async getAlarm() { return values.get("alarm") ?? null; },
+      async setAlarm(value) { values.set("alarm", value); calls.alarms.push(value); },
+      async deleteAlarm() { values.delete("alarm"); calls.deletes++; }
     }
   };
+  return { state, values, calls, sockets };
+}
+
+function makeMarketEnv(marketState, calls = { reads: 0 }) {
+  return {
+    KURO_BACKEND_DB: {
+      prepare(sql) {
+        assert.match(sql, /FROM market_shared_state/);
+        return {
+          async first() {
+            calls.reads++;
+            return { state_json: JSON.stringify(marketState), version: 9 };
+          }
+        };
+      }
+    }
+  };
+}
+
+test("market realtime event coalesces notifications and broadcasts one current snapshot", async () => {
+  const sent = [];
+  const socket = { send(value) { sent.push(JSON.parse(value)); }, close() {} };
+  const { state, values, calls } = makeRealtimeState([socket]);
   const marketState = {
     cos: [
       { s: "AAA", p: 12, o: 10 },
@@ -25,12 +50,24 @@ test("market realtime alarm broadcasts one-second quote, FX and executed volume 
       BBB: []
     }
   };
-  const env = { KURO_BACKEND_DB: { prepare(sql) {
-    assert.match(sql, /market_shared_state/);
-    return { async first() { return { state_json: JSON.stringify(marketState), version: 9 }; } };
-  } } };
-  const realtime = new KuroMarketRealtime(state, env);
+  const dbCalls = { reads: 0 };
+  const realtime = new KuroMarketRealtime(state, makeMarketEnv(marketState, dbCalls));
+  const event = () => new Request("https://kuro-market-realtime.internal/publish", {
+    method: "POST",
+    headers: { "X-Kuro-Market-Event": "worker-internal" }
+  });
+
+  const first = await realtime.fetch(event());
+  const second = await realtime.fetch(event());
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(dbCalls.reads, 0, "event requests only schedule a coalesced alarm");
+  assert.equal(calls.alarms.length, 1, "bursts share one pending publish alarm");
+
+  // Durable Object alarms are one-shot; Cloudflare clears the fired alarm before invoking alarm().
+  await state.storage.deleteAlarm();
   await realtime.alarm();
+  assert.equal(dbCalls.reads, 1, "one event batch makes exactly one Turso state read");
   assert.equal(sent.length, 1);
   assert.equal(sent[0].type, "market_tick");
   assert.equal(sent[0].version, 9);
@@ -39,15 +76,31 @@ test("market realtime alarm broadcasts one-second quote, FX and executed volume 
   assert.equal(sent[0].fx[0].v, 1.2);
   assert.deepEqual(sent[0].trades.AAA.map(item => item.v), [2, 3]);
   assert.equal(Math.floor(values.get("lastPublishedAt") / 1000) * 1000, sent[0].timestamp);
-  assert.ok(values.get("alarm") > sent[0].timestamp);
+  assert.equal(values.get("alarm"), null, "the realtime DO must not reschedule itself");
 });
 
-test("market realtime alarm does not query D1 when no browser sockets are connected", async () => {
-  let queried = false;
-  const state = { getWebSockets: () => [], storage: { async getAlarm() { return null; } } };
-  const env = { KURO_BACKEND_DB: { prepare() { queried = true; throw new Error("should not query"); } } };
-  await new KuroMarketRealtime(state, env).alarm();
-  assert.equal(queried, false);
+test("market realtime event does not query Turso when no browser sockets are connected", async () => {
+  const { state, calls } = makeRealtimeState([]);
+  const dbCalls = { reads: 0 };
+  const realtime = new KuroMarketRealtime(state, makeMarketEnv({}, dbCalls));
+  const response = await realtime.fetch(new Request("https://kuro-market-realtime.internal/publish", {
+    method: "POST",
+    headers: { "X-Kuro-Market-Event": "worker-internal" }
+  }));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.skipped, "no_connected_clients");
+  assert.equal(dbCalls.reads, 0);
+  assert.equal(calls.alarms.length, 0);
+});
+
+test("market realtime event endpoint rejects public and malformed requests", async () => {
+  const { state } = makeRealtimeState([{ send() {}, close() {} }]);
+  const realtime = new KuroMarketRealtime(state, makeMarketEnv({}));
+  const response = await realtime.fetch(new Request("https://kuro-market-realtime.internal/publish", {
+    method: "POST"
+  }));
+  assert.equal(response.status, 404);
 });
 
 test("market realtime responds to ping messages", () => {
