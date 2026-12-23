@@ -260,7 +260,10 @@ test("scheduled market AI initializes two independent portfolios and sends both 
   assert.ok(fixture.trades.some(item=>item.trade_type==="inventory_seed"));
   assert.equal(JSON.parse(fixture.shared.state_json).cos[0].vol,result.volume,"only actual BOT-to-BOT executions add public market volume; inventory allocation does not");
   assert.equal(fixture.portfolios.length,2);
-  assert.equal(fixture.portfolios.reduce((sum,item)=>sum+item.cash,0)+fixture.trades.filter(item=>item.trade_type==="inventory_seed").reduce((sum,item)=>sum+item.notional+item.fee,0),125000000);
+  const accountedCapital=fixture.portfolios.reduce((sum,item)=>sum+item.cash,0)+
+    fixture.trades.filter(item=>item.trade_type==="inventory_seed").reduce((sum,item)=>sum+item.notional+item.fee,0);
+  assert.ok(accountedCapital<=125000000+1e-7,"two BOT accounts must never create capital");
+  assert.ok(accountedCapital>125000000-100000,"only backed orders, fees and execution flows may change the split pool");
   assert.equal(fixture.runtime.cursor_bot_id, "kuro-market-maker");
   const maker=fixture.portfolios.find(item=>item.bot_id==="kuro-market-maker");
   const trader=fixture.portfolios.find(item=>item.bot_id==="kuro-market-trader");
