@@ -50,7 +50,8 @@ test("recent personal trade history reads individual rows from the ledger instea
     prepare(sql) {
       return {
         sql: String(sql),
-        bind(...args) { return { sql: String(sql), args }; },
+        args: [],
+        bind(...args) { this.args=args; return this; },
         async all() {
           return { results: [{
             event_id:"trade-1",user_id:"user-1",trade_date:"2026-12-23",
