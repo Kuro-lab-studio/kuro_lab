@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { KuroMarketRealtime } from "../kuro-market-realtime.js";
+
+const workerSource = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
+const runnerSource = readFileSync(new URL("../market-bot-runner.js", import.meta.url), "utf8");
+const realtimeSource = readFileSync(new URL("../kuro-market-realtime.js", import.meta.url), "utf8");
 
 function makeRealtimeState(sockets = []) {
   const values = new Map();
@@ -107,4 +112,14 @@ test("market realtime responds to ping messages", () => {
   let message = "";
   new KuroMarketRealtime({}, {}).webSocketMessage({ send(value) { message = value; } }, "ping");
   assert.equal(message, "pong");
+});
+
+
+test("market realtime is event-driven and has no periodic self-rescheduling poll", () => {
+  assert.match(realtimeSource, /EVENT_DEBOUNCE_MS = 120/);
+  assert.match(realtimeSource, /setAlarm\(Date\.now\(\) \+ EVENT_DEBOUNCE_MS\)/);
+  assert.doesNotMatch(realtimeSource, /setAlarm\(Date\.now\(\) \+ 1000\)/);
+  assert.match(workerSource, /async function publishKuroMarketRealtime\(env\)/);
+  assert.match(workerSource, /await publishKuroMarketRealtime\(env\)/);
+  assert.match(runnerSource, /if \(Number\(result\?\.executed\) > 0\) await this\.publishRealtimeEvent\(\)/);
 });
