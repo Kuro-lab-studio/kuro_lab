@@ -616,6 +616,21 @@ function buildAggregateTraderOrderPlan(
     }
 
     const price = Math.max(0.01, Math.round(Number(quote.price) * 100) / 100);
+    // In maximum-activity mode, only submit immediately executable BOT-to-BOT
+    // intents. Resting orders without backed opposite liquidity do not increase
+    // actual executions and can accumulate stale order-book noise.
+    if (fullThrottle && signal === "buy" &&
+        !(makerAsk && makerAsk.lp <= price * 1.02)) {
+      row.status = makerAsk ? "maker_ask_outside_price_band" : "no_backed_maker_ask";
+      diagnostics.push(row);
+      continue;
+    }
+    if (fullThrottle && signal === "sell" &&
+        !(makerBid && makerBid.lp >= price * 0.98)) {
+      row.status = makerBid ? "maker_bid_outside_price_band" : "no_backed_maker_bid";
+      diagnostics.push(row);
+      continue;
+    }
     if (signal === "buy") {
       const canCrossMakerAsk = Boolean(makerAsk && makerAsk.lp <= price * 1.02);
       const limitPrice = canCrossMakerAsk ? makerAsk.lp : price;
@@ -655,27 +670,9 @@ function buildAggregateTraderOrderPlan(
       } else {
         row.status = held > 0 ? "sell_blocked_order_cap" : "sell_blocked_no_inventory";
       }
-      // At maximum activity, also take the maker's backed ask when the trader
-      // has cash. This creates a genuine two-sided BOT-to-BOT market on symbols
-      // where both portfolios have inventory, without minting shares or cash.
-      if (fullThrottle && makerAsk && makerAsk.lp <= price * 1.02) {
-        const buyLimitPrice = makerAsk.lp;
-        const buyQuantity = Math.min(
-          aggregateBuyQuantity(company,buyLimitPrice,remainingCash,settings),
-          makerAsk.q
-        );
-        if (buyQuantity > 0) {
-          orders.push({
-            id: "market-bot-trader-" + symbol + "-liquidity-buy-" + createdAtMs,
-            sym: symbol, side: "buy", q: buyQuantity, lp: buyLimitPrice,
-            createdAtMs: createdAtMs + 1, marketBot: "kuro-market-trader",
-            strategySignal: "liquidity-buy", counterpartyBotId: "kuro-market-maker"
-          });
-          remainingCash = Math.max(0,remainingCash-buyQuantity*buyLimitPrice*1.001);
-          row.liquidityBuyQuantity = buyQuantity;
-          row.liquidityBuyPrice = buyLimitPrice;
-        }
-      }
+      // Submit only the strategy-selected side for this symbol in this tick.
+      // Opposite same-minute orders from one BOT would create avoidable
+      // round trips rather than independent market activity.
     }
     diagnostics.push(row);
   }
@@ -697,13 +694,41 @@ export function buildAggregateTraderOrders(
  * Splits a backed BOT intent into child orders so one scheduled invocation can
  * produce multiple real executions without repeating expensive database reads.
  */
-export function splitAggregateTraderOrders(orders, sliceTarget = 1) {
+export function splitAggregateTraderOrders(orders, sliceTarget = 1, maxTotalSlices = 40) {
   const safeTarget = Math.max(1, Math.min(20, Math.floor(Number(sliceTarget) || 1)));
+  const safeBudget = Math.max(1, Math.min(120, Math.floor(Number(maxTotalSlices) || 40)));
+  const plans = (Array.isArray(orders) ? orders : [])
+    .map((order, index) => {
+      const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+      return { order, index, quantity, capacity: Math.min(quantity, safeTarget), slices: 0 };
+    })
+    .filter(plan => plan.quantity > 0);
+
+  // Give every valid symbol one child first, then distribute the remaining
+  // fill budget fairly. This keeps one busy symbol from consuming the whole
+  // minute while preserving every backed share and the single matcher pass.
+  let remaining = safeBudget;
+  for (const plan of plans) {
+    if (remaining <= 0) break;
+    plan.slices = 1;
+    remaining--;
+  }
+  while (remaining > 0) {
+    let progressed = false;
+    for (const plan of plans) {
+      if (remaining <= 0) break;
+      if (plan.slices >= plan.capacity) continue;
+      plan.slices++;
+      remaining--;
+      progressed = true;
+    }
+    if (!progressed) break;
+  }
+
   const result = [];
-  for (const order of Array.isArray(orders) ? orders : []) {
-    const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
-    if (!quantity) continue;
-    const slices = Math.min(quantity, safeTarget);
+  for (const plan of plans) {
+    const { order, quantity, slices } = plan;
+    if (!(slices > 0)) continue;
     if (slices <= 1) {
       result.push({ ...order, q: quantity });
       continue;
@@ -1170,6 +1195,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     // Do one shared-book match per invocation. The activity target is represented
     // by up to twenty independent child orders, not twenty database/matcher cycles.
     const tradeSlicesPerOrder=fullThrottle?microRoundsTarget:1;
+    const tradeSliceBudgetPerMinute=fullThrottle?40:30;
     const matchingPassesPerMinute=1;
     const roundStrategySettings={...strategySettings,activity_percent:activityPercent,max_activity_mode:fullThrottle};
     const microRoundDelayMs=0;
@@ -1235,7 +1261,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         orderedCompanies,roundState,traderAccount,roundStrategySettings,strategyMode,level,maxSymbols,
         roundScheduledAt,makerOrders,activityPercent,fullThrottle
       );
-      const traderOrders=splitAggregateTraderOrders(traderPlan.orders,tradeSlicesPerOrder);
+      const traderOrders=splitAggregateTraderOrders(
+        traderPlan.orders,tradeSlicesPerOrder,tradeSliceBudgetPerMinute
+      );
       makerAccount.ord=makerOrders;
       traderAccount.ord=traderOrders;
       const makerChanged=seedTrades.length>0||
@@ -1385,7 +1413,8 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     },{});
     console.info("[KURO MARKET BOT TRADE-SLICES]",JSON.stringify({
       batchId,activityPercent,strategyMode,level,
-      matchingPasses:roundsCompleted,tradeSlicesPerOrder,
+      matchingPasses:roundsCompleted,tradeSlicesPerOrder,tradeSliceBudgetPerMinute,
+      tradeSlicesPlanned:traderOrdersPlaced,
       evaluated:evaluatedTotal,ordersPlaced:marketMakerOrdersPlaced+traderOrdersPlaced,
       traderSignalCount:traderDiagnostics.filter(item=>item.signal!=="none").length,
       executed:actualTrades.length,volume:totalVolume,
@@ -1400,6 +1429,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       pendingOrdersProcessed,pendingOrdersError:pendingOrdersError||null,
       microRounds:roundsCompleted,microRoundsTarget:matchingPassesPerMinute,
       matchingPasses:roundsCompleted,tradeSlicesPerOrder,
+      tradeSliceBudgetPerMinute,tradeSlicesPlanned:traderOrdersPlaced,
       marketMakerOrdersPlaced,traderOrdersPlaced,inventorySeedTrades,
       diagnostics:{
         marketMakerBidOrders,marketMakerAskOrders,
@@ -1415,7 +1445,8 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         maxOrderValueKco:activityDiagnostics.maxOrderValueKco,
         scaledOrderBudgetPerSymbolKco:activityDiagnostics.scaledOrderBudgetPerSymbolKco,
         targetShareRatio:activityDiagnostics.targetShareRatio,
-        strategyLevels,timingMode,microRoundsPerMinute:roundsCompleted,tradeSlicesPerOrder
+        strategyLevels,timingMode,microRoundsPerMinute:roundsCompleted,tradeSlicesPerOrder,
+        tradeSliceBudgetPerMinute
       }
     };
   }catch(error){
