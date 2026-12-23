@@ -419,8 +419,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_market_restore_backups_created ON market_restore_backups(created_at DESC)"
     ]
-  }
-
+  },
   {
     name: "market_user_trade_ledger",
     createSql: `CREATE TABLE IF NOT EXISTS market_user_trade_ledger (
