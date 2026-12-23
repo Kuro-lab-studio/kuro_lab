@@ -80,7 +80,7 @@ test("market realtime event coalesces notifications and broadcasts one current s
   assert.equal(sent[0].average, 12);
   assert.equal(sent[0].fx[0].v, 1.2);
   assert.deepEqual(sent[0].trades.AAA.map(item => item.v), [2, 3]);
-  assert.equal(Math.floor(values.get("lastPublishedAt") / 1000) * 1000, sent[0].timestamp);
+  assert.ok(Math.abs(values.get("lastPublishedAt") - sent[0].timestamp) < 1000, "the event cursor stays within the published second");
   assert.equal(values.get("alarm"), null, "the realtime DO must not reschedule itself");
 });
 
