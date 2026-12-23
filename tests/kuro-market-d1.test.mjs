@@ -14,7 +14,7 @@ function tokenFor(userId = USER_ID) {
   const encode = value => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   return encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ sub: userId, session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", iat: Math.floor(Date.now() / 1000) }) + ".test-signature";
 }
-function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], botPortfolio = null, state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false } = {}) {
+function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], botPortfolio = null, botPortfolios = null, state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false } = {}) {
   const accountProvided = Boolean(account);
   let accountExists = accountProvided;
   const createdAt = new Date().toISOString();
@@ -41,9 +41,15 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
     initialState.companyIdentitySeq = identitySeq;
   }
   const sharedRow = { id: 1, state_json: JSON.stringify(initialState), version: 1, config_version: 1, last_tick_ms: Date.now(), updated_at: new Date().toISOString() };
+  const botPortfolioRows = botPortfolios || botAccounts.map((row,index)=>({
+    bot_id:"kuro-market-bot-"+(index+1),bot_name:"テストBOT "+(index+1),role:"market_maker",
+    cash:100000,holdings_json:row.holdings_json||"{}",orders_json:row.orders_json||"[]",
+    trade_count:0,last_trade_at:null,version:1,updated_at:createdAt
+  }));
+  const botTradeRows=[];
   let runtimeValue = null;
   return {
-    calls,
+    calls,botPortfolioRows,botTradeRows,
     prepare(sql) {
       const make = values => ({
         async first() {
@@ -62,7 +68,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           if (/FROM market_bot_portfolio/.test(sql)) {
             if (/\b(?:SUM|MAX)\s*\(/i.test(sql)) {
               const symbol = String(values[0] || "").match(/^\$\."([^"]+)"\.q$/)?.[1] || "";
-              const total = botAccounts.reduce((sum, row) => {
+              const total = botPortfolioRows.reduce((sum, row) => {
                 const holdings = JSON.parse(row?.holdings_json || "{}");
                 const quantity = Number(holdings?.[symbol]?.q || 0);
                 return sum + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
@@ -122,8 +128,15 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           if (/FROM market_user_accounts AS account,\s*json_each/i.test(sql)) {
             return { results: aggregate(accounts) };
           }
-          if (/FROM market_bot_portfolio AS account,\s*json_each/i.test(sql)) {
-            return { results: aggregate(botAccounts) };
+          if (/FROM market_bot_portfolios? AS account,\s*json_each/i.test(sql)) {
+            return { results: aggregate(botPortfolioRows) };
+          }
+          if (/FROM market_bot_portfolios/.test(sql) && /orders_json/.test(sql)) {
+            const rows=botPortfolioRows.filter(row=>{
+              let orders=[];try{orders=JSON.parse(row.orders_json||"[]")}catch(_){}
+              return Array.isArray(orders)&&orders.length>0;
+            }).map(row=>({...row,user_id:row.bot_id}));
+            return { results: rows };
           }
           if (/FROM market_user_accounts/.test(sql)) {
             const sourceRows = [...accounts];
@@ -165,6 +178,15 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
               target.version = Number(target.version || 1) + 1;
             }
           }
+          if (/UPDATE market_bot_portfolios SET cash=.*orders_json/.test(sql)) {
+            const target=botPortfolioRows.find(row=>String(row.bot_id)===String(values[7]||""));
+            if(target&&Number(target.version||1)===Number(values[8]||1)){
+              target.cash=Number(values[0]);target.holdings_json=values[1];target.orders_json=values[2];
+              target.trade_count=Number(target.trade_count||0)+Number(values[3]||0);
+              if(Number(values[4]||0)>0)target.last_trade_at=values[5];
+              target.updated_at=values[6];target.version=Number(target.version||1)+1;
+            }
+          }
           if (/UPDATE market_bot_portfolio SET cash=.*orders_json/.test(sql) && botPortfolio) {
             if (Number(botPortfolio.version || 1) === Number(values[7] || 1)) {
               botPortfolio.cash = Number(values[0]);
@@ -179,7 +201,14 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
               botAccounts[0] = aggregate;
             }
           }
-          if (/INSERT INTO market_bot_trades/.test(sql)) calls.push({ sql, values, method: "bot-trade" });
+          if (/INSERT INTO market_bot_trades/.test(sql)) {
+            calls.push({ sql, values, method: "bot-trade" });
+            botTradeRows.push({
+              id:values[0],bot_id:values[1],symbol:values[2],side:values[3],
+              quantity:values[4],price:values[5],notional:values[6],fee:values[7],
+              created_at:values[8],match_id:values[9],counterparty_bot_id:values[10],trade_type:values[11]
+            });
+          }
           if (/INSERT INTO market_news_runtime/.test(sql)) runtimeValue = values[1];
           if (/UPDATE market_shared_state SET state_json=/.test(sql)) {
             sharedRow.state_json = values[0];
@@ -1562,7 +1591,7 @@ test("public market state reports current share inventory including human and BO
   assert.equal(inventory.unallocatedShares, 0);
   assert.equal(inventory.isConsistent, true);
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_user_accounts AS account/.test(call.sql)));
-  assert.ok(db.calls.some(call => call.method === "all" && /FROM market_bot_portfolio AS account/.test(call.sql)));
+  assert.ok(db.calls.some(call => call.method === "all" && /FROM market_bot_portfolios AS account/.test(call.sql)));
 });
 
 test("public market state aggregates pending limit orders into price-level buy and sell boards", async () => {
