@@ -481,9 +481,8 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
   assert.equal(fixture.calls.accountReads, 20, "each alarm must obtain a fresh order-book account snapshot");
   assert.ok(fixture.trades.some(item => item.trade_type === "bot_to_bot"),
     "distributed rounds should continue to create actual backed matches");
-  await runner.publishRealtimeEvent();
-  assert.equal(realtimeEvents.length, 1, "the BOT runner event adapter can dispatch a refresh");
-  assert.equal(realtimeEvents[0].hook, "publishRealtimeEvent");
+  assert.equal(realtimeEvents.length, 20, "each completed BOT round should notify connected market charts");
+  assert.ok(realtimeEvents.every(event => event.hook === "publishRealtimeEvent"));
 });
 test("unauthorized BOT API requests do not initialize market BOT storage", async () => {
   const fixture = makeAggregateDb();
