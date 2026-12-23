@@ -122,4 +122,7 @@ test("market realtime is event-driven and has no periodic self-rescheduling poll
   assert.match(workerSource, /async function publishKuroMarketRealtime\(env\)/);
   assert.match(workerSource, /await publishKuroMarketRealtime\(env\)/);
   assert.match(runnerSource, /await this\.publishRealtimeEvent\(\)/);
+  assert.match(runnerSource, /const namespace = this\.env\?\.KURO_MARKET_REALTIME/);
+  assert.match(runnerSource, /namespace\.get\(id\)\.fetch\("https:\/\/kuro-market-realtime\.internal\/publish"/);
+  assert.match(runnerSource, /X-Kuro-Market-Event.*worker-internal/);
 });
