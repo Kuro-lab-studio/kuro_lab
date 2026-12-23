@@ -1064,12 +1064,18 @@ async function executePendingOrders(db, sharedRow) {
   // Matching is price-time priority: best bid/highest first, best ask/lowest first,
   // then oldest order.
   const rows = await marketAccountWithOpenOrders(db);
-  if (!rows.length) return sharedRow;
+  const botRow = await marketBotPortfolioWithOpenOrders(db);
+  const participantRows = [...rows, ...(botRow ? [botRow] : [])];
+  if (!participantRows.length) return sharedRow;
 
-  const participants = rows.map(row => {
+  const participants = participantRows.map(row => {
     const account = accountFromRow(row);
     const changed = trimBuyOrdersToCash(account);
-    return { row, account, changed };
+    return {
+      row, account, changed,
+      isBot: row.is_market_bot === true,
+      botTrades: []
+    };
   });
   const entries = [];
   for (const participant of participants) {
@@ -1181,6 +1187,18 @@ async function executePendingOrders(db, sharedRow) {
         bid.order.q = bid.remaining;
         ask.order.q = ask.remaining;
         recordStockExecution(state, symbol, quantity, fillPrice);
+        if (bid.participant.isBot) {
+          bid.participant.botTrades.push({
+            symbol, side: "buy", quantity, price: fillPrice,
+            notional: fillPrice * quantity, fee: fillPrice * quantity * MARKET_FEE
+          });
+        }
+        if (ask.participant.isBot) {
+          ask.participant.botTrades.push({
+            symbol, side: "sell", quantity, price: fillPrice,
+            notional: fillPrice * quantity, fee: fillPrice * quantity * MARKET_FEE
+          });
+        }
         executed = true;
 
         // A seller cannot keep an order for more shares than they still own.
@@ -1205,8 +1223,14 @@ async function executePendingOrders(db, sharedRow) {
   for (const item of changedParticipants) {
     item.account.ord = (Array.isArray(item.account.ord) ? item.account.ord : [])
       .filter(order => Math.floor(Number(order?.q)) > 0);
-    const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, now);
-    accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
+    if (item.isBot) {
+      accountUpdates.push(...marketBotPortfolioPrepareUpdate(
+        db, item.account, Number(item.row.version), item.botTrades, now
+      ));
+    } else {
+      const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, now);
+      accountUpdates.push(await marketAccountPrepareUpdate(db, nextRow, Number(item.row.version)));
+    }
   }
 
   // Any public-book change, including cash-backed order cleanup without a fill,
