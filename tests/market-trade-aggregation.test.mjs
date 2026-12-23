@@ -45,6 +45,36 @@ test("trade aggregation schema creates append-only ledgers, rollups and an atomi
   assert.equal(executed.length, firstCount, "schema setup should be memoized per database instance");
 });
 
+test("recent personal trade history reads individual rows from the ledger instead of the 100-item account cache", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        sql: String(sql),
+        bind(...args) { return { sql: String(sql), args }; },
+        async all() {
+          return { results: [{
+            event_id:"trade-1",user_id:"user-1",trade_date:"2026-12-23",
+            symbol:"KRT",company_name:"KURO TEST",side:"buy",quantity:3,
+            price:125.5,notional:376.5,fee:0.3765,trade_type:"secondary",
+            traded_at:"2026-12-23T03:00:00.000Z",
+            metadata_json:'{"primaryQ":0,"secondaryQ":3}'
+          }] };
+        }
+      };
+    },
+    async batch() { return []; }
+  };
+  const { readKuroMarketRecentTradeHistory } = await import("../market-trade-aggregation.js");
+  const rows = await readKuroMarketRecentTradeHistory(db,"user-1",2000);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].eventId,"trade-1");
+  assert.equal(rows[0].sym,"KRT");
+  assert.equal(rows[0].q,3);
+  assert.equal(rows[0].p,125.5);
+  assert.equal(rows[0].tradeDate,"2026-12-23");
+  assert.equal(rows[0].secondaryQ,3);
+});
+
 test("failed schema setup can be retried on the same database instance", async () => {
   let shouldFail = true;
   let attempts = 0;
