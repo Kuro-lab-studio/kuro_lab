@@ -600,6 +600,8 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
     if (makerAccount.cash + 1e-8 < notional + fee) continue;
 
     if (tradeType === "primary" && corp) {
+      const companyCash = Math.max(0, Number(corp.cash) || 0);
+      if (companyCash + notional > 1e15) continue;
       const lots = Array.isArray(corp.primaryIssueLots) ? corp.primaryIssueLots : [];
       if (issueLotId.startsWith("legacy-")) {
         const primaryAvailable = Math.max(0, Math.floor(Number(corp.primaryAvailableShares) || 0));
@@ -613,8 +615,6 @@ async function seedMarketMakerInventory(db, state, companies, makerAccount, sett
         corp.primaryIssueLots = lots.filter(item => Math.max(0, Math.floor(Number(item?.quantity) || 0)) > 0);
         corp.primaryAvailableShares = Math.max(0, Math.floor(Number(corp.primaryAvailableShares) || 0) - seedQuantity);
       }
-      const companyCash = Math.max(0, Number(corp.cash) || 0);
-      if (companyCash + notional > 1e15) continue;
       corp.cash = Math.round((companyCash + notional) * 100) / 100;
     } else if (corp) {
       const secondaryAvailable = Math.max(0, Math.floor(Number(corp.secondaryAvailableShares) || 0));
