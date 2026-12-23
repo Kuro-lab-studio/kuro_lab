@@ -420,6 +420,131 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       "CREATE INDEX IF NOT EXISTS idx_market_restore_backups_created ON market_restore_backups(created_at DESC)"
     ]
   }
+
+  {
+    name: "market_user_trade_ledger",
+    createSql: `CREATE TABLE IF NOT EXISTS market_user_trade_ledger (
+      event_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      trade_date TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      company_name TEXT NOT NULL DEFAULT '',
+      side TEXT NOT NULL CHECK(side IN ('buy','sell')),
+      quantity REAL NOT NULL,
+      price REAL NOT NULL,
+      notional REAL NOT NULL,
+      fee REAL NOT NULL DEFAULT 0,
+      trade_type TEXT NOT NULL DEFAULT 'secondary',
+      traded_at TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}'
+    )`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_user_trade_ledger_user_time ON market_user_trade_ledger(user_id,traded_at DESC,event_id)",
+      "CREATE INDEX IF NOT EXISTS idx_market_user_trade_ledger_archive ON market_user_trade_ledger(traded_at,trade_date,symbol,event_id)"
+    ]
+  },
+  {
+    name: "market_trade_archive",
+    createSql: `CREATE TABLE IF NOT EXISTS market_trade_archive (
+      archive_id TEXT PRIMARY KEY,
+      source TEXT NOT NULL CHECK(source IN ('user','bot')),
+      trade_date TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      row_count INTEGER NOT NULL,
+      compression TEXT NOT NULL,
+      payload BLOB NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_trade_archive_date ON market_trade_archive(source,trade_date DESC,symbol)"
+    ]
+  },
+  {
+    name: "market_user_trade_daily_parts",
+    createSql: `CREATE TABLE IF NOT EXISTS market_user_trade_daily_parts (
+      archive_id TEXT NOT NULL,
+      trade_date TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      side TEXT NOT NULL,
+      trade_type TEXT NOT NULL,
+      trade_count INTEGER NOT NULL,
+      quantity REAL NOT NULL,
+      notional REAL NOT NULL,
+      fees REAL NOT NULL,
+      first_at TEXT NOT NULL,
+      last_at TEXT NOT NULL,
+      PRIMARY KEY(archive_id,user_id,symbol,side,trade_type)
+    )`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_user_trade_daily_user_date ON market_user_trade_daily_parts(user_id,trade_date DESC,symbol)"
+    ]
+  },
+  {
+    name: "market_bot_trade_daily_stats",
+    createSql: `CREATE TABLE IF NOT EXISTS market_bot_trade_daily_stats (
+      archive_id TEXT PRIMARY KEY,
+      trade_date TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      trade_count INTEGER NOT NULL,
+      volume REAL NOT NULL,
+      notional REAL NOT NULL,
+      bot_to_bot_count INTEGER NOT NULL,
+      bot_user_count INTEGER NOT NULL,
+      inventory_seed_count INTEGER NOT NULL,
+      fees REAL NOT NULL
+    )`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_bot_trade_daily_date ON market_bot_trade_daily_stats(trade_date DESC,symbol)"
+    ]
+  },
+  {
+    name: "market_trade_archive_state",
+    createSql: `CREATE TABLE IF NOT EXISTS market_trade_archive_state (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      user_backfill_cursor TEXT NOT NULL DEFAULT '',
+      user_backfill_complete INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    )`
+  },
+  {
+    name: "market_user_trade_trigger",
+    createSql: "CREATE TABLE IF NOT EXISTS market_user_trade_trigger (id INTEGER PRIMARY KEY CHECK(id=1))",
+    indexes: [
+      `CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade
+        AFTER UPDATE OF history_json ON market_user_accounts
+        WHEN json_valid(NEW.history_json)
+          AND json_type(NEW.history_json,'$[0]')='object'
+          AND json_extract(NEW.history_json,'$[0].eventId') IS NOT NULL
+          AND COALESCE(json_extract(OLD.history_json,'$[0].eventId'),'') <>
+              COALESCE(json_extract(NEW.history_json,'$[0].eventId'),'')
+        BEGIN
+          INSERT OR IGNORE INTO market_user_trade_ledger(
+            event_id,user_id,trade_date,symbol,company_name,side,quantity,price,notional,fee,
+            trade_type,traded_at,metadata_json
+          )
+          SELECT
+            CAST(json_extract(NEW.history_json,'$[0].eventId') AS TEXT),NEW.user_id,
+            CAST(json_extract(NEW.history_json,'$[0].tradeDate') AS TEXT),
+            UPPER(CAST(json_extract(NEW.history_json,'$[0].sym') AS TEXT)),
+            COALESCE(CAST(json_extract(NEW.history_json,'$[0].n') AS TEXT),''),
+            CAST(json_extract(NEW.history_json,'$[0].side') AS TEXT),
+            CAST(json_extract(NEW.history_json,'$[0].q') AS REAL),
+            CAST(json_extract(NEW.history_json,'$[0].p') AS REAL),
+            CAST(json_extract(NEW.history_json,'$[0].q') AS REAL) *
+              CAST(json_extract(NEW.history_json,'$[0].p') AS REAL),
+            COALESCE(CAST(json_extract(NEW.history_json,'$[0].fee') AS REAL),0),
+            COALESCE(CAST(json_extract(NEW.history_json,'$[0].tradeType') AS TEXT),'secondary'),
+            CAST(json_extract(NEW.history_json,'$[0].at') AS TEXT),
+            COALESCE(json_extract(NEW.history_json,'$[0]'),'{}')
+          WHERE json_extract(NEW.history_json,'$[0].tradeDate') IS NOT NULL
+            AND json_extract(NEW.history_json,'$[0].sym') IS NOT NULL
+            AND json_extract(NEW.history_json,'$[0].side') IN ('buy','sell')
+            AND CAST(json_extract(NEW.history_json,'$[0].q') AS REAL)>0
+            AND CAST(json_extract(NEW.history_json,'$[0].p') AS REAL)>0;
+        END`
+    ]
+  },
 ];
 
 export const MARKET_TURSO_SEEDED_ROW_COUNTS = Object.freeze({
