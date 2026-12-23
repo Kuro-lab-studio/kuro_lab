@@ -26,6 +26,8 @@ const MARKET_BOT_MAX_MICRO_ROUNDS = 20;
 const MARKET_BOT_MICRO_ROUND_INTERVAL_MS = 3000;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const aggregatePortfolioReady = new WeakSet();
+const botAdminReadCache = new WeakMap();
+const BOT_ADMIN_CACHE_MS = 3000;
 const MARKET_BOT_STRATEGIES = new Set(["balanced","active","trend","volatility","defensive","news"]);
 const MARKET_BOT_DEFAULT_LEVELS = Object.freeze({
   balanced: 50, active: 500, trend: 50, volatility: 50, defensive: 50, news: 50
@@ -951,6 +953,8 @@ function botInTradingWindow(timestamp,startValue,endValue){
 
 async function readBotAdmin(db){
   await ensureMarketTradeAggregationSchema(db);
+  const cached = botAdminReadCache.get(db);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
   const activitySince1m=new Date(Date.now()-60*1000).toISOString();
   const activitySince5m=new Date(Date.now()-5*60*1000).toISOString();
   const [setting,bots,tradeTotals,archivedTradeTotals,activity,trades,batches,runtime]=await Promise.all([
@@ -976,12 +980,12 @@ async function readBotAdmin(db){
     ).first(),
     db.prepare(
       "SELECT "+
-      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_to_bot' AND match_id<>'' THEN match_id WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_user' THEN id ELSE NULL END) AS trades_1m,"+
-      "COALESCE(SUM(CASE WHEN datetime(created_at)>=datetime(?) THEN CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 WHEN trade_type='bot_user' THEN quantity ELSE 0 END ELSE 0 END),0) AS volume_1m,"+
-      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type IN('bot_to_bot','bot_user') THEN symbol END) AS symbols_1m,"+
-      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_to_bot' AND match_id<>'' THEN match_id WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_user' THEN id ELSE NULL END) AS trades_5m,"+
-      "COALESCE(SUM(CASE WHEN datetime(created_at)>=datetime(?) THEN CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 WHEN trade_type='bot_user' THEN quantity ELSE 0 END ELSE 0 END),0) AS volume_5m,"+
-      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type IN('bot_to_bot','bot_user') THEN symbol END) AS symbols_5m "+
+      "COUNT(DISTINCT CASE WHEN created_at>=? AND trade_type='bot_to_bot' AND match_id<>'' THEN match_id WHEN created_at>=? AND trade_type='bot_user' THEN id ELSE NULL END) AS trades_1m,"+
+      "COALESCE(SUM(CASE WHEN created_at>=? THEN CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 WHEN trade_type='bot_user' THEN quantity ELSE 0 END ELSE 0 END),0) AS volume_1m,"+
+      "COUNT(DISTINCT CASE WHEN created_at>=? AND trade_type IN('bot_to_bot','bot_user') THEN symbol END) AS symbols_1m,"+
+      "COUNT(DISTINCT CASE WHEN created_at>=? AND trade_type='bot_to_bot' AND match_id<>'' THEN match_id WHEN created_at>=? AND trade_type='bot_user' THEN id ELSE NULL END) AS trades_5m,"+
+      "COALESCE(SUM(CASE WHEN created_at>=? THEN CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 WHEN trade_type='bot_user' THEN quantity ELSE 0 END ELSE 0 END),0) AS volume_5m,"+
+      "COUNT(DISTINCT CASE WHEN created_at>=? AND trade_type IN('bot_to_bot','bot_user') THEN symbol END) AS symbols_5m "+
       "FROM market_bot_trades WHERE trade_type IN('bot_to_bot','bot_user')"
     ).bind(activitySince1m,activitySince1m,activitySince1m,activitySince1m,
       activitySince5m,activitySince5m,activitySince5m,activitySince5m).first(),
@@ -1011,7 +1015,7 @@ async function readBotAdmin(db){
   }));
   const totalCash=botSummaries.reduce((sum,bot)=>sum+bot.cash,0);
   const totalPortfolioTrades=botSummaries.reduce((sum,bot)=>sum+bot.tradeCount,0);
-  return {
+  const result = {
     ok:true,
     databaseSource:db?.__kuroMarketDatabaseSource==="turso"?"turso":"d1",
     settings:{
@@ -1051,6 +1055,8 @@ async function readBotAdmin(db){
     runtime:{lastRunAt:runtime?.last_run_at||null,lastBatchId:runtime?.last_batch_id||null},
     batches,trades
   };
+  botAdminReadCache.set(db,{value:result,expiresAt:Date.now()+BOT_ADMIN_CACHE_MS});
+  return result;
 }
 
 export async function handleKuroMarketBotsRequest(request, env) {
@@ -1177,6 +1183,7 @@ export async function handleKuroMarketBotsRequest(request, env) {
     } else {
       throw Object.assign(new Error("未対応のBOT管理操作です。"), { status: 400 });
     }
+    botAdminReadCache.delete(db);
     return marketJson(await readBotAdmin(db), 200, origin);
   } catch (error) {
     const status = Number(error?.status) || 500;
@@ -1306,10 +1313,12 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       :30;
     const tradeSlicesPerOrder=fullThrottle?Math.max(1,tradeSliceBudgetPerRound):1;
     const roundStrategySettings={...strategySettings,activity_percent:activityPercent,max_activity_mode:fullThrottle};
-    const priorTradeRows=await marketGetAll(db.prepare(
-      "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
-    ));
-    const priorTradeIds=new Set(priorTradeRows.map(row=>String(row.id)));
+    // SQLite rowid is monotonic for this ordinary rowid table. A single
+    // MAX(rowid) watermark replaces reading and retaining the latest 2,000 IDs.
+    const tradeCursorRow=await db.prepare(
+      "SELECT COALESCE(MAX(rowid),0) AS cursor FROM market_bot_trades"
+    ).first();
+    const priorTradeCursor=Math.max(0,Number(tradeCursorRow?.cursor)||0);
     let roundsCompleted=0;
     let evaluatedTotal=0;
     let marketMakerOrdersPlaced=0;
@@ -1439,11 +1448,12 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       }
     }
     if(roundsCompleted===0)return{skipped:true,reason:"no_micro_round_completed",batchId};
-    const newTradeRows=(await marketGetAll(db.prepare(
-      "SELECT id,match_id,trade_type,bot_id,symbol,side,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
-    ))).filter(row=>!priorTradeIds.has(String(row.id))&&row.trade_type!=="inventory_seed");
+    const countedTradeRows=await marketGetAll(db.prepare(
+      "SELECT id,match_id,trade_type,bot_id,symbol,side,quantity,notional " +
+      "FROM market_bot_trades WHERE rowid>? ORDER BY rowid ASC"
+    ).bind(priorTradeCursor)).then(rows=>rows.filter(row=>row.trade_type!=="inventory_seed"));
     const groupedTrades=new Map();
-    for(const trade of newTradeRows){
+    for(const trade of countedTradeRows){
       const key=trade.trade_type==="bot_to_bot"&&trade.match_id
         ?String(trade.match_id):String(trade.id);
       const previous=groupedTrades.get(key);
@@ -1484,7 +1494,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       bots:botSnapshots
     };
     const tradedSymbols=new Map();
-    for(const item of newTradeRows){
+    for(const item of countedTradeRows){
       if(String(item.bot_id||"")!=="kuro-market-trader")continue;
       const symbol=String(item.symbol||"").trim().toUpperCase();
       if(symbol)tradedSymbols.set(symbol,(tradedSymbols.get(symbol)||0)+1);
