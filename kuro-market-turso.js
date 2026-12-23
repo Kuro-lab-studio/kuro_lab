@@ -24,7 +24,7 @@ async function runTursoPipeline(url, token, requests) {
   if (failed) throw new Error(String(failed.error?.message || "Turso SQL operation failed").slice(0, 180));
   return payload.results;
 }
-const PUBLIC_SNAPSHOT_CACHE_MS = 15000;
+const PUBLIC_SNAPSHOT_CACHE_MS = 60000;
 let cachedPublicSnapshot = null;
 let cachedPublicSnapshotAt = 0;
 
