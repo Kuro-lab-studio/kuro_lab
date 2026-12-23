@@ -1,8 +1,11 @@
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+import { publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 
 const MARKET_ORIGINS = new Set(["https://kurolab.cc.cd", "https://kurolab.games"]);
 const PUBLISH_PATH = "/publish";
 const EVENT_DEBOUNCE_MS = 120;
+const SNAPSHOT_DEBOUNCE_MS = 5000;
+const SNAPSHOT_REFRESH_KEY = "market-public-snapshot-refresh";
 
 function marketPayload(row, now, lastPublishedAt) {
   let state = {};
@@ -33,6 +36,22 @@ export class KuroMarketRealtime {
 
   async fetch(request) {
     const url = new URL(request.url);
+
+    // Market writes request a snapshot refresh through the same DO. Requests are
+    // coalesced for five seconds, including when no browser WebSocket is connected.
+    if (url.pathname === "/snapshot-refresh") {
+      if (request.method !== "POST" || request.headers.get("X-Kuro-Market-Event") !== "worker-internal") {
+        return Response.json({ error: "not_found" }, { status: 404 });
+      }
+      const current = await this.state.storage.get(SNAPSHOT_REFRESH_KEY);
+      const next = current && typeof current === "object"
+        ? { sequence: (Number(current.sequence) || 0) + 1, requestedAt: Number(current.requestedAt) || Date.now() }
+        : { sequence: 1, requestedAt: Date.now() };
+      await this.state.storage.put(SNAPSHOT_REFRESH_KEY, next);
+      const alarm = await this.state.storage.getAlarm();
+      if (alarm === null) await this.state.storage.setAlarm(Date.now() + EVENT_DEBOUNCE_MS);
+      return Response.json({ ok: true, queued: true, sequence: next.sequence });
+    }
 
     // This route is invoked only through the Worker-owned Durable Object binding.
     // It accepts a lightweight event signal and never reads Turso in the request.
@@ -78,12 +97,43 @@ export class KuroMarketRealtime {
   }
 
   async alarm() {
-    // Alarms are scheduled only by market-change events. There is deliberately
-    // no self-rescheduling timer or periodic Turso read while sockets are open.
+    // A market write schedules a one-shot snapshot refresh. The first write in
+    // a burst anchors a five-second window; later writes increment its sequence
+    // without creating more database work.
     const sockets = this.state.getWebSockets();
-    if (!sockets.length) return;
     const now = Date.now();
+    let snapshotRequest = await this.state.storage.get(SNAPSHOT_REFRESH_KEY);
+    const hasSnapshotRequest = Boolean(snapshotRequest && typeof snapshotRequest === "object");
+    const requestedAt = hasSnapshotRequest ? Number(snapshotRequest.requestedAt) || now : 0;
+    const snapshotDue = hasSnapshotRequest && now >= requestedAt + SNAPSHOT_DEBOUNCE_MS;
+
+    if (!sockets.length && !hasSnapshotRequest) return;
+    if (hasSnapshotRequest && !snapshotDue) {
+      // Realtime clients still receive the current tick now; only the expensive
+      // all-account snapshot rebuild is delayed until the coalescing window ends.
+      await this.state.storage.setAlarm(requestedAt + SNAPSHOT_DEBOUNCE_MS);
+      if (!sockets.length) return;
+    }
+
     try {
+      if (snapshotDue) {
+        const sequence = Number(snapshotRequest.sequence) || 0;
+        await publishKuroMarketPublicSnapshot(this.env);
+        const latestRequest = await this.state.storage.get(SNAPSHOT_REFRESH_KEY);
+        if (Number(latestRequest?.sequence) === sequence) {
+          await this.state.storage.delete(SNAPSHOT_REFRESH_KEY);
+        } else if (latestRequest && typeof latestRequest === "object") {
+          // A write landed during the snapshot build. Keep it queued for one
+          // follow-up publication instead of losing the invalidation.
+          await this.state.storage.put(SNAPSHOT_REFRESH_KEY, {
+            sequence: Number(latestRequest.sequence) || sequence + 1,
+            requestedAt: Date.now()
+          });
+          await this.state.storage.setAlarm(Date.now() + SNAPSHOT_DEBOUNCE_MS);
+        }
+      }
+
+      if (!sockets.length) return;
       const db = await getKuroMarketDb(this.env);
       if (!db) throw new Error("market database unavailable");
       const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
@@ -98,8 +148,8 @@ export class KuroMarketRealtime {
       if (delivered) await this.state.storage.put("lastPublishedAt", Math.max(0, now - 1));
     } catch (error) {
       console.error("KURO MARKET realtime event publish failed", error?.message || error);
-      // Cloudflare retries failed Durable Object alarms; never create a timer
-      // loop here. A later market event can also request another publish.
+      // The pending snapshot key remains set so Cloudflare's alarm retry can
+      // finish the publication; no periodic polling loop is created.
       throw error;
     }
   }
