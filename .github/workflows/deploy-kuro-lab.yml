@@ -83,21 +83,22 @@ jobs:
               .github/workflows/deploy-kuro-lab.yml)
                 ;;
               worker.js)
-                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- worker.js | grep -Eq '^\+        // MARKET_(BOT_PRIORITY_SCHEDULER|BACKGROUND_SCHEDULER_LANES_V2):'; then
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- worker.js | grep -Eq '^\+        // MARKET_(BOT_PRIORITY_SCHEDULER|BACKGROUND_SCHEDULER_LANES_V2):|^\+.*(KURO_MARKET_BOT_RUNNER|KuroMarketBotRunner)'; then
                   has_market_change=true
                 else
                   market_only=false
                 fi
                 ;;
               wrangler.jsonc)
-                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- wrangler.jsonc | grep -Fq -- '-  "limits": {' &&
-                   ! grep -Eq '"limits"[[:space:]]*:' wrangler.jsonc; then
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- wrangler.jsonc | grep -Eq '^\+.*(KURO_MARKET_BOT_RUNNER|KuroMarketBotRunner|v2-kuro-market-bot-runner)' ||
+                   (git diff --unified=0 "$event_base" "$GITHUB_SHA" -- wrangler.jsonc | grep -Fq -- '-  "limits": {' &&
+                    ! grep -Eq '"limits"[[:space:]]*:' wrangler.jsonc); then
                   has_market_change=true
                 else
                   market_only=false
                 fi
                 ;;
-              kuro-market-d1.js|market-bots-d1.js|market-economy-d1.js|market-supply-review-queue.js|market-ai-companies-d1.js|kuro-market-turso-db.js|market-turso-migration.js|market-turso-schema.js|market/**|tests/kuro-market-*.test.mjs|tests/market-*.test.mjs|migrations/*kuro_market*.sql)
+              kuro-market-d1.js|market-bots-d1.js|market-bot-runner.js|market-economy-d1.js|market-supply-review-queue.js|market-ai-companies-d1.js|kuro-market-turso-db.js|market-turso-migration.js|market-turso-schema.js|market/**|tests/kuro-market-*.test.mjs|tests/market-*.test.mjs|migrations/*kuro_market*.sql)
                 has_market_change=true
                 ;;
               *)
@@ -233,6 +234,7 @@ jobs:
           node --check kuro-market-d1.js
           node --check kuro-market-turso-db.js
           node --check market-bots-d1.js
+          node --check market-bot-runner.js
           node --check market-economy-d1.js
       - name: Run KURO MARKET regression tests
         run: node --test tests/kuro-market-*.test.mjs tests/market-*.test.mjs
@@ -306,7 +308,7 @@ jobs:
       # Therefore HTML/CSS/JS changes must deploy too, not only worker.js changes.
       # PC game launcher and layout fixes are part of the production static asset bundle.
       - name: Check Cloudflare and Studio JavaScript syntax
-        run: node --check status-monitor.js && node --check status/status.js && node --check status/admin/admin.js && node --check admin/status.js && node --check market-turso-schema.js && node --check kuro-market-company-auth-d1.js && node --check kuro-market-admin-auth.js && node --check games/recommendations.js && node --check game-source/published/kuro-game-mwq79r56--2eb37847-1b7e-43e4-ad98-901d5b830ac4/extra.js && node --check worker.js && node --check market-bots-d1.js && node --check kuro-market-d1.js && node --check market-turso-migration.js && node --check kuro-market-turso-db.js && node --check market-economy-d1.js && node --check market-supply-review-queue.js && node --check market-ai-companies-d1.js && node --check kuro-console-security.js && node --check kuro-ai/metrics.mjs && node --check kuro-ai/admin.mjs && node --check kuro-ai/release.mjs && node --check kuro-ai/lab.mjs && node --check online-room-worker.js && node --check kuro-economy-d1.js && node --check kuro-push-d1.js && node --check kuro-auth-gate-d1.js && node --check kuro-studio-d1.js && node --check kuro-store-studio-d1.js && node --check kuro-admin-content-d1.js && node --check game-studio/kurog-online.js && node --check game-source/published/kuro-game-mwslp23x--4ccccb72-d5db-4098-a7d4-1c28a0755e7b/shared.js && node --check game-source/published/kuro-game-mwr4r29p--faa155cb-2143-4361-9a96-dc759d334e46/extra.js && node --check games/play/launcher.js && node --check game-studio/code-core-v4.js
+        run: node --check status-monitor.js && node --check status/status.js && node --check status/admin/admin.js && node --check admin/status.js && node --check market-turso-schema.js && node --check kuro-market-company-auth-d1.js && node --check kuro-market-admin-auth.js && node --check games/recommendations.js && node --check game-source/published/kuro-game-mwq79r56--2eb37847-1b7e-43e4-ad98-901d5b830ac4/extra.js && node --check worker.js && node --check market-bots-d1.js && node --check market-bot-runner.js && node --check kuro-market-d1.js && node --check market-turso-migration.js && node --check kuro-market-turso-db.js && node --check market-economy-d1.js && node --check market-supply-review-queue.js && node --check market-ai-companies-d1.js && node --check kuro-console-security.js && node --check kuro-ai/metrics.mjs && node --check kuro-ai/admin.mjs && node --check kuro-ai/release.mjs && node --check kuro-ai/lab.mjs && node --check online-room-worker.js && node --check kuro-economy-d1.js && node --check kuro-push-d1.js && node --check kuro-auth-gate-d1.js && node --check kuro-studio-d1.js && node --check kuro-store-studio-d1.js && node --check kuro-admin-content-d1.js && node --check game-studio/kurog-online.js && node --check game-source/published/kuro-game-mwslp23x--4ccccb72-d5db-4098-a7d4-1c28a0755e7b/shared.js && node --check game-source/published/kuro-game-mwr4r29p--faa155cb-2143-4361-9a96-dc759d334e46/extra.js && node --check games/play/launcher.js && node --check game-studio/code-core-v4.js
 
       - name: Apply KURO SNS sticker pack schema
         run: npx --yes wrangler@4 d1 execute kuro-store-data --remote --file=migrations/20261207_kuro_sns_sticker_packs.sql --yes
