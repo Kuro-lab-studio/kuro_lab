@@ -815,9 +815,9 @@ test("selected stock order book refreshes through the shared public snapshot cac
 });
 
 test("public market snapshots use a 30-second browser cache instead of forced frequent reads", () => {
-  assert.match(marketDataSource, /CACHE_MS = 15000/);
+  assert.match(marketDataSource, /CACHE_MS = 30000/);
   assert.match(marketDataSource, /cache: force \? "no-store" : "default"/);
-  assert.match(marketTursoSource, /PUBLIC_SNAPSHOT_CACHE_MS = 15000/);
+  assert.match(marketTursoSource, /PUBLIC_SNAPSHOT_CACHE_MS = 60000/);
   assert.match(marketTursoSource, /cachedPublicSnapshotAt < PUBLIC_SNAPSHOT_CACHE_MS/);
   assert.match(workerEntrySource, /Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0"/);
 });
