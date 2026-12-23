@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import ChartCore from "../market/chart-core.js";
+
+const readMarketPage = path => readFileSync(new URL("../market/" + path, import.meta.url), "utf8");
 
 test("long chart ranges build usable daily and weekly bars", () => {
   assert.equal(ChartCore.getChartSpan("1日"), 24 * 60 * 60 * 1000);
@@ -148,4 +151,26 @@ test("an index baseline must come from before the visible window, not a later ar
   );
   assert.equal(bars.at(-1).c, 120);
   assert.equal(bars[0].o, 80);
+});
+
+test("market price movement colors use green, red and neutral grey consistently", () => {
+  const index = readMarketPage("index.html");
+  const company = readMarketPage("company.html");
+  const admin = readMarketPage("admin.html");
+  const news = readMarketPage("news.html");
+  const companySite = readMarketPage("company-site.html");
+
+  for (const [name, html] of [["index", index], ["company", company], ["admin", admin]]) {
+    assert.match(html, /Number\(v\)>0\?'up':Number\(v\)<0\?'down':'flat'/, name + " must classify zero movement as flat");
+    assert.match(html, /\.flat\{color:var\(--(?:flat|market-flat)\)\}/, name + " must render flat movement in neutral grey");
+  }
+
+  assert.match(index, /delta>0\?UP:delta<0\?DN:FLAT/, "main market charts must render unchanged prices as flat");
+  assert.match(company, /delta>0\?UP:delta<0\?DN:FLAT/, "KURO average price chart must render unchanged prices as flat");
+  assert.match(company, /KURO平均株価',[^;]*cls\(ac\)/, "KURO average price KPI must reflect daily movement");
+  assert.match(news, /moveClass=value=>Number\(value\)>0\?"up":Number\(value\)<0\?"down":"flat"/, "news and FX quotes must preserve flat movement");
+  assert.match(news, /tone==="up"\?"var\(--market-up\)":tone==="down"\?"var\(--market-down\)":"var\(--market-flat\)"/, "news mini charts must render flat movement as grey");
+  assert.match(news, /move==="up"\?"var\(--market-up\)":move==="down"\?"var\(--market-down\)":"var\(--market-flat\)"/, "top mover bars must render flat movement as grey");
+  assert.match(companySite, /change>0\?"positive":change<0\?"negative":"flat"/, "public company pages must render flat movement as grey");
+  assert.match(companySite, /\.flat\{color:var\(--market-flat\)!important\}/, "public company page must define the flat color");
 });
