@@ -112,3 +112,40 @@ test("chart history preserves separate executions with identical timestamp, pric
     [1000, 10, 3]
   ]);
 });
+
+
+test("index candles merge new executed trades into an existing persisted candle", () => {
+  const now = 100 * 24 * 60 * 60 * 1000;
+  const interval = ChartCore.getCandleInterval("1時間");
+  const bucket = ChartCore.bucketStart(now - 1000, "1時間");
+  const bars = ChartCore.buildIndexBars(
+    [{ s: "AAA", o: 100, p: 120 }],
+    { AAA: { [String(interval)]: [[bucket, 100, 105, 95, 102, 10]] } },
+    "1時間",
+    now,
+    { AAA: [[now - 2000, 102, 2], [now - 1000, 120, 3]] }
+  );
+  const current = bars.at(-1);
+  assert.ok(current);
+  assert.equal(current.c, 120);
+  assert.equal(current.h, 120);
+  assert.equal(current.l, 95);
+  assert.equal(current.o, 100);
+  assert.equal(current.v, 10, "the live history must not double-count archived volume");
+});
+
+test("an index baseline must come from before the visible window, not a later archived quote", () => {
+  const now = 100 * 24 * 60 * 60 * 1000;
+  const interval = ChartCore.getCandleInterval("1時間");
+  const currentBucket = ChartCore.bucketStart(now - 1000, "1時間");
+  const previousBucket = ChartCore.bucketStart(now - 31 * 24 * 60 * 60 * 1000, "1時間");
+  const bars = ChartCore.buildIndexBars(
+    [{ s: "AAA", o: 50, p: 120 }],
+    { AAA: { [String(interval)]: [[previousBucket, 80, 80, 80, 80, 1], [currentBucket, 110, 120, 110, 120, 1]] } },
+    "1時間",
+    now,
+    {}
+  );
+  assert.equal(bars.at(-1).c, 120);
+  assert.equal(bars[0].o, 80);
+});
