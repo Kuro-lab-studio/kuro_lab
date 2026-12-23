@@ -1248,7 +1248,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       if(stat)stat.matchedTradeCount=count;
     }
     const symbolDiagnostics=[...symbolStats.values()].map(item=>({
-      ...item,matched:item.matchedTradeCount>0
+      ...item,signal:item.lastSignal,status:item.lastStatus,matched:item.matchedTradeCount>0
     }));
     const diagnosticCounts=symbolDiagnostics.reduce((counts,item)=>{
       counts[item.lastStatus]=(counts[item.lastStatus]||0)+1;
