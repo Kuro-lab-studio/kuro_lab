@@ -273,6 +273,34 @@ test("active trader places only a cash-backed buy when it has no shares",()=>{
  assert.equal(orders[0].marketBot,"kuro-market-trader");
 });
 
+test("active trader prioritizes and crosses a backed maker ask when it has a buy signal",()=>{
+ const company={s:"KRTC",p:100,o:100,sh:1000000};
+ const orders=buildAggregateTraderOrders(
+  [company],state,{cash:10000,hold:{}},
+  {activity_percent:1000,max_order_value_kco:625000},"active",1000,10,1700000000000,
+  [{id:"maker-ask",sym:"KRTC",side:"sell",q:4,lp:100,createdAtMs:1,marketMaker:true}]
+ );
+ assert.equal(orders.length,1);
+ assert.equal(orders[0].side,"buy");
+ assert.equal(orders[0].lp,100);
+ assert.equal(orders[0].q,4);
+ assert.equal(orders[0].counterpartyBotId,"kuro-market-maker");
+});
+
+test("active trader sells into a backed maker bid using its own held inventory",()=>{
+ const company={s:"KRTC",p:101,o:100,sh:1000000};
+ const orders=buildAggregateTraderOrders(
+  [company],state,{cash:10000,hold:{KRTC:{q:8,a:100}}},
+  {activity_percent:1000,max_order_value_kco:625000},"active",1000,10,1700000000000,
+  [{id:"maker-bid",sym:"KRTC",side:"buy",q:3,lp:101,createdAtMs:1,marketMaker:true}]
+ );
+ assert.equal(orders.length,1);
+ assert.equal(orders[0].side,"sell");
+ assert.equal(orders[0].lp,101);
+ assert.equal(orders[0].q,3);
+ assert.equal(orders[0].counterpartyBotId,"kuro-market-maker");
+});
+
 test("active trader sells only its own profitable inventory",()=>{
  const company={s:"KRTC",p:101,o:100,sh:1000000};
  const orders=buildAggregateTraderOrders(
