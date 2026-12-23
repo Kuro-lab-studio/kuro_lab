@@ -496,7 +496,7 @@ function normalizeMarketState(value) {
     peg: { c: pegCurrency, n: Number.isFinite(pegNumber) && pegNumber > 0 && pegNumber < 1e9 ? pegNumber : 1 },
     corp: source.corp && typeof source.corp === "object" && !Array.isArray(source.corp) ? Object.fromEntries(Object.entries(source.corp).filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))) : {},
     fxUpdatedAt: Number(source.fxUpdatedAt) || 0,
-    fxSourceDate: /^\\d{4}-\\d{2}-\\d{2}$/.test(String(source.fxSourceDate || "")) ? String(source.fxSourceDate) : null,
+    fxSourceDate: /^\d{4}-\d{2}-\d{2}$/.test(String(source.fxSourceDate || "")) ? String(source.fxSourceDate) : null,
     orderPolicyVersion: Math.max(0, Math.floor(Number(source.orderPolicyVersion) || 0)),
     legacyOrderCleanupVersion: Math.max(0, Math.floor(Number(source.legacyOrderCleanupVersion) || 0)),
     chartEpoch: Math.max(0, Number(source.chartEpoch) || 0),
