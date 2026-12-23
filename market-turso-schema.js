@@ -477,40 +477,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       PRIMARY KEY(archive_id,user_id,symbol,side,trade_type)
     )`,
     indexes: [
-      "CREATE INDEX IF NOT EXISTS idx_market_user_trade_daily_user_date ON market_user_trade_daily_parts(user_id,trade_date DESC,symbol)"
-    ]
-  },
-  {
-    name: "market_bot_trade_daily_stats",
-    createSql: `CREATE TABLE IF NOT EXISTS market_bot_trade_daily_stats (
-      archive_id TEXT PRIMARY KEY,
-      trade_date TEXT NOT NULL,
-      symbol TEXT NOT NULL,
-      trade_count INTEGER NOT NULL,
-      volume REAL NOT NULL,
-      notional REAL NOT NULL,
-      bot_to_bot_count INTEGER NOT NULL,
-      bot_user_count INTEGER NOT NULL,
-      inventory_seed_count INTEGER NOT NULL,
-      fees REAL NOT NULL
-    )`,
-    indexes: [
-      "CREATE INDEX IF NOT EXISTS idx_market_bot_trade_daily_date ON market_bot_trade_daily_stats(trade_date DESC,symbol)"
-    ]
-  },
-  {
-    name: "market_trade_archive_state",
-    createSql: `CREATE TABLE IF NOT EXISTS market_trade_archive_state (
-      id INTEGER PRIMARY KEY CHECK(id=1),
-      user_backfill_cursor TEXT NOT NULL DEFAULT '',
-      user_backfill_complete INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL
-    )`
-  },
-  {
-    name: "market_user_trade_trigger",
-    createSql: "CREATE TABLE IF NOT EXISTS market_user_trade_trigger (id INTEGER PRIMARY KEY CHECK(id=1))",
-    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_user_trade_daily_user_date ON market_user_trade_daily_parts(user_id,trade_date DESC,symbol)",
       `CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade
         AFTER UPDATE OF history_json ON market_user_accounts
         WHEN json_valid(NEW.history_json)
@@ -545,6 +512,34 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
         END`
     ]
   },
+  {
+    name: "market_bot_trade_daily_stats",
+    createSql: `CREATE TABLE IF NOT EXISTS market_bot_trade_daily_stats (
+      archive_id TEXT PRIMARY KEY,
+      trade_date TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      trade_count INTEGER NOT NULL,
+      volume REAL NOT NULL,
+      notional REAL NOT NULL,
+      bot_to_bot_count INTEGER NOT NULL,
+      bot_user_count INTEGER NOT NULL,
+      inventory_seed_count INTEGER NOT NULL,
+      fees REAL NOT NULL
+    )`,
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_market_bot_trade_daily_date ON market_bot_trade_daily_stats(trade_date DESC,symbol)"
+    ]
+  },
+  {
+    name: "market_trade_archive_state",
+    createSql: `CREATE TABLE IF NOT EXISTS market_trade_archive_state (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      user_backfill_cursor TEXT NOT NULL DEFAULT '',
+      user_backfill_complete INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    )`
+  },
+
 ];
 
 export const MARKET_TURSO_SEEDED_ROW_COUNTS = Object.freeze({
