@@ -224,6 +224,11 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   assert.equal(first.settings.strategyMode, "active");
   assert.equal(first.settings.level, 1000);
   assert.equal(first.settings.effectiveIntervalSeconds, 60);
+  assert.equal(first.diagnostics.symbols.length,1,"the scheduled run should expose per-symbol BOT decision diagnostics");
+  assert.equal(first.diagnostics.symbols[0].symbol,"KRTC");
+  assert.equal(first.diagnostics.symbols[0].signal,"buy");
+  assert.equal(first.diagnostics.symbols[0].status,"maker_ask_candidate");
+  assert.equal(first.diagnostics.symbols[0].matched,true);
   assert.equal(first.executed,1,"BOT B should buy against BOT A's backed midpoint ask");
   assert.equal(first.diagnostics.botToBotMatches,1);
   const nextMinute = await handleKuroMarketScheduledBots(
