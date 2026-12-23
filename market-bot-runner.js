@@ -18,6 +18,21 @@ export class KuroMarketBotRunner {
     this.env = env;
   }
 
+  async publishRealtimeEvent() {
+    const namespace = this.env?.KURO_MARKET_REALTIME;
+    if (!namespace || typeof namespace.idFromName !== "function") return;
+    try {
+      const id = namespace.idFromName("global-market-feed");
+      const response = await namespace.get(id).fetch("https://kuro-market-realtime.internal/publish", {
+        method: "POST",
+        headers: { "X-Kuro-Market-Event": "worker-internal" }
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+    } catch (error) {
+      console.error("[KURO MARKET BOT RUNNER] realtime event dispatch failed", String(error?.message || error).slice(0, 160));
+    }
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method !== "POST" || url.pathname !== "/start") {
@@ -40,6 +55,8 @@ export class KuroMarketBotRunner {
     const exactScheduledAt = Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now();
     const startAt = minuteStart(exactScheduledAt);
     const minuteKey = String(startAt);
+    if (Number(result?.executed) > 0) await this.publishRealtimeEvent();
+
     const current = await this.state.storage.get(RUN_STORAGE_KEY);
     if (current && current.minuteKey === minuteKey) {
       return {
