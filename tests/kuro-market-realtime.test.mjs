@@ -121,5 +121,5 @@ test("market realtime is event-driven and has no periodic self-rescheduling poll
   assert.doesNotMatch(realtimeSource, /setAlarm\(Date\.now\(\) \+ 1000\)/);
   assert.match(workerSource, /async function publishKuroMarketRealtime\(env\)/);
   assert.match(workerSource, /await publishKuroMarketRealtime\(env\)/);
-  assert.match(runnerSource, /Number\(result\?\.executed\) > 0 \|\| Number\(result\?\.portfolioWrites\) > 0/);
+  assert.match(runnerSource, /if \(result && result\.skipped !== true\) await this\.publishRealtimeEvent\(\)/);
 });
