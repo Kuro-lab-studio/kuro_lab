@@ -350,22 +350,26 @@ export function rankAggregateCompanies(companies,state,strategyMode="balanced",b
   });
 }
 
-export function chooseAggregateSide(company,state,holding={},level=50,strategyMode="balanced"){
+export function chooseAggregateSide(company,state,holding={},level=50,strategyMode="balanced",activityPercent=100){
   const price=Number(company?.p),open=Number(company?.o);
   if(!(price>0)||!(open>0))return null;
   const lv=Math.max(1,Math.min(1000,Math.floor(Number(level)||50)));
   const skill=(lv-1)/999;
+  const activity=Math.max(1,Math.min(1000,Math.floor(Number(activityPercent)||100)));
+  // Activity above 100% widens participation windows logarithmically, capped at 1000%.
+  // This changes how often the strategy finds a valid opportunity, not its risk checks.
+  const activityBoost=activity<=100?0:Math.min(1,Math.log10(activity/100));
   const quantity=Math.max(0,Number(holding?.q)||0),average=Number(holding?.a)||0;
   const change=price/open-1,gain=average>0?price/average-1:0,bias=newsBias(state,company.s);
   const mode=normalizeMarketBotStrategyMode(strategyMode);
 
   if(mode==="active"){
-    const takeProfit=.015-skill*.013;
+    const takeProfit=Math.max(.0005,.015-skill*.013-activityBoost*.0015);
     const stopLoss=.12;
     if(quantity>0)return gain>=takeProfit||gain<=-stopLoss||bias<0?"sell":null;
     if(bias<0)return null;
-    const lowerBound=-.02-skill*.08;
-    const upperBound=.08+skill*.17;
+    const lowerBound=-.02-skill*.08-activityBoost*.08;
+    const upperBound=.08+skill*.17+activityBoost*.20;
     return change>=lowerBound&&change<=upperBound?"buy":null;
   }
   if(mode==="trend"){
@@ -401,7 +405,9 @@ function aggregateTargetQuantity(company,price,settings={}){
   if(!(price>0))return 0;
   const activity=Math.max(1,Math.min(1000,Number(settings.activity_percent)||100))/100;
   const budget=Math.max(1000,Number(settings.max_order_value_kco)||625000)*activity;
-  const shares=Math.max(1,Math.floor(Math.max(0,Number(company.sh)||0)*.0005*activity));
+  // Target 0.25% of issued shares at 100% activity, scaling to 2.5% at 1000%.
+  // Actual orders remain capped by available BOT cash, holdings and market inventory.
+  const shares=Math.max(1,Math.floor(Math.max(0,Number(company.sh)||0)*.0025*activity));
   return Math.max(0,Math.min(shares,Math.floor(budget/price)));
 }
 function aggregateBuyQuantity(company,price,cash,settings={}){
@@ -419,8 +425,9 @@ export function buildAggregateMarketMakerOrders(
   const cash = Math.max(0, Number(portfolio?.cash) || 0);
   const holdings = portfolio?.hold && typeof portfolio.hold === "object" && !Array.isArray(portfolio.hold)
     ? portfolio.hold : {};
+  const activityPercent = Math.max(1, Math.min(1000, Number(settings.activity_percent) || 100));
   const availableBudget = Math.max(1000, Number(settings.max_order_value_kco) || 625000) *
-    Math.max(1, Math.min(1000, Number(settings.activity_percent) || 100)) / 100;
+    activityPercent / 100;
   let remainingCash = cash;
   let symbolCount = 0;
   const orders = [];
@@ -456,7 +463,7 @@ export function buildAggregateMarketMakerOrders(
     if (totalSpread > 1e-9) askPrice = Math.max(bidPrice + 0.01, askPrice);
     const holding = holdings[symbol] || { q: 0, a: 0 };
     const signal = chooseAggregateSide(
-      { ...company, p: mid, o: reference }, state, holding, level, strategyMode
+      { ...company, p: mid, o: reference }, state, holding, level, strategyMode, activityPercent
     );
     const baseQuantity = aggregateTargetQuantity(company, mid, settings);
     if (!(baseQuantity > 0)) continue;
@@ -502,7 +509,7 @@ export function buildAggregateMarketMakerOrders(
   return orders;
 }
 
-export function buildAggregateTraderOrders(
+function buildAggregateTraderOrderPlan(
   companies, state, portfolio, settings = {}, strategyMode = "active",
   level = 1000, maxSymbols = 30, timestamp = Date.now(), counterpartyOrders = []
 ) {
@@ -511,7 +518,9 @@ export function buildAggregateTraderOrders(
     ? portfolio.hold : {};
   const createdAtMs = Math.max(0, Number(timestamp) || Date.now());
   const safeMaxSymbols = Math.max(1, Math.min(30, Math.floor(Number(maxSymbols) || 30)));
+  const activityPercent = Math.max(1, Math.min(1000, Number(settings.activity_percent) || 100));
   const orders = [];
+  const diagnostics = [];
   let symbols = 0;
   let remainingCash = cash;
   const makerAsks = new Map();
@@ -536,26 +545,58 @@ export function buildAggregateTraderOrders(
     const signal = quote
       ? chooseAggregateSide(
           { ...company, p: quote.price, o: Number(quote.open) > 0 ? quote.open : quote.price },
-          state, holding, level, strategyMode
+          state, holding, level, strategyMode, activityPercent
         )
       : null;
     const executableMakerQuote = (signal === "buy" && makerAsks.has(symbol)) ||
       (signal === "sell" && makerBids.has(symbol));
-    return { company, signal, executableMakerQuote };
+    return { company, symbol, quote, holding, signal, executableMakerQuote };
   }).sort((a,b)=>Number(b.executableMakerQuote)-Number(a.executableMakerQuote));
   for (const candidate of candidates) {
     const company = candidate.company;
-    if (symbols >= safeMaxSymbols) break;
-    const symbol = String(company?.s || "").trim().toUpperCase();
+    const symbol = candidate.symbol;
     if (!/^[A-Z0-9]{2,8}$/.test(symbol) || !(Number(company?.sh) > 0)) continue;
-    const quote = resolveAggregateQuote(company, state);
-    if (!quote || !(quote.price > 0)) continue;
-    const price = Math.max(0.01, Math.round(Number(quote.price) * 100) / 100);
-    const holding = holdings[symbol] || { q: 0, a: 0 };
+    const quote = candidate.quote;
+    const holding = candidate.holding;
     const signal = candidate.signal;
+    const makerAsk = makerAsks.get(symbol) || null;
+    const makerBid = makerBids.get(symbol) || null;
+    const held = Math.max(0, Math.floor(Number(holding?.q) || 0));
+    const row = {
+      symbol,
+      signal: signal || "none",
+      changePct: quote && Number(quote.open) > 0
+        ? Math.round((Number(quote.price) / Number(quote.open) - 1) * 10000) / 100
+        : null,
+      heldShares: held,
+      makerAskPrice: makerAsk?.lp ?? null,
+      makerBidPrice: makerBid?.lp ?? null,
+      orderQuantity: 0,
+      orderPrice: null,
+      matched: false
+    };
+    if (!quote || !(quote.price > 0)) {
+      row.status = "quote_unavailable";
+      diagnostics.push(row);
+      continue;
+    }
+    if (symbols >= safeMaxSymbols) {
+      row.status = "max_symbols_per_tick";
+      diagnostics.push(row);
+      continue;
+    }
+    if (!signal) {
+      const bias = newsBias(state, symbol);
+      row.status = held > 0
+        ? "holding_no_exit_signal"
+        : bias < 0 ? "blocked_negative_news" : "outside_entry_window";
+      diagnostics.push(row);
+      continue;
+    }
+
+    const price = Math.max(0.01, Math.round(Number(quote.price) * 100) / 100);
     if (signal === "buy") {
-      const makerAsk = makerAsks.get(symbol);
-      const canCrossMakerAsk = makerAsk && makerAsk.lp <= price * 1.02;
+      const canCrossMakerAsk = Boolean(makerAsk && makerAsk.lp <= price * 1.02);
       const limitPrice = canCrossMakerAsk ? makerAsk.lp : price;
       const desiredQuantity = aggregateBuyQuantity(company, limitPrice, remainingCash, settings);
       const quantity = canCrossMakerAsk ? Math.min(desiredQuantity, makerAsk.q) : desiredQuantity;
@@ -568,12 +609,15 @@ export function buildAggregateTraderOrders(
         });
         remainingCash = Math.max(0, remainingCash - quantity * limitPrice * 1.001);
         symbols++;
+        row.orderQuantity = quantity;
+        row.orderPrice = limitPrice;
+        row.status = canCrossMakerAsk ? "maker_ask_candidate" : "resting_buy_no_maker_ask";
+      } else {
+        row.status = "buy_blocked_cash_or_order_cap";
       }
     } else if (signal === "sell") {
-      const makerBid = makerBids.get(symbol);
-      const canCrossMakerBid = makerBid && makerBid.lp >= price * 0.98;
+      const canCrossMakerBid = Boolean(makerBid && makerBid.lp >= price * 0.98);
       const limitPrice = canCrossMakerBid ? makerBid.lp : price;
-      const held = Math.max(0, Math.floor(Number(holding?.q) || 0));
       const desiredQuantity = Math.min(held, aggregateTargetQuantity(company, limitPrice, settings));
       const quantity = canCrossMakerBid ? Math.min(desiredQuantity, makerBid.q) : desiredQuantity;
       if (quantity > 0) {
@@ -584,10 +628,25 @@ export function buildAggregateTraderOrders(
           counterpartyBotId: canCrossMakerBid ? "kuro-market-maker" : ""
         });
         symbols++;
+        row.orderQuantity = quantity;
+        row.orderPrice = limitPrice;
+        row.status = canCrossMakerBid ? "maker_bid_candidate" : "resting_sell_no_maker_bid";
+      } else {
+        row.status = held > 0 ? "sell_blocked_order_cap" : "sell_blocked_no_inventory";
       }
     }
+    diagnostics.push(row);
   }
-  return orders;
+  return { orders, diagnostics };
+}
+
+export function buildAggregateTraderOrders(
+  companies, state, portfolio, settings = {}, strategyMode = "active",
+  level = 1000, maxSymbols = 30, timestamp = Date.now(), counterpartyOrders = []
+) {
+  return buildAggregateTraderOrderPlan(
+    companies, state, portfolio, settings, strategyMode, level, maxSymbols, timestamp, counterpartyOrders
+  ).orders;
 }
 
 async function seedMarketMakerInventory(db, state, companies, makerAccount, settings, maxSymbols, timestamp) {
@@ -1002,9 +1061,10 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     const makerOrders=buildAggregateMarketMakerOrders(
       orderedCompanies,state,makerAccount,strategySettings,strategyMode,level,maxSymbols,scheduledAt
     );
-    const traderOrders=buildAggregateTraderOrders(
+    const traderPlan=buildAggregateTraderOrderPlan(
       orderedCompanies,state,traderAccount,strategySettings,strategyMode,level,maxSymbols,scheduledAt,makerOrders
     );
+    const traderOrders=traderPlan.orders;
     makerAccount.ord=makerOrders;
     traderAccount.ord=traderOrders;
     const makerChanged=seedTrades.length>0||JSON.stringify(marketParseJson(makerRow.orders_json,[]))!==JSON.stringify(makerOrders);
@@ -1061,7 +1121,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       console.error("[KURO MARKET BOT] dual participant order pass failed",String(error?.message||error).slice(0,180));
     }
     const newTradeRows=(await marketGetAll(db.prepare(
-      "SELECT id,match_id,trade_type,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 400"
+      "SELECT id,match_id,trade_type,symbol,side,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 400"
     ))).filter(row=>!priorTradeIds.has(String(row.id))&&row.trade_type!=="inventory_seed");
     const groupedTrades=new Map();
     for(const trade of newTradeRows){
@@ -1083,6 +1143,20 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       "SELECT bot_id,orders_json FROM market_bot_portfolios"
     ));
     const openOrders=freshBots.reduce((sum,row)=>sum+marketParseJson(row.orders_json,[]).length,0);
+    const tradedSymbols=new Set(actualTrades.map(item=>String(item.symbol||"").trim().toUpperCase()).filter(Boolean));
+    const symbolDiagnostics=traderPlan.diagnostics.map(item=>({
+      ...item,matched:tradedSymbols.has(String(item.symbol||"").toUpperCase())
+    }));
+    const diagnosticCounts=symbolDiagnostics.reduce((counts,item)=>{
+      counts[item.status]=(counts[item.status]||0)+1;
+      return counts;
+    },{});
+    console.info("[KURO MARKET BOT SYMBOL DIAGNOSTICS]",JSON.stringify({
+      batchId,activityPercent,strategyMode,level,
+      signalCount:symbolDiagnostics.filter(item=>item.signal!=="none").length,
+      orderCount:traderOrders.length,matchedSymbols:[...tradedSymbols],
+      statusCounts:diagnosticCounts,symbols:symbolDiagnostics.slice(0,30)
+    }));
     return{
       databaseSource,batchId,evaluated:companies.length,executed:actualTrades.length,
       volume:totalVolume,notional:totalNotional,executedAt:now,
@@ -1094,7 +1168,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         traderBuyOrders:traderBuys.length,traderSellOrders:traderSells.length,
         marketMakerAskShares:makerAsks.reduce((sum,item)=>sum+item.q,0),
         traderBuyShares:traderBuys.reduce((sum,item)=>sum+item.q,0),
-        botToBotMatches,botUserMatches,openBotOrders:openOrders
+        botToBotMatches,botUserMatches,openBotOrders:openOrders,
+        traderSignalCount:symbolDiagnostics.filter(item=>item.signal!=="none").length,
+        matchedSymbols:[...tradedSymbols],symbolStatusCounts:diagnosticCounts,symbols:symbolDiagnostics
       },
       settings:{effectiveIntervalSeconds,maxSymbolsPerTick:maxSymbols,activityPercent,level,strategyMode,strategyLevels,timingMode}
     };
