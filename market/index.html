@@ -700,11 +700,11 @@ function srch(){const v=$('sq').value.trim().toLowerCase(),box=$('sr');if(!v){bo
  box.innerHTML=m.length?m.map(c=>{const change=pct(c);return`<button onclick="pick('${c.s}')"><span><b>${c.n}</b><small>${c.s} ・ ${c.sec}</small></span><span class="num ${cls(change)}">${f(c.p)}<small class="${cls(change)}">${change===null?'—':sg(change)+'%'}</small></span></button>`}).join(''):'<div class="e">該当する銘柄がありません</div>';box.hidden=false}
 let marketOrderBookRefreshBusy=false;
 async function refreshMarketOrderBook(){
- if(marketOrderBookRefreshBusy||tab!=='market'||marketScreen!=='detail')return;
+ if(marketOrderBookRefreshBusy||document.visibilityState!=='visible'||tab!=='market'||marketScreen!=='detail')return;
  const symbol=String(sel||'').trim().toUpperCase();if(!symbol)return;
  marketOrderBookRefreshBusy=true;
  try{
-  const snapshot=await window.KuroMarketPublicData?.load({force:true});
+  const snapshot=await window.KuroMarketPublicData?.load();
   if(!snapshot||!snapshot.orderBook||tab!=='market'||marketScreen!=='detail'||symbol!==String(sel||'').trim().toUpperCase())return;
   const snapshotVersion=Number(snapshot.version)||0;
   // A delayed read must never roll the visible board back to an older revision.
@@ -1184,7 +1184,7 @@ function renderMarketNews(items){
  }).join(''):'<div class="market-news-empty">公開中のニュースはありません。</div>';
 }
 async function loadMarketNews(){
- if(marketNewsLoading)return;
+ if(document.visibilityState!=='visible'||tab!=='home'||marketNewsLoading)return;
  marketNewsLoading=true;
  try{
   let data=null;
@@ -1388,10 +1388,20 @@ function onMarketRealtime(payload){
  }else if(tab==="fxtrade")fxUpd();
  else if(tab==="fxmkt"||tab==="fx")render();
 }
-function connectMarketRealtime(){if(realtime.socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(realtime.socket.readyState))return;const scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/kuro-market/realtime');realtime.socket=socket;socket.addEventListener('open',()=>{realtime.connected=true;realtime.retry=1000;updateMarketClocks();if($('hc'))$('hc').textContent='LIVE・1秒更新';syncServerMarketState(false)});socket.addEventListener('message',event=>{try{onMarketRealtime(JSON.parse(event.data))}catch(error){console.warn('KURO MARKET realtime message invalid',error)}});socket.addEventListener('close',()=>{realtime.connected=false;realtime.socket=null;updateMarketClocks();if($('hc'))$('hc').textContent='再接続中';if(!realtime.retryTimer){realtime.retryTimer=setTimeout(()=>{realtime.retryTimer=null;connectMarketRealtime()},realtime.retry);realtime.retry=Math.min(15000,realtime.retry*1.8)}});socket.addEventListener('error',()=>{try{socket.close()}catch(_){}})}
+function connectMarketRealtime(){if(document.visibilityState!=='visible')return;if(realtime.socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(realtime.socket.readyState))return;const scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/kuro-market/realtime');realtime.socket=socket;socket.addEventListener('open',()=>{realtime.connected=true;realtime.retry=1000;updateMarketClocks();if($('hc'))$('hc').textContent='LIVE・1秒更新';syncServerMarketState(false)});socket.addEventListener('message',event=>{try{onMarketRealtime(JSON.parse(event.data))}catch(error){console.warn('KURO MARKET realtime message invalid',error)}});socket.addEventListener('close',()=>{realtime.connected=false;realtime.socket=null;updateMarketClocks();if($('hc'))$('hc').textContent='再接続中';if(document.visibilityState==='visible'&&!realtime.retryTimer){realtime.retryTimer=setTimeout(()=>{realtime.retryTimer=null;connectMarketRealtime()},realtime.retry);realtime.retry=Math.min(15000,realtime.retry*1.8)}});socket.addEventListener('error',()=>{try{socket.close()}catch(_){}})}
 
 addEventListener('storage',e=>{if(e.key===KEY)syncServerMarketState(true)});
-buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(refreshMarketOrderBook,5000);setInterval(loadMarketNews,60000);
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden'){
+  if(realtime.retryTimer){clearTimeout(realtime.retryTimer);realtime.retryTimer=null;}
+  if(realtime.socket){try{realtime.socket.close(1000,'page hidden')}catch(_){}}
+  return;
+ }
+ connectMarketRealtime();
+ if(tab==='home')loadMarketNews();
+ if(tab==='market'&&marketScreen==='detail')refreshMarketOrderBook();
+});
+buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(refreshMarketOrderBook,15000);setInterval(loadMarketNews,300000);
 </script>
 <script src="/market/market-number-format.js?v=20261217-decimals-1" defer></script>
 </body>
