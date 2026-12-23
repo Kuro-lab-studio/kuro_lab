@@ -3273,13 +3273,15 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   }
   if (body.action === "payroll_run") {
     await ensureCompanyWorkSchema(db);
+    const paymentReason = String(body.reason || "").trim().slice(0, 100);
+    if (!paymentReason) throw Object.assign(new Error("通常給与の支給理由を入力してください。"), { status: 400 });
     const targetId = String(body.employeeId || "");
     const list = targetId
       ? await db.prepare("SELECT id FROM market_company_employees WHERE id=? AND company_symbol=? AND status='active'").bind(targetId,symbol).all()
       : await db.prepare("SELECT id FROM market_company_employees WHERE company_symbol=? AND status='active' ORDER BY hired_at ASC LIMIT 100").bind(symbol).all();
     const results = [];
     for (const row of list?.results || []) {
-      const result = await processCompanyPayrollPayment(db,symbol,row.id,Date.now(),{force:true,actorUserId:auth.user.id});
+      const result = await processCompanyPayrollPayment(db,symbol,row.id,Date.now(),{force:true,actorUserId:auth.user.id,reason:paymentReason});
       results.push(result);
     }
     const paid = results.filter(item=>item.paid).length;
@@ -3744,11 +3746,16 @@ async function ensureCompanyWorkSchema(db) {
     "CREATE TABLE IF NOT EXISTS market_company_work_invites (id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL, inviter_user_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL, salary REAL NOT NULL DEFAULT 0 CHECK(salary>=0), pay_frequency TEXT NOT NULL CHECK(pay_frequency IN ('weekly','monthly')), status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined','cancelled')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, accepted_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_user ON market_company_work_invites(user_id,status,created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_market_company_work_invites_company ON market_company_work_invites(company_symbol,status)",
-    "CREATE TABLE IF NOT EXISTS market_company_payroll_ledger (id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL, employee_id TEXT NOT NULL, user_id TEXT NOT NULL, period_key TEXT NOT NULL, role TEXT NOT NULL, amount REAL NOT NULL CHECK(amount>0), paid_at TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(employee_id,period_key))",
+    "CREATE TABLE IF NOT EXISTS market_company_payroll_ledger (id TEXT PRIMARY KEY, company_symbol TEXT NOT NULL, company_name TEXT NOT NULL, employee_id TEXT NOT NULL, user_id TEXT NOT NULL, period_key TEXT NOT NULL, role TEXT NOT NULL, amount REAL NOT NULL CHECK(amount>0), reason TEXT NOT NULL DEFAULT '', paid_at TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(employee_id,period_key))",
     "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_user ON market_company_payroll_ledger(user_id,paid_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_market_company_payroll_company ON market_company_payroll_ledger(company_symbol,paid_at DESC)"
   ];
   for (const sql of statements) await db.prepare(sql).run();
+  try {
+    await db.prepare("ALTER TABLE market_company_payroll_ledger ADD COLUMN reason TEXT NOT NULL DEFAULT ''").run();
+  } catch (error) {
+    if (!/duplicate column/i.test(String(error?.message || error))) throw error;
+  }
   if (db && (typeof db === "object" || typeof db === "function")) COMPANY_WORK_SCHEMA_READY.add(db);
 }
 
@@ -3815,55 +3822,28 @@ async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date
   if (duplicate) {
     if (!force && dueAt <= nowMs) {
       const timestamp = new Date(nowMs).toISOString();
-      await db.prepare(
-        "UPDATE market_company_employees SET next_pay_at=?,last_paid_at=COALESCE(last_paid_at,?),last_attempt_at=?,last_error='',updated_at=? WHERE id=? AND status='active' AND next_pay_at=?"
-      ).bind(companyNextPayAt(companyWorkFrequency(employee.pay_frequency), nowMs), timestamp, nowMs, timestamp, employee.id, dueAt).run();
-    }
-    return { paid: false, reason: "already_paid" };
-  }
-
-  const sharedRow = await ensureSharedState(db);
-  const state = normalizeMarketState(parseJson(sharedRow?.state_json, {}));
-  const company = state.cos.find(item => item.s === String(symbol).toUpperCase());
-  const corp = state.corp?.[String(symbol).toUpperCase()];
-  if (!company || !corp || typeof corp !== "object" || Array.isArray(corp)) {
-    return { paid: false, reason: "company_not_found" };
-  }
-  const companyCash = Number(corp.cash);
-  if (!Number.isFinite(companyCash) || companyCash < salary) {
-    await db.prepare(
-      "UPDATE market_company_employees SET last_attempt_at=?,last_error='会社資金不足',updated_at=? WHERE id=? AND next_pay_at=? AND status='active'"
-    ).bind(nowMs, new Date(nowMs).toISOString(), employee.id, dueAt).run();
-    return { paid: false, reason: "insufficient_company_funds" };
-  }
-
-  await ensureUserAccount(db, employee.user_id);
-  const accountRow = await marketAccountGet(db, employee.user_id);
-  const timestamp = new Date(nowMs).toISOString();
+  const displayName = String(company.n || symbol);
+  const defaultReason = force ? "通常給与の手動支給" : (companyWorkFrequency(employee.pay_frequency) === "weekly" ? "定期給与（毎週）" : "定期給与（毎月）");
+  const reason = String(options.reason || defaultReason).trim().slice(0, 100) || defaultReason;
+  const historyEntry = {
+    t: timestamp, side: "salary", tradeType: "salary",
+    n: displayName + " 給与", q: 1, p: salary, amount: salary, fee: 0,
+    companySymbol: String(symbol).toUpperCase(), companyName: displayName,
+    note: reason, reason, salaryType: force ? "manual" : "regular"
+  };
   let accountOperation;
   if (accountRow) {
     const account = accountFromRow(accountRow);
     account.cash = Math.round((Number(account.cash || 0) + salary) * 100) / 100;
     account.hist = Array.isArray(account.hist) ? account.hist : [];
-    account.hist.unshift({
-      t: timestamp, side: "salary", tradeType: "salary",
-      n: String(company.n || symbol) + " 給与", q: 1, p: salary,
-      amount: salary, fee: 0, companySymbol: String(symbol).toUpperCase(),
-      companyName: String(company.n || symbol)
-    });
+    account.hist.unshift(historyEntry);
     account.hist = account.hist.slice(0, 500);
     const nextRow = marketAccountRowFromModel(accountRow, employee.user_id, account, timestamp);
     accountOperation = await marketAccountPrepareUpdate(db, nextRow, Number(accountRow.version) || 1);
   } else {
-    const history = [{
-      t: timestamp, side: "salary", tradeType: "salary",
-      n: String(company.n || symbol) + " 給与", q: 1, p: salary,
-      amount: salary, fee: 0, companySymbol: String(symbol).toUpperCase(),
-      companyName: String(company.n || symbol)
-    }];
     accountOperation = await marketAccountPrepareInsert(db, {
       user_id: String(employee.user_id), cash: salary, holdings_json: "{}", wallets_json: "{}",
-      orders_json: "[]", history_json: JSON.stringify(history), fx_history_json: "[]",
+      orders_json: "[]", history_json: JSON.stringify([historyEntry]), fx_history_json: "[]",
       version: 1, created_at: timestamp, updated_at: timestamp
     });
   }
@@ -3873,7 +3853,7 @@ async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date
   corp.log.unshift({
     t: new Date(nowMs).toLocaleString("ja-JP"),
     a: "給与支給：" + String(employee.role || "一般社員") + " ／ " +
-      salary.toLocaleString("ja-JP") + " KCO（" + String(employee.user_id).slice(0, 8) + "）"
+      salary.toLocaleString("ja-JP") + " KCO（" + reason + "／" + String(employee.user_id).slice(0, 8) + "）"
   });
   corp.log = corp.log.slice(0, 200);
 
@@ -3886,10 +3866,10 @@ async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date
   ).bind(JSON.stringify(state), timestamp, String(options.actorUserId || employee.user_id),
     Number(sharedRow.version || 1), Number(sharedRow.config_version || 1));
   const ledgerOperation = db.prepare(
-    "INSERT INTO market_company_payroll_ledger(id,company_symbol,company_name,employee_id,user_id,period_key,role,amount,paid_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
+    "INSERT INTO market_company_payroll_ledger(id,company_symbol,company_name,employee_id,user_id,period_key,role,amount,reason,paid_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
   ).bind(crypto.randomUUID(), String(symbol).toUpperCase(), String(company.n || symbol),
     String(employee.id), String(employee.user_id), periodKey, String(employee.role || "一般社員"),
-    salary, timestamp, timestamp);
+    salary, reason, timestamp, timestamp);
 
   try {
     await guardedBatch(db, [sharedOperation, nextEmployeeOperation, accountOperation, ledgerOperation]);
@@ -3899,10 +3879,10 @@ async function processCompanyPayrollPayment(db, symbol, employeeId, nowMs = Date
   try {
     await adminAudit(db, String(options.actorUserId || employee.user_id), "company_salary_paid", null, {
       symbol: String(symbol).toUpperCase(), employeeId: String(employee.id),
-      userId: String(employee.user_id), amount: salary, periodKey
+      userId: String(employee.user_id), amount: salary, periodKey, reason
     });
   } catch (_) {}
-  return { paid: true, employeeId: String(employee.id), userId: String(employee.user_id), amount: salary, nextPayAt };
+  return { paid: true, employeeId: String(employee.id), userId: String(employee.user_id), amount: salary, reason, nextPayAt };
 }
 
 async function processCompanyExtraPayrollPayment(db, symbol, employeeId, amountInput, reasonInput, actorUserId) {
@@ -3923,7 +3903,7 @@ async function processCompanyExtraPayrollPayment(db, symbol, employeeId, amountI
   await ensureUserAccount(db, employee.user_id);
   const accountRow = await marketAccountGet(db, employee.user_id);
   const timestamp = new Date().toISOString(), displayName = String(company.n || symbol);
-  const historyEntry = { t: timestamp, side: "salary", tradeType: "salary", n: displayName + " 臨時給与", q: 1, p: amount, amount, fee: 0, companySymbol: String(symbol).toUpperCase(), companyName: displayName, note: reason, salaryType: "extra" };
+  const historyEntry = { t: timestamp, side: "salary", tradeType: "salary", n: displayName + " 臨時給与", q: 1, p: amount, amount, fee: 0, companySymbol: String(symbol).toUpperCase(), companyName: displayName, note: reason, reason, salaryType: "extra" };
   let accountOperation;
   if (accountRow) {
     const account = accountFromRow(accountRow);
@@ -3939,7 +3919,7 @@ async function processCompanyExtraPayrollPayment(db, symbol, employeeId, amountI
   corp.log.unshift({ t: new Date(timestamp).toLocaleString("ja-JP"), a: "臨時給与：" + String(employee.role || "一般社員") + " ／ " + amount.toLocaleString("ja-JP") + " KCO（" + reason + "）" });
   corp.log = corp.log.slice(0, 200);
   const ledgerId = crypto.randomUUID();
-  const ledgerOperation = db.prepare("INSERT INTO market_company_payroll_ledger(id,company_symbol,company_name,employee_id,user_id,period_key,role,amount,paid_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(ledgerId, String(symbol).toUpperCase(), displayName, String(employee.id), String(employee.user_id), "extra:" + ledgerId, String(employee.role || "一般社員") + "（臨時：" + reason + "）", amount, timestamp, timestamp);
+  const ledgerOperation = db.prepare("INSERT INTO market_company_payroll_ledger(id,company_symbol,company_name,employee_id,user_id,period_key,role,amount,reason,paid_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(ledgerId, String(symbol).toUpperCase(), displayName, String(employee.id), String(employee.user_id), "extra:" + ledgerId, String(employee.role || "一般社員"), amount, reason, timestamp, timestamp);
   const sharedOperation = db.prepare("UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?").bind(JSON.stringify(state), timestamp, String(actorUserId || employee.user_id), Number(sharedRow.version || 1), Number(sharedRow.config_version || 1));
   try { await guardedBatch(db, [sharedOperation, accountOperation, ledgerOperation]); }
   catch (error) { throw Object.assign(new Error("臨時給与の支給中に会社資金または口座が更新されました。最新情報を再読み込みしてください。"), { status: 409, cause: error }); }
@@ -3985,7 +3965,7 @@ async function companyEmployeeRows(db, symbol, profileDb) {
     "SELECT * FROM market_company_work_invites WHERE company_symbol=? AND status='pending' ORDER BY created_at DESC LIMIT 40"
   ).bind(String(symbol).toUpperCase()).all();
   const payrollResult = await db.prepare(
-    "SELECT id,company_symbol,company_name,employee_id,user_id,role,amount,paid_at FROM market_company_payroll_ledger WHERE company_symbol=? ORDER BY paid_at DESC LIMIT 40"
+    "SELECT id,company_symbol,company_name,employee_id,user_id,role,amount,reason,paid_at FROM market_company_payroll_ledger WHERE company_symbol=? ORDER BY paid_at DESC LIMIT 40"
   ).bind(String(symbol).toUpperCase()).all();
   const rows = employeesResult?.results || [], invites = invitesResult?.results || [], payroll = payrollResult?.results || [];
   const profiles = await companyWorkProfiles(profileDb, [
@@ -4017,7 +3997,7 @@ export async function handleKuroMarketWorkRequest(request, env) {
         "SELECT id,company_symbol,company_name,role,salary,pay_frequency,status,created_at FROM market_company_work_invites WHERE user_id=? AND status='pending' ORDER BY created_at DESC LIMIT 30"
       ).bind(auth.user.id).all();
       const payroll = await db.prepare(
-        "SELECT id,company_symbol,company_name,role,amount,paid_at FROM market_company_payroll_ledger WHERE user_id=? ORDER BY paid_at DESC LIMIT 60"
+        "SELECT id,company_symbol,company_name,role,amount,reason,paid_at FROM market_company_payroll_ledger WHERE user_id=? ORDER BY paid_at DESC LIMIT 60"
       ).bind(auth.user.id).all();
       return json({ok:true,userId:auth.user.id,employees:employees?.results||[],invites:invites?.results||[],payroll:payroll?.results||[]});
     }
