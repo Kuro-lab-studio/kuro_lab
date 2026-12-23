@@ -604,6 +604,8 @@ test("scheduled market AI initializes two independent portfolios and sends both 
   assert.equal("virtualPopulation" in result, false);
   assert.equal(result.portfolioWrites, 2);
   assert.ok(fixture.calls.portfolioUpdates >= 2);
+  assert.equal(fixture.calls.tradeCursorReads, 1, "one aggregate rowid watermark replaces the full recent-ID read");
+  assert.ok(fixture.calls.incrementalTradeRowsRead > 0, "only rows inserted after the watermark are fetched");
   assert.ok(fixture.trades.some(item=>item.trade_type==="inventory_seed"));
   assert.equal(JSON.parse(fixture.shared.state_json).cos[0].vol,result.volume,"only actual BOT-to-BOT executions add public market volume; inventory allocation does not");
   assert.equal(fixture.portfolios.length,2);
