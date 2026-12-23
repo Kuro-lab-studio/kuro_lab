@@ -229,6 +229,28 @@ test("market AI stop switch prevents automatic trades", async () => {
   assert.equal(fixture.trades.length, 0);
 });
 
+test("active Lv.1000 bypasses random jitter and refreshes liquidity every minute", async () => {
+  const fixture = makeAggregateDb({
+    settings: {
+      min_interval_seconds: 300,
+      timing_mode: "random",
+      strategy_mode: "active",
+      strategy_levels_json: JSON.stringify({ active: 1000, balanced: 50, trend: 50, volatility: 50, defensive: 50, news: 50 })
+    }
+  });
+  const first = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
+  );
+  assert.equal(first.skipped, undefined);
+  assert.equal(first.settings.effectiveIntervalSeconds, 60);
+
+  const nextMinute = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
+  );
+  assert.equal(nextMinute.skipped, undefined);
+  assert.equal(nextMinute.settings.effectiveIntervalSeconds, 60);
+});
+
 test("configured minimum interval is enforced even when scheduler calls run every minute", async () => {
   const fixture = makeAggregateDb({ settings: { min_interval_seconds: 120 } });
   const first = await handleKuroMarketScheduledBots(
