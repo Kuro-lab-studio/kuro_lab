@@ -796,25 +796,28 @@ test("stock order book is placed immediately below the selected stock chart", ()
   assert.equal((marketHtml.match(/id="bd"/g) || []).length, 1);
 });
 
-test("selected stock order book refreshes from a new public snapshot while the detail screen is open", () => {
+test("selected stock order book refreshes through the shared public snapshot cache while visible", () => {
   const start = marketHtml.indexOf("let marketOrderBookRefreshBusy=false;");
   const end = marketHtml.indexOf("function pickFirst()", start);
   assert.ok(start >= 0 && end > start, "live order book refresh helper exists");
   const source = marketHtml.slice(start, end);
+  assert.match(source, /document\.visibilityState!=='visible'/);
   assert.match(source, /tab!=='market'\|\|marketScreen!=='detail'/);
-  assert.match(source, /load\(\{force:true\}\)/);
+  assert.match(source, /KuroMarketPublicData\?\.load\(\)/);
+  assert.doesNotMatch(source, /load\(\{force:true\}\)/);
   assert.match(source, /S\.orderBook=snapshot\.orderBook/);
   assert.match(source, /target\.innerHTML=mBoard\(company\)/);
   assert.match(source, /marketOrderBookRefreshBusy/);
-  assert.match(marketHtml, /setInterval\(refreshMarketOrderBook,5000\)/);
+  assert.match(marketHtml, /setInterval\(refreshMarketOrderBook,15000\)/);
   assert.match(marketHtml, /void refreshMarketOrderBook\(\)/);
 });
 
-test("forced market snapshots bypass browser cache and use a short public cache lifetime", () => {
-  assert.match(marketDataSource, /CACHE_MS = 2000/);
+test("public market snapshots use a 15-second shared cache instead of forced frequent reads", () => {
+  assert.match(marketDataSource, /CACHE_MS = 15000/);
   assert.match(marketDataSource, /cache: force \? "no-store" : "default"/);
-  assert.match(marketTursoSource, /cachedPublicSnapshotAt < 2000/);
-  assert.match(workerEntrySource, /Cache-Control": forceSnapshot \? "no-store" : "public, max-age=1, s-maxage=2, stale-while-revalidate=0"/);
+  assert.match(marketTursoSource, /PUBLIC_SNAPSHOT_CACHE_MS = 15000/);
+  assert.match(marketTursoSource, /cachedPublicSnapshotAt < PUBLIC_SNAPSHOT_CACHE_MS/);
+  assert.match(workerEntrySource, /Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=30"/);
 });
 
 
