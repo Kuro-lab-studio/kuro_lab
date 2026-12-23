@@ -330,7 +330,21 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       },
       {
         sql: "INSERT OR IGNORE INTO market_bot_portfolio(id,cash,holdings_json,trade_count,last_trade_at,version,updated_at) " +
-          "VALUES(1,125000000,'{}',0,NULL,1,?)",
+          "VALUES(1,0,'{}',0,NULL,1,?)",
+        args: [now],
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_bot_portfolios(bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at) " +
+          "VALUES('kuro-market-maker','BOT A：マーケットメーカー','market_maker',62500000,'{}','[]',0,NULL,1,?) " +
+          "ON CONFLICT(bot_id) DO UPDATE SET bot_name=excluded.bot_name,role=excluded.role,cash=excluded.cash,holdings_json='{}',orders_json='[]',trade_count=0,last_trade_at=NULL,version=1,updated_at=excluded.updated_at",
+        args: [now],
+        wantRows: false
+      },
+      {
+        sql: "INSERT INTO market_bot_portfolios(bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at) " +
+          "VALUES('kuro-market-trader','BOT B：アクティブトレーダー','active_trader',62500000,'{}','[]',0,NULL,1,?) " +
+          "ON CONFLICT(bot_id) DO UPDATE SET bot_name=excluded.bot_name,role=excluded.role,cash=excluded.cash,holdings_json='{}',orders_json='[]',trade_count=0,last_trade_at=NULL,version=1,updated_at=excluded.updated_at",
         args: [now],
         wantRows: false
       },
@@ -359,7 +373,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       }
     ];
     await tursoExecBatch(env, seedStatements);
-    // The single aggregate BOT portfolio is initialized above; no per-investor rows are seeded.
+    // The two independent BOT accounts are seeded with a fixed combined capital of 125M KCO.
 
     // Validate table definitions and indexes in batches to stay within Cloudflare
     // Free's per-invocation subrequest budget.
