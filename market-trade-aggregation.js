@@ -6,7 +6,7 @@ const BOT_PARTS = "market_bot_trade_daily_parts";
 const ARCHIVE = "market_trade_archive";
 const STATE = "market_trade_archive_state";
 const RETENTION_DAYS = 30;
-const BATCH_SIZE = 400;
+const BATCH_SIZE = 50;
 const schemaReady = new WeakMap();
 const encoder = new TextEncoder();
 
@@ -19,7 +19,7 @@ async function all(db, sql, args = []) {
   return resultRows(await db.prepare(sql).bind(...args).all());
 }
 
-function jstDate(value) {
+export function marketTradeDateJst(value) {
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) return "";
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -171,11 +171,11 @@ export async function ensureMarketTradeAggregationSchema(db) {
 
 function parseLegacyTradeDate(entry) {
   const fromIso = String(entry?.at || "").trim();
-  if (fromIso && jstDate(fromIso)) return { at: fromIso, date: jstDate(fromIso) };
+  if (fromIso && marketTradeDateJst(fromIso)) return { at: fromIso, date: marketTradeDateJst(fromIso) };
   const parsed = Date.parse(String(entry?.t || ""));
   if (!Number.isFinite(parsed)) return null;
   const date = new Date(parsed);
-  return { at: date.toISOString(), date: jstDate(date) };
+  return { at: date.toISOString(), date: marketTradeDateJst(date) };
 }
 
 /**
@@ -234,7 +234,9 @@ async function backfillLegacyUserHistory(db, maxUsers = 5) {
     statements.push(db.prepare(
       `UPDATE ${STATE} SET user_backfill_cursor=?,updated_at=CURRENT_TIMESTAMP WHERE id=1`
     ).bind(userId));
-    if (statements.length) await db.batch(statements);
+    for (let offset = 0; offset < statements.length; offset += BATCH_SIZE) {
+      await db.batch(statements.slice(offset, offset + BATCH_SIZE));
+    }
   }
   const hasMore = accounts.length === Math.max(1, Math.min(20, Math.floor(Number(maxUsers) || 5)));
   if (!hasMore) {
@@ -259,12 +261,22 @@ async function archiveUserTrades(db, cutoff) {
     groups.get(key).push(row);
   }
 
+  const statements = [];
+  const dailyParts = [];
+  const archivedIds = [];
   let archived = 0;
   for (const [key, group] of groups) {
     const [tradeDate, symbol] = key.split("|");
     const ids = group.map(row => String(row.event_id));
     const archiveId = await digestId("user", ids);
     const packed = await compressJson(group);
+    statements.push(db.prepare(
+      `INSERT OR IGNORE INTO ${ARCHIVE}(
+        archive_id,source,trade_date,symbol,row_count,compression,payload,created_at
+      ) VALUES(?,?,?,?,?,?,?,?)`
+    ).bind(archiveId,"user",tradeDate,symbol,group.length,packed.compression,packed.payload,new Date().toISOString()));
+    archivedIds.push(...ids);
+
     const aggregate = new Map();
     for (const row of group) {
       const aggregateKey = [row.user_id,row.side,row.trade_type].join("|");
@@ -280,30 +292,30 @@ async function archiveUserTrades(db, cutoff) {
       if (String(row.traded_at) > current.lastAt) current.lastAt=String(row.traded_at);
       aggregate.set(aggregateKey,current);
     }
-
-    const statements = [
-      db.prepare(
-        `INSERT OR IGNORE INTO ${ARCHIVE}(
-          archive_id,source,trade_date,symbol,row_count,compression,payload,created_at
-        ) VALUES(?,?,?,?,?,?,?,?)`
-      ).bind(archiveId,"user",tradeDate,symbol,group.length,packed.compression,packed.payload,new Date().toISOString())
-    ];
     for (const item of aggregate.values()) {
-      statements.push(db.prepare(
-        `INSERT OR IGNORE INTO ${USER_PARTS}(
-          archive_id,trade_date,user_id,symbol,side,trade_type,trade_count,quantity,notional,fees,first_at,last_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
-      ).bind(
+      dailyParts.push([
         archiveId,tradeDate,item.userId,symbol,item.side,item.tradeType,item.count,
         item.quantity,item.notional,item.fees,item.firstAt,item.lastAt
-      ));
+      ]);
     }
-    statements.push(db.prepare(
-      `DELETE FROM ${USER_LEDGER} WHERE event_id IN (${ids.map(()=>"?").join(",")})`
-    ).bind(...ids));
-    await db.batch(statements);
     archived += group.length;
   }
+
+  if (dailyParts.length) {
+    const marks = dailyParts.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?)").join(",");
+    statements.push(db.prepare(
+      `INSERT OR IGNORE INTO ${USER_PARTS}(
+        archive_id,trade_date,user_id,symbol,side,trade_type,trade_count,quantity,
+        notional,fees,first_at,last_at
+      ) VALUES ${marks}`
+    ).bind(...dailyParts.flat()));
+  }
+  if (archivedIds.length) {
+    statements.push(db.prepare(
+      `DELETE FROM ${USER_LEDGER} WHERE event_id IN (${archivedIds.map(()=>"?").join(",")})`
+    ).bind(...archivedIds));
+  }
+  await db.batch(statements);
   return archived;
 }
 
@@ -342,14 +354,16 @@ async function archiveBotTrades(db, cutoff) {
 
   const groups = new Map();
   for (const row of rows) {
-    const date = jstDate(row.created_at);
+    const date = marketTradeDateJst(row.created_at);
     if (!date) continue;
     const symbol = String(row.symbol || "").toUpperCase();
     const key = date + "|" + symbol;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
-
+  const statements = [];
+  const dailyParts = [];
+  const archivedIds = [];
   let archived = 0;
   for (const [key, group] of groups) {
     const [tradeDate,symbol] = key.split("|");
@@ -368,28 +382,33 @@ async function archiveBotTrades(db, cutoff) {
       (row.trade_type==="bot_user" ? Number(row.notional)||0 :
        row.trade_type==="bot_to_bot" ? (Number(row.notional)||0)*0.5 : 0),0);
     const fees = group.reduce((sum,row) => sum + (Number(row.fee)||0),0);
-    const statements = [
-      db.prepare(
-        `INSERT OR IGNORE INTO ${ARCHIVE}(
-          archive_id,source,trade_date,symbol,row_count,compression,payload,created_at
-        ) VALUES(?,?,?,?,?,?,?,?)`
-      ).bind(archiveId,"bot",tradeDate,symbol,group.length,packed.compression,packed.payload,new Date().toISOString()),
-      db.prepare(
-        `INSERT OR IGNORE INTO ${BOT_PARTS}(
-          archive_id,trade_date,symbol,trade_count,volume,notional,bot_to_bot_count,
-          bot_user_count,inventory_seed_count,fees
-        ) VALUES(?,?,?,?,?,?,?,?,?,?)`
-      ).bind(
-        archiveId,tradeDate,symbol,matchIds.size+botUserCount,volume,notional,
-        matchIds.size,botUserCount,seedCount,fees
-      ),
-      db.prepare(
-        `DELETE FROM market_bot_trades WHERE id IN (${ids.map(()=>"?").join(",")})`
-      ).bind(...ids)
-    ];
-    await db.batch(statements);
+    statements.push(db.prepare(
+      `INSERT OR IGNORE INTO ${ARCHIVE}(
+        archive_id,source,trade_date,symbol,row_count,compression,payload,created_at
+      ) VALUES(?,?,?,?,?,?,?,?)`
+    ).bind(archiveId,"bot",tradeDate,symbol,group.length,packed.compression,packed.payload,new Date().toISOString()));
+    dailyParts.push([
+      archiveId,tradeDate,symbol,matchIds.size+botUserCount,volume,notional,
+      matchIds.size,botUserCount,seedCount,fees
+    ]);
+    archivedIds.push(...ids);
     archived += group.length;
   }
+  if (dailyParts.length) {
+    const marks=dailyParts.map(() => "(?,?,?,?,?,?,?,?,?,?)").join(",");
+    statements.push(db.prepare(
+      `INSERT OR IGNORE INTO ${BOT_PARTS}(
+        archive_id,trade_date,symbol,trade_count,volume,notional,bot_to_bot_count,
+        bot_user_count,inventory_seed_count,fees
+      ) VALUES ${marks}`
+    ).bind(...dailyParts.flat()));
+  }
+  if (archivedIds.length) {
+    statements.push(db.prepare(
+      `DELETE FROM market_bot_trades WHERE id IN (${archivedIds.map(()=>"?").join(",")})`
+    ).bind(...archivedIds));
+  }
+  if (statements.length) await db.batch(statements);
   return archived;
 }
 
