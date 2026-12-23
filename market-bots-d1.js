@@ -5,6 +5,7 @@ import {
 } from "./kuro-market-d1.js";
 
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
+import { ensureMarketTradeAggregationSchema } from "./market-trade-aggregation.js";
 
 const ORIGINS = new Set([
   "https://kurolab.cc.cd",
@@ -949,9 +950,10 @@ function botInTradingWindow(timestamp,startValue,endValue){
 }
 
 async function readBotAdmin(db){
+  await ensureMarketTradeAggregationSchema(db);
   const activitySince1m=new Date(Date.now()-60*1000).toISOString();
   const activitySince5m=new Date(Date.now()-5*60*1000).toISOString();
-  const [setting,bots,tradeTotals,activity,trades,batches,runtime]=await Promise.all([
+  const [setting,bots,tradeTotals,archivedTradeTotals,activity,trades,batches,runtime]=await Promise.all([
     db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,updated_at FROM market_bot_settings WHERE id=1").first(),
     marketGetAll(db.prepare("SELECT bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version FROM market_bot_portfolios ORDER BY bot_id")),
     db.prepare(
@@ -963,6 +965,14 @@ async function readBotAdmin(db){
       "COUNT(DISTINCT CASE WHEN trade_type='bot_user' THEN id END) AS bot_user_count,"+
       "COUNT(CASE WHEN trade_type='inventory_seed' THEN 1 END) AS inventory_seed_count "+
       "FROM market_bot_trades"
+    ).first(),
+    db.prepare(
+      "SELECT COALESCE(SUM(trade_count),0) AS trade_count,"+
+      "COALESCE(SUM(volume),0) AS volume,COALESCE(SUM(notional),0) AS notional,"+
+      "COALESCE(SUM(bot_to_bot_count),0) AS bot_to_bot_count,"+
+      "COALESCE(SUM(bot_user_count),0) AS bot_user_count,"+
+      "COALESCE(SUM(inventory_seed_count),0) AS inventory_seed_count "+
+      "FROM market_bot_trade_daily_stats"
     ).first(),
     db.prepare(
       "SELECT "+
@@ -1022,13 +1032,13 @@ async function readBotAdmin(db){
     bots:botSummaries,
     summary:{
       totalCash,
-      tradeCount:Number(tradeTotals?.trade_count)||0,
-      volume:Number(tradeTotals?.volume)||0,
-      notional:Number(tradeTotals?.notional)||0,
+      tradeCount:(Number(tradeTotals?.trade_count)||0)+(Number(archivedTradeTotals?.trade_count)||0),
+      volume:(Number(tradeTotals?.volume)||0)+(Number(archivedTradeTotals?.volume)||0),
+      notional:(Number(tradeTotals?.notional)||0)+(Number(archivedTradeTotals?.notional)||0),
       portfolioTradeCount:totalPortfolioTrades,
-      botToBotTradeCount:Number(tradeTotals?.bot_to_bot_count)||0,
-      botToUserTradeCount:Number(tradeTotals?.bot_user_count)||0,
-      inventorySeedTradeCount:Number(tradeTotals?.inventory_seed_count)||0
+      botToBotTradeCount:(Number(tradeTotals?.bot_to_bot_count)||0)+(Number(archivedTradeTotals?.bot_to_bot_count)||0),
+      botToUserTradeCount:(Number(tradeTotals?.bot_user_count)||0)+(Number(archivedTradeTotals?.bot_user_count)||0),
+      inventorySeedTradeCount:(Number(tradeTotals?.inventory_seed_count)||0)+(Number(archivedTradeTotals?.inventory_seed_count)||0)
     },
     activity:{
       trades1m:Number(activity?.trades_1m)||0,
