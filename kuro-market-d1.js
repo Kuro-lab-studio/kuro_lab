@@ -977,7 +977,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
         continue;
       }
       const affordable = Math.floor(
-        Math.max(0, Number(buyerOrSeller.cash) || 0) / (price * (1 + MARKET_FEE))
+        getAvailableBuyCash(buyerOrSeller) / (price * (1 + MARKET_FEE))
       );
       available = Math.min(available, affordable, Math.floor(Number(entry.order.q)));
       if (treasuryAsk) {
@@ -990,7 +990,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
         available = Math.min(available, companyCapacity);
       }
     } else {
-      const buyerCash = Math.max(0, Number(counterparty.cash) || 0);
+      const buyerCash = getAvailableBuyCash(counterparty, String(entry.order?.id || ""));
       const affordable = Math.floor(buyerCash / (price * (1 + MARKET_FEE)));
       available = Math.min(affordable, Math.floor(Number(entry.order.q)));
       const ownHolding = buyerOrSeller.hold?.[symbol];
@@ -1156,7 +1156,7 @@ async function executePendingOrders(db, sharedRow) {
         if (!(fillPrice > 0) || fillPrice > bid.price + 1e-8 || fillPrice < ask.price - 1e-8) break;
 
         const affordable = Math.floor(
-          Math.max(0, Number(bid.participant.account.cash) || 0) /
+          getAvailableBuyCash(bid.participant.account, String(bid.order?.id || "")) /
           (fillPrice * (1 + MARKET_FEE))
         );
         if (!(affordable > 0)) break;
