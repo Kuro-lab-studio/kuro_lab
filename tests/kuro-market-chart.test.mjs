@@ -166,6 +166,8 @@ test("market price movement colors use green, red and neutral grey consistently"
   }
 
   assert.match(index, /delta>0\?UP:delta<0\?DN:FLAT/, "main market charts must render unchanged prices as flat");
+  assert.match(index, /KURO平均株価<\/small><div class="big num \$\{cls\(ac\)\}">/, "home average price KPI must use the daily movement color");
+  assert.match(index, /strong class="\$\{cls\(averageChange\)\}"/, "market overview average price KPI must use the daily movement color");
   assert.match(company, /delta>0\?UP:delta<0\?DN:FLAT/, "KURO average price chart must render unchanged prices as flat");
   assert.match(company, /KURO平均株価',[^;]*cls\(ac\)/, "KURO average price KPI must reflect daily movement");
   assert.match(news, /moveClass=value=>Number\(value\)>0\?"up":Number\(value\)<0\?"down":"flat"/, "news and FX quotes must preserve flat movement");
