@@ -122,6 +122,9 @@ export class KuroMarketBotRunner {
       "market_bot_schema_not_ready",
       "market_bot_runtime_not_ready",
       "market_bot_portfolios_not_ready",
+      "market_state_unavailable",
+      "no_tradeable_companies",
+      "market_bot_tick_failed",
       "micro_round_batch_mismatch",
       "micro_round_limit"
     ].includes(String(result.reason || ""))) {
