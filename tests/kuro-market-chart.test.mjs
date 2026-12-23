@@ -115,15 +115,15 @@ test("chart history preserves separate executions with identical timestamp, pric
 
 
 test("index candles merge new executed trades into an existing persisted candle", () => {
-  const now = 100 * 24 * 60 * 60 * 1000;
+  const now = 100 * 24 * 60 * 60 * 1000 + 30 * 60 * 1000;
   const interval = ChartCore.getCandleInterval("1時間");
-  const bucket = ChartCore.bucketStart(now - 1000, "1時間");
+  const bucket = ChartCore.bucketStart(now - 2 * 60 * 1000, "1時間");
   const bars = ChartCore.buildIndexBars(
     [{ s: "AAA", o: 100, p: 120 }],
     { AAA: { [String(interval)]: [[bucket, 100, 105, 95, 102, 10]] } },
     "1時間",
     now,
-    { AAA: [[now - 2000, 102, 2], [now - 1000, 120, 3]] }
+    { AAA: [[now - 3 * 60 * 1000, 102, 2], [now - 2 * 60 * 1000, 120, 3]] }
   );
   const current = bars.at(-1);
   assert.ok(current);
