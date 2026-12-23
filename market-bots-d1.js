@@ -656,6 +656,39 @@ export function buildAggregateTraderOrders(
   ).orders;
 }
 
+/**
+ * Splits a backed BOT intent into child orders so one scheduled invocation can
+ * produce multiple real executions without repeating expensive database reads.
+ */
+export function splitAggregateTraderOrders(orders, sliceTarget = 1) {
+  const safeTarget = Math.max(1, Math.min(20, Math.floor(Number(sliceTarget) || 1)));
+  const result = [];
+  for (const order of Array.isArray(orders) ? orders : []) {
+    const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+    if (!quantity) continue;
+    const slices = Math.min(quantity, safeTarget);
+    if (slices <= 1) {
+      result.push({ ...order, q: quantity });
+      continue;
+    }
+    const baseQuantity = Math.floor(quantity / slices);
+    const remainder = quantity % slices;
+    const baseId = String(order.id || order.sym || "market-bot-order");
+    const baseTime = Math.max(0, Number(order.createdAtMs) || 0);
+    for (let index = 0; index < slices; index++) {
+      const sliceQuantity = baseQuantity + (index < remainder ? 1 : 0);
+      if (!(sliceQuantity > 0)) continue;
+      result.push({
+        ...order,
+        id: baseId + "-slice-" + String(index + 1),
+        q: sliceQuantity,
+        createdAtMs: baseTime + index
+      });
+    }
+  }
+  return result;
+}
+
 async function seedMarketMakerInventory(db, state, companies, makerAccount, settings, maxSymbols, timestamp) {
   const seeds = [];
   const safeMaxSymbols = Math.max(1, Math.min(30, Math.floor(Number(maxSymbols) || 30)));
@@ -1071,13 +1104,13 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     // One Cloudflare Cron invocation starts each minute. Activity controls how
     // many fresh decision/order-book matching rounds run inside that minute.
     const microRoundsTarget=resolveMarketBotMicroRoundsTarget(activityPercent,level,strategyMode);
-    const perRoundActivityPercent=Math.max(1,Math.min(1000,Math.floor(activityPercent/microRoundsTarget)));
-    const roundStrategySettings={...strategySettings,activity_percent:perRoundActivityPercent};
     const fullThrottle=strategyMode==="active"&&level>=900&&activityPercent>=900;
-    const configuredRoundDelay=Number(options?.microRoundDelayMs);
-    const microRoundDelayMs=Number.isFinite(configuredRoundDelay)&&configuredRoundDelay>=0
-      ?Math.min(5000,configuredRoundDelay)
-      :(microRoundsTarget>1?750:0);
+    // Do one shared-book match per invocation. The activity target is represented
+    // by up to twenty independent child orders, not twenty database/matcher cycles.
+    const tradeSlicesPerOrder=fullThrottle?microRoundsTarget:1;
+    const matchingPassesPerMinute=1;
+    const roundStrategySettings={...strategySettings,activity_percent:activityPercent};
+    const microRoundDelayMs=0;
     const priorTradeRows=await marketGetAll(db.prepare(
       "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
     ));
@@ -1097,14 +1130,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     let marketMakerAskShares=0;
     let traderBuyShares=0;
     const traderDiagnostics=[];
-    for(let roundIndex=0;roundIndex<microRoundsTarget;roundIndex++){
-      if(roundIndex>0&&microRoundDelayMs>0){
-        await new Promise(resolve=>setTimeout(resolve,microRoundDelayMs));
-      }
-      if(roundIndex>0){
-        const latestSetting=await db.prepare("SELECT enabled FROM market_bot_settings WHERE id=1").first();
-        if(Number(latestSetting?.enabled)!==1)break;
-      }
+    for(let roundIndex=0;roundIndex<matchingPassesPerMinute;roundIndex++){
       const roundScheduledAt=scheduledAt+roundIndex*1000;
       const roundNow=new Date(roundScheduledAt).toISOString();
       const roundShared=roundIndex===0?shared:await marketGetSharedRow(db);
@@ -1141,7 +1167,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
         orderedCompanies,roundState,traderAccount,roundStrategySettings,strategyMode,level,maxSymbols,
         roundScheduledAt,makerOrders,activityPercent,fullThrottle
       );
-      const traderOrders=traderPlan.orders;
+      const traderOrders=splitAggregateTraderOrders(traderPlan.orders,tradeSlicesPerOrder);
       makerAccount.ord=makerOrders;
       traderAccount.ord=traderOrders;
       const makerChanged=seedTrades.length>0||
@@ -1269,9 +1295,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       counts[item.lastStatus]=(counts[item.lastStatus]||0)+1;
       return counts;
     },{});
-    console.info("[KURO MARKET BOT MICRO-ROUNDS]",JSON.stringify({
+    console.info("[KURO MARKET BOT TRADE-SLICES]",JSON.stringify({
       batchId,activityPercent,strategyMode,level,
-      roundsCompleted,microRoundsTarget,microRoundDelayMs,
+      matchingPasses:roundsCompleted,tradeSlicesPerOrder,
       evaluated:evaluatedTotal,ordersPlaced:marketMakerOrdersPlaced+traderOrdersPlaced,
       traderSignalCount:traderDiagnostics.filter(item=>item.signal!=="none").length,
       executed:actualTrades.length,volume:totalVolume,
@@ -1283,7 +1309,8 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       volume:totalVolume,notional:totalNotional,executedAt:new Date().toISOString(),
       engine:"dual_market_bots",portfolioWrites,
       pendingOrdersProcessed,pendingOrdersError:pendingOrdersError||null,
-      microRounds:roundsCompleted,microRoundsTarget,
+      microRounds:roundsCompleted,microRoundsTarget:matchingPassesPerMinute,
+      matchingPasses:roundsCompleted,tradeSlicesPerOrder,
       marketMakerOrdersPlaced,traderOrdersPlaced,inventorySeedTrades,
       diagnostics:{
         marketMakerBidOrders,marketMakerAskOrders,
@@ -1295,7 +1322,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       },
       settings:{
         effectiveIntervalSeconds,maxSymbolsPerTick:maxSymbols,activityPercent,level,strategyMode,
-        strategyLevels,timingMode,microRoundsPerMinute:roundsCompleted
+        strategyLevels,timingMode,microRoundsPerMinute:roundsCompleted,tradeSlicesPerOrder
       }
     };
   }catch(error){

@@ -251,7 +251,7 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   assert.equal(nextMinute.settings.effectiveIntervalSeconds, 60);
  });
 
-test("active 1000% mode runs twenty fresh market and matching rounds within one minute", async () => {
+test("active 1000% mode creates twenty real fills in one bounded matcher pass", async () => {
   const fixture = makeAggregateDb({
     settings: {
       activity_percent: 1000,
@@ -263,15 +263,20 @@ test("active 1000% mode runs twenty fresh market and matching rounds within one 
   });
   const result = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db },
-    { scheduledTime: fixture.now, microRoundDelayMs: 0 }
+    { scheduledTime: fixture.now }
   );
-  assert.equal(result.microRounds, 20);
-  assert.equal(result.microRoundsTarget, 20);
-  assert.equal(result.settings.microRoundsPerMinute, 20);
-  assert.equal(result.evaluated, 20);
-  assert.ok(result.marketMakerOrdersPlaced >= 10, "BOT A should refresh liquidity each micro-round");
-  assert.equal(fixture.savedBatches.size, 1, "all micro-rounds belong to one minute batch");
-  assert.equal(fixture.savedBatches.get(result.batchId).evaluated_count, 20);
+  assert.equal(result.microRounds, 1, "the Worker should run the shared order matcher once");
+  assert.equal(result.microRoundsTarget, 1);
+  assert.equal(result.settings.microRoundsPerMinute, 1);
+  assert.equal(result.tradeSlicesPerOrder, 20);
+  assert.equal(result.settings.tradeSlicesPerOrder, 20);
+  assert.equal(result.evaluated, 1);
+  assert.equal(result.traderOrdersPlaced, 20, "BOT B should submit twenty backed child orders");
+  assert.equal(result.executed, 20, "all twenty child orders should become actual fills");
+  assert.equal(result.diagnostics.botToBotMatches, 20);
+  assert.equal(fixture.calls.accountReads, 1, "the matcher should only read the order-book accounts once");
+  assert.equal(fixture.savedBatches.size, 1);
+  assert.equal(fixture.savedBatches.get(result.batchId).evaluated_count, 1);
   assert.equal(result.inventorySeedTrades, 1, "opening inventory is seeded only once per minute");
 });
 
