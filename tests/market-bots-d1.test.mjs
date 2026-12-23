@@ -5,7 +5,8 @@ import {
   buildAggregateTraderOrders,
   chooseAggregateSide,
   handleKuroMarketBotsRequest,
-  handleKuroMarketScheduledBots
+  handleKuroMarketScheduledBots,
+  splitAggregateTraderOrders
 } from "../market-bots-d1.js";
 
 const workerConfig = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
@@ -215,7 +216,7 @@ test("strategy modes apply their own level to entry and exit decisions", () => {
   assert.equal(chooseAggregateSide({ s: "KRTC", p: 100, o: 100 }, positiveNews, {}, 50, "news"), "buy");
  });
 
-test("maximum activity trader takes both backed maker sides when holdings and cash allow", () => {
+test("maximum activity trader submits one backed strategy direction per symbol", () => {
   const company = { s: "KRTC", p: 100, o: 100, sh: 1000 };
   const counterpartyOrders = [
     { sym: "KRTC", side: "buy", q: 50, lp: 100 },
@@ -229,9 +230,29 @@ test("maximum activity trader takes both backed maker sides when holdings and ca
     "active", 1000, 30, 1234, counterpartyOrders, 1000, true
   );
   assert.ok(orders.some(order => order.sym === "KRTC" && order.side === "sell"));
-  assert.ok(orders.some(order => order.sym === "KRTC" && order.side === "buy"));
-  assert.ok(orders.find(order => order.sym === "KRTC" && order.side === "buy").q > 0);
+  assert.equal(orders.some(order => order.sym === "KRTC" && order.side === "buy"), false,
+    "a single BOT must not buy and sell the same symbol in the same minute");
   assert.ok(orders.find(order => order.sym === "KRTC" && order.side === "sell").q > 0);
+});
+
+test("maximum activity splits real orders across symbols within a forty-fill minute budget", () => {
+  const source = ["KRA", "KRB", "KRC"].map((sym, index) => ({
+    id: "trader-" + sym, sym, side: "buy", q: 100, lp: 100, createdAtMs: 1000 + index
+  }));
+  const split = splitAggregateTraderOrders(source, 20, 40);
+  assert.equal(split.length, 40);
+  for (const order of source) {
+    const children = split.filter(item => item.id.startsWith(order.id + "-slice-"));
+    assert.ok(children.length > 0);
+    assert.ok(children.length <= 20);
+    assert.equal(children.reduce((sum, item) => sum + item.q, 0), order.q,
+      "splitting must conserve the original backed quantity");
+    assert.ok(children.every(item => item.q > 0));
+  }
+  const smallerBudget = splitAggregateTraderOrders(source, 20, 2);
+  assert.equal(smallerBudget.length, 2, "the aggregate cap must apply across all symbols");
+  assert.equal(smallerBudget.reduce((sum, item) => sum + item.q, 0), 200,
+    "unselected orders must not create quantity beyond their original intents");
 });
 
 test("active strategy uses its own level to keep quiet-market cadence active", async () => {
