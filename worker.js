@@ -14,6 +14,7 @@ import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots } from "./ma
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
 import { handleKuroMarketSupplyReviewQueue } from "./market-supply-review-queue.js";
+import { runKuroMarketTradeArchiveMaintenance } from "./market-trade-aggregation.js";
 import {
   handleKuroMarketTursoMigrationAdmin,
   runKuroMarketTursoMigration,
@@ -6865,7 +6866,14 @@ export default {
           try {
             const indexes = await ensureKuroD1UsageIndexes(env);
             const telemetryRetention = await cleanupExpiredAdminTelemetry(env);
-            maintenance = { indexes, telemetryRetention };
+            let tradeArchive = { skipped: true };
+            try {
+              tradeArchive = await runKuroMarketTradeArchiveMaintenance(env);
+            } catch (archiveError) {
+              tradeArchive = { error: String(archiveError?.message || archiveError).slice(0, 180) };
+              console.error("[KURO MARKET TRADE ARCHIVE] hourly maintenance failed", tradeArchive.error);
+            }
+            maintenance = { indexes, telemetryRetention, tradeArchive };
           } catch (maintenanceError) {
             maintenance = { error: String(maintenanceError?.message || maintenanceError).slice(0, 180) };
             console.error("KURO D1 hourly maintenance failed", maintenanceError?.message || maintenanceError);
