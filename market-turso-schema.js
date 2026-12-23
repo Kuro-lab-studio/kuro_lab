@@ -381,6 +381,7 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       period_key TEXT NOT NULL,
       role TEXT NOT NULL,
       amount REAL NOT NULL CHECK(amount > 0),
+      reason TEXT NOT NULL DEFAULT '',
       paid_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
       UNIQUE(employee_id,period_key)
