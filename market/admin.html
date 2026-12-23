@@ -715,45 +715,70 @@ sns(){
 bots(){
   const data=marketBotData||{},settings=data.settings||{},summary=data.summary||{};
   const trades=Array.isArray(data.trades)?data.trades:[];
+  const bots=Array.isArray(data.bots)?data.bots:[];
   const batches=Array.isArray(data.batches)?data.batches:[];
   const k=(label,value,sub)=>'<div class="card kpi body"><small>'+label+'</small><div class="big num">'+value+'</div><small>'+sub+'</small></div>';
   const selected=(value,current)=>String(value)===String(current)?'selected':'';
-  const tradeRows=trades.map(item=>'<tr><td>'+esc(new Date(item.created_at).toLocaleString('ja-JP'))+'</td><td>'+esc(item.symbol)+'</td><td class="'+(item.side==='buy'?'up':'down')+'">'+(item.side==='buy'?'買い':'売り')+'</td><td class="num">'+f(item.quantity,0)+'</td><td class="num">'+f(item.price)+'</td><td class="num">'+f(item.notional)+'</td><td class="l">'+esc(item.bot_name||'統合市場AI')+'</td></tr>').join('');
+  const botCards=bots.map(bot=>{
+    const holdings=bot.holdings&&typeof bot.holdings==='object'?bot.holdings:{};
+    const symbols=Object.entries(holdings).filter(([,h])=>Number(h?.q)>0);
+    const shares=symbols.reduce((sum,[,h])=>sum+Math.max(0,Number(h?.q)||0),0);
+    const heldList=symbols.slice(0,5).map(([symbol,h])=>esc(symbol)+' '+f(h.q,0)+'株').join(' ／ ');
+    const role=bot.role==='market_maker'?'流動性供給・両側指値':'相場分析・方向性売買';
+    return '<div class="card body"><div class="sw"><div><strong>'+esc(bot.name)+'</strong><p class="note">'+role+'</p></div><span class="pill on">個別口座</span></div>'+
+      '<div class="grid g3 mt"><div><small>運転資金</small><div class="num big">'+f(bot.cash,0)+' KCO</div></div>'+
+      '<div><small>保有株数</small><div class="num big">'+f(shares,0)+' 株</div></div>'+
+      '<div><small>未約定注文</small><div class="num big">'+f(bot.openOrders,0)+' 件</div></div></div>'+
+      '<p class="note mt">保有銘柄：'+(heldList||'現在なし')+(symbols.length>5?' ほか'+(symbols.length-5)+'銘柄':'')+'</p>'+
+      '<p class="note">累計BOT約定記録：'+f(bot.tradeCount,0)+'件 ／ 最終取引：'+(bot.lastTradeAt?esc(new Date(bot.lastTradeAt).toLocaleString('ja-JP')):'まだありません')+'</p></div>';
+  }).join('');
+  const tradeRows=trades.map(item=>{
+    const type=item.trade_type==='bot_to_bot'?'BOT間':item.trade_type==='inventory_seed'?'実在在庫の取得':'BOT・利用者間';
+    const counterparty=bots.find(bot=>bot.botId===item.counterparty_bot_id)?.name||'利用者・市場';
+    const source=item.trade_type==='bot_to_bot'
+      ?esc(item.bot_name||'BOT')+' ↔ '+esc(counterparty)
+      :esc(item.bot_name||'BOT')+' ／ '+type;
+    return '<tr><td>'+esc(new Date(item.created_at).toLocaleString('ja-JP'))+'</td><td>'+esc(item.symbol)+'</td>'+
+      '<td class="'+(item.side==='buy'?'up':'down')+'">'+(item.side==='buy'?'買い':'売り')+'</td>'+
+      '<td><span class="pill '+(item.trade_type==='bot_to_bot'?'on':'')+'">'+type+'</span></td>'+
+      '<td class="num">'+f(item.quantity,0)+'</td><td class="num">'+f(item.price)+'</td>'+
+      '<td class="num">'+f(item.notional)+'</td><td class="l">'+source+'</td></tr>';
+  }).join('');
   const batchRows=batches.map(item=>'<tr><td>'+esc(new Date(item.created_at).toLocaleString('ja-JP'))+'</td><td class="num">'+(Number(item.evaluated_count)>1000?'旧形式':f(item.evaluated_count,0))+'</td><td class="num">'+f(item.trade_count,0)+'</td><td class="num">'+f(item.volume,0)+'</td><td class="num">'+f(item.notional)+'</td><td class="l">'+esc(item.batch_id)+'</td></tr>').join('');
   const intervalOptions=[1,2,5,10,15,30,60,120,360,720,1440].map(v=>'<option value="'+v+'" '+selected(v,settings.minIntervalMinutes||5)+'>'+(v<60?v+'分':v<1440?(v/60)+'時間':'24時間')+'</option>').join('');
   const tradeOptions=[1,3,5,10,15,20,30].map(v=>'<option value="'+v+'" '+selected(v,settings.maxTradesPerTick||3)+'>'+v+'銘柄</option>').join('');
   const activityOptions=[10,25,50,75,100,150,200,300,500,1000].map(v=>'<option value="'+v+'" '+selected(v,settings.activityPercent||100)+'>'+v+'%</option>').join('');
   const orderOptions=[10000,50000,100000,250000,625000,1000000,2500000,5000000,10000000,25000000,50000000].map(v=>'<option value="'+v+'" '+selected(v,settings.maxOrderValueKco||625000)+'>'+f(v,0)+' KCO</option>').join('');
   const strategyOptions=[['active','活況化'],['trend','トレンド追従'],['volatility','変動対応'],['defensive','資産保護'],['news','ニュース反応'],['balanced','バランス']];
-   const strategyModeOptions=strategyOptions.map(([v,label])=>'<option value="'+v+'" '+selected(v,settings.strategyMode||'balanced')+'>'+label+'</option>').join('');
-   const currentStrategyLevel=Number(settings.strategyLevels?.[settings.strategyMode||'balanced'])||(settings.strategyMode==='active'?500:50);
-   const modeOptions=[['interval','一定間隔'],['random','ランダム'],['scheduled','間隔時刻に合わせる']].map(([v,label])=>'<option value="'+v+'" '+selected(v,settings.timingMode||'interval')+'>'+label+'</option>').join('');
+  const strategyModeOptions=strategyOptions.map(([v,label])=>'<option value="'+v+'" '+selected(v,settings.strategyMode||'balanced')+'>'+label+'</option>').join('');
+  const currentStrategyLevel=Number(settings.strategyLevels?.[settings.strategyMode||'balanced'])||(settings.strategyMode==='active'?500:50);
+  const modeOptions=[['interval','一定間隔'],['random','ランダム'],['scheduled','間隔時刻に合わせる']].map(([v,label])=>'<option value="'+v+'" '+selected(v,settings.timingMode||'interval')+'>'+label+'</option>').join('');
   return (marketBotError?'<div class="card body"><p class="note">'+esc(marketBotError)+'</p><button class="btn" onclick="loadMarketBots()">再読み込み</button></div>':'')+
-  '<div class="grid g4">'+k('市場AIエンジン',settings.enabled?'稼働中':'停止中','単一のバックグラウンドエンジン')+
+  '<div class="grid g4">'+k('市場AIエンジン',settings.enabled?'稼働中':'停止中','独立したBOT 2体で共同運転')+
   k('設定上の取引頻度','最短 '+f(settings.minIntervalMinutes||5,0)+' 分','実際の間隔は市場状況・実行モードで変動')+
-  k('AI運転資金',f(summary.totalCash||0,0)+' KCO','統合ポートフォリオ残高')+
-  k('累計約定',f(summary.tradeCount||0,0),'実際に記録された約定')+'</div>'+
-  '<div class="card mt"><h2>市場AIエンジン設定</h2><div class="body">'+
-  '<p class="note">1つの市場AIエンジンが共通ポートフォリオを使って市場全体を分析します。BOTユーザー・参加人数は作成せず、注文は通常の株式売買・在庫確認・約定処理を通します。ここで設定するのは実行頻度、取引規模、判断レベルです。</p>'+
+  k('BOT運転資金合計',f(summary.totalCash||0,0)+' KCO','A・Bそれぞれ独立口座')+
+  k('約定件数',f(summary.tradeCount||0,0),'BOT間 '+f(summary.botToBotTradeCount||0,0)+' ／ BOT・利用者間 '+f(summary.botToUserTradeCount||0,0)+'</div>'+
+  '<div class="grid g2 mt">'+(botCards||'<div class="card body">BOT口座情報を読み込めません。</div>')+'</div>'+
+  '<div class="card mt"><h2>2体の市場BOT設定</h2><div class="body">'+
+  '<p class="note">BOT Aは保有株・資金の範囲で買い注文と売り注文を提示します。BOT Bは価格変動・保有損益・ニュースを判断して方向性注文を出します。両者は独立した資金・保有株を持ち、同じ注文板・約定エンジンを利用します。BOT間取引は利用者との取引と区別して記録します。</p>'+
   '<div class="frm mt" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
-  field('自動売買','<label class="chk"><input type="checkbox" id="marketBotEnabled" '+(settings.enabled?'checked':'')+'> 市場AIエンジンを稼働')+
-  field('売買戦略','<select id="marketBotStrategy" onchange="syncMarketBotStrategyLevel()">'+strategyModeOptions+'</select>')+
-   field('選択中の戦略レベル（Lv.1〜1000）','<input id="marketBotStrategyLevel" type="number" min="1" max="1000" step="1" value="'+currentStrategyLevel+'" oninput="updateMarketBotStrategyLevel(this.value)">')+
+  field('自動売買','<label class="chk"><input type="checkbox" id="marketBotEnabled" '+(settings.enabled?'checked':'')+'> BOT A・Bを稼働')+
+  field('BOT Bの売買戦略','<select id="marketBotStrategy" onchange="syncMarketBotStrategyLevel()">'+strategyModeOptions+'</select>')+
+  field('BOT Bの戦略レベル（Lv.1〜1000）','<input id="marketBotStrategyLevel" type="number" min="1" max="1000" step="1" value="'+currentStrategyLevel+'" oninput="updateMarketBotStrategyLevel(this.value)">')+
   '<p class="note" id="marketBotStrategyDescription">'+esc(MARKET_BOT_STRATEGY_DESCRIPTIONS[settings.strategyMode||'balanced']||MARKET_BOT_STRATEGY_DESCRIPTIONS.balanced)+'</p>'+
-   field('取引タイミング','<select id="marketBotTiming">'+modeOptions+'</select>')+
+  field('取引タイミング','<select id="marketBotTiming">'+modeOptions+'</select>')+
   field('実行間隔','<select id="marketBotInterval">'+intervalOptions+'</select>')+
   field('1回の最大取引銘柄数','<select id="marketBotMaxTrades">'+tradeOptions+'</select>')+
   field('取引活動度','<select id="marketBotActivity">'+activityOptions+'</select>')+
   field('1銘柄あたりの注文上限（活動度100%時）','<select id="marketBotOrderValue">'+orderOptions+'</select>')+
-
   field('取引開始時刻（日本時間）','<input id="marketBotStartTime" type="time" value="'+esc(settings.tradingStartTime||'00:00')+'">')+
   field('取引終了時刻（日本時間）','<input id="marketBotEndTime" type="time" value="'+esc(settings.tradingEndTime||'23:59')+'">')+
   field('頻度の自動調整','<label class="chk"><input type="checkbox" id="marketBotAdaptive" '+(settings.adaptiveFrequency?'checked':'')+'> 市場の値動きに応じて間隔を延長</label>')+
   '<button class="btn" style="align-self:end" onclick="saveMarketBotSettings()">設定を保存</button></div>'+
-  '<div class="sw mt"><div><span class="pill '+(settings.enabled?'on':'off')+'">'+(settings.enabled?'エンジン稼働中':'エンジン停止中')+'</span><p class="note">'+(settings.enabled?'設定に従って市場を分析し、自動売買を行います。':'自動売買は停止中です。')+'</p></div><button class="btn '+(settings.enabled?'r':'g')+'" onclick="setMarketBotRunState('+(settings.enabled?'false':'true')+')">'+(settings.enabled?'即時停止':'再開')+'</button></div>'+
-  '<p class="note mt">戦略レベルは各モード専用に保存されます。活況化のレベルは実行間隔と候補銘柄数にも影響します。注文数量は活動度・注文上限・資金残高・市場在庫の範囲内です。約定や利益は保証されません。現在の最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
-  '<div class="card mt"><h2>実行履歴</h2><div class="scroll"><table><thead><tr><th>処理時刻</th><th>分析銘柄数</th><th>約定銘柄数</th><th>株数</th><th>取引金額</th><th class="l">バッチID</th></tr></thead><tbody>'+(batchRows||'<tr><td colspan="6" class="note">実行履歴はまだありません。</td></tr>')+'</tbody></table></div></div>'+
-  '<div class="card mt"><h2>直近の市場AI約定（'+trades.length+'件）</h2><div class="scroll"><table><thead><tr><th>日時</th><th>銘柄</th><th>売買</th><th>数量</th><th>約定価格</th><th>取引金額</th><th class="l">記録元</th></tr></thead><tbody>'+(tradeRows||'<tr><td colspan="7" class="note">まだ市場AIの約定はありません。</td></tr>')+'</tbody></table></div></div>';
+  '<div class="sw mt"><div><span class="pill '+(settings.enabled?'on':'off')+'">'+(settings.enabled?'2体稼働中':'停止中')+'</span><p class="note">'+(settings.enabled?'Aが流動性を供給し、Bが判断して売買します。':'BOT A・Bの自動売買は停止中です。')+'</p></div><button class="btn '+(settings.enabled?'r':'g')+'" onclick="setMarketBotRunState('+(settings.enabled?'false':'true')+')">'+(settings.enabled?'即時停止':'再開')+'</button></div>'+
+  '<p class="note mt">戦略レベルはBOT Bの判断に適用されます。注文数量は各BOTの実際の資金・保有株・活動度・注文上限の範囲内です。BOT間約定は別枠で集計し、資金や株数を作り出す自己売買は行いません。現在の最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
+  '<div class="card mt"><h2>実行履歴</h2><div class="scroll"><table><thead><tr><th>処理時刻</th><th>分析銘柄数</th><th>約定件数</th><th>株数</th><th>取引金額</th><th class="l">バッチID</th></tr></thead><tbody>'+(batchRows||'<tr><td colspan="6" class="note">実行履歴はまだありません。</td></tr>')+'</tbody></table></div></div>'+
+  '<div class="card mt"><h2>直近のBOT約定（'+trades.length+'件）</h2><div class="scroll"><table><thead><tr><th>日時</th><th>銘柄</th><th>売買</th><th>取引区分</th><th>数量</th><th>約定価格</th><th>取引金額</th><th class="l">参加者</th></tr></thead><tbody>'+(tradeRows||'<tr><td colspan="8" class="note">まだBOTの約定はありません。</td></tr>')+'</tbody></table></div></div>';
  },
 aico(){
  const data=marketAiCompanyData||{},settings=data.settings||{},summary=data.summary||{},companies=Array.isArray(data.companies)?data.companies:[],decisions=Array.isArray(data.decisions)?data.decisions:[],actions=Array.isArray(data.actions)?data.actions:[];
