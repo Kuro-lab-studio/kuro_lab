@@ -9,12 +9,12 @@
 <link rel="icon" type="image/png" href="/assets/brand/logo/kurolab_icon_maru_48.png?v=20261122marufavicon2">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-:root{--bg:#f3f5f8;--panel:#fff;--ink:#141a24;--sub:#667085;--line:#e1e5ec;--brand:#0c2b4b;--gold:#b5862a;--up:#159447;--down:#d9303f;--hover:#f0f4fa;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1219;--panel:#151c26;--ink:#e8edf4;--sub:#8c98aa;--line:#26303f;--brand:#0a1f36;--gold:#d9a94a;--up:#35c978;--down:#ff6572;--hover:#1b2432;color-scheme:dark}}
+:root{--bg:#f3f5f8;--panel:#fff;--ink:#141a24;--sub:#667085;--line:#e1e5ec;--brand:#0c2b4b;--gold:#b5862a;--up:#159447;--down:#d9303f;--flat:#667085;--error:#d9303f;--hover:#f0f4fa;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1219;--panel:#151c26;--ink:#e8edf4;--sub:#8c98aa;--line:#26303f;--brand:#0a1f36;--gold:#d9a94a;--up:#35c978;--down:#ff6572;--flat:#8c98aa;--error:#ff6572;--hover:#1b2432;color-scheme:dark}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "IBM Plex Sans JP",system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .num{font-family:"IBM Plex Mono",ui-monospace,monospace;font-weight:500}
-.up{color:var(--up)}.down{color:var(--down)}
+.up{color:var(--up)}.down{color:var(--down)}.flat{color:var(--flat)}
 header{background:var(--brand);color:#fff}
 .bar{max-width:1180px;margin:0 auto;padding:0 16px;display:flex;align-items:center;gap:20px;height:54px}
 .logo{font-weight:700;font-size:18px;letter-spacing:.04em;white-space:nowrap}.logo b{color:var(--gold)}
@@ -51,7 +51,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .tape>div{display:inline-block;padding:7px 0;animation:tape 60s linear infinite}
 .tape:hover>div{animation-play-state:paused}
 .tape span[data-s],.tape span[data-f],.tape span[data-i]{margin:0 22px}
-.tape .up{color:#62df91}.tape .down{color:#ff7b86}
+.tape .up{color:var(--up)}.tape .down{color:var(--down)}.tape .flat{color:var(--flat)}
 @keyframes tape{to{transform:translateX(-50%)}}
 @media (prefers-reduced-motion:reduce){.tape>div{animation:none}}
 main{max-width:1180px;margin:0 auto;padding:16px}
@@ -486,9 +486,9 @@ async function executeExchange(){
 
 const f=(n,d=2)=>n===null||n===undefined||n===''||!Number.isFinite(Number(n))?'—':Number(n).toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct=c=>c&&Number(c.p)>0&&Number(c.o)>0?(Number(c.p)/Number(c.o)-1)*100:null;
-const cls=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':Number(v)>=0?'up':'down';
-const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(v>=0?'+':'')+f(v);
-const arw=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':v>=0?'▲':'▼';
+const cls=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':Number(v)>0?'up':Number(v)<0?'down':'flat';
+const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(Number(v)>0?'+':'')+f(v);
+const arw=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':Number(v)>0?'▲':Number(v)<0?'▼':'—';
 const pd=n=>String(n).padStart(2,'0');
 const cur=()=>S.cos.find(x=>x.s===sel)||S.cos[0];
 const tradedCompanies=()=>S.cos.filter(c=>Number(c.p)>0&&Array.isArray(S.priceHistory?.[c.s])&&S.priceHistory[c.s].length>0);
@@ -496,7 +496,7 @@ const tradedCompanies=()=>S.cos.filter(c=>Number(c.p)>0&&Array.isArray(S.priceHi
 const avgP=()=>{const L=S.cos.filter(c=>Number.isFinite(Number(c.p))&&Number(c.p)>0);return L.length?L.reduce((t,c)=>t+Number(c.p),0)/L.length:null};
 const avgO=()=>{const L=S.cos.filter(c=>Number(c.p)>0&&Number.isFinite(Number(c.o))&&Number(c.o)>0);return L.length?L.reduce((t,c)=>t+Number(c.o),0)/L.length:null};
 function series(){return []}
-function spark(symbol,current,positive){
+function spark(symbol,current,change){
  let values=[];
  if(String(symbol||"").startsWith("KCO/")){
   values=typeof fxCandles==="function"?fxCandles(String(symbol),"1か月").map(bar=>Number(bar.c)).filter(Number.isFinite):[];
@@ -511,7 +511,7 @@ function spark(symbol,current,positive){
   const x=index/(values.length-1)*96,y=22-((value-low)/(high-low))*18;
   return x.toFixed(1)+','+y.toFixed(1);
  }).join(' ');
- const tone=positive?'var(--up)':'var(--down)';
+ const delta=Number(change),tone=!Number.isFinite(delta)||delta===0?'var(--flat)':delta>0?'var(--up)':'var(--down)';
  return '<svg viewBox="0 0 96 26" width="96" height="26" role="img" aria-label="価格推移" style="display:block;max-width:96px">'+
   '<polyline points="'+coords+'" fill="none" stroke="'+tone+'" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline></svg>';
 }
@@ -626,7 +626,7 @@ function paintChart(cv,st){
  st.vis=wd.visible;st.off=wd.offset;
  const start=wd.start,vs=d.slice(start,wd.end);if(!vs.length)return;
  const L=6,T=24,AX=18,VH=Math.round(H*.16),PB=H-AX-VH-8;
- const css=getComputedStyle(document.documentElement),C=n=>css.getPropertyValue(n).trim(),UP='#16a34a',DN='#dc2626',LN=C('--line'),SB=C('--sub'),INK=C('--ink');
+ const css=getComputedStyle(document.documentElement),C=n=>css.getPropertyValue(n).trim(),UP=C('--up'),DN=C('--down'),FLAT=C('--flat'),LN=C('--line'),SB=C('--sub'),INK=C('--ink');
  g.font='11px "IBM Plex Mono",ui-monospace,monospace';
  let mn=Math.min(...vs.map(k=>o.type==='line'?k.c:k.l)),mx=Math.max(...vs.map(k=>o.type==='line'?k.c:k.h));
  const pad=(mx-mn||Math.max(.01,Math.abs(mx)*.002))*.06;mn-=pad;mx+=pad;
@@ -641,13 +641,13 @@ function paintChart(cv,st){
  for(let i=0;i<vs.length;i++)if((start+i)%k0===0){const x=X(i);g.beginPath();g.moveTo(x,PB);g.lineTo(x,H-AX-VH);g.strokeStyle=LN;g.stroke();g.fillText(tshort[o.r](vs[i].t),x,H-8)}
  g.save();g.beginPath();g.rect(L,0,plotWidth,H);g.clip();
  if(o.type==='line'){
-  const col=vs[vs.length-1].c>=vs[0].c?UP:DN;g.beginPath();vs.forEach((k,i)=>i?g.lineTo(X(i),y(k.c)):g.moveTo(X(i),y(k.c)));
+  const delta=vs[vs.length-1].c-vs[0].c,col=delta>0?UP:delta<0?DN:FLAT;g.beginPath();vs.forEach((k,i)=>i?g.lineTo(X(i),y(k.c)):g.moveTo(X(i),y(k.c)));
   g.strokeStyle=col;g.lineWidth=2;g.stroke();g.lineTo(X(vs.length-1),PB);g.lineTo(X(0),PB);
   const gr=g.createLinearGradient(0,T,0,PB);gr.addColorStop(0,col+'44');gr.addColorStop(1,col+'00');g.fillStyle=gr;g.fill();
   vs.forEach((k,i)=>{g.globalAlpha=.3;g.fillStyle=col;const h=VH*k.v/vmax;g.fillRect(X(i)-Math.max(1,step*.33),H-AX-h,Math.max(1,step*.66),h);g.globalAlpha=1});
  }else{
   vs.forEach((k,i)=>{
-   const x=X(i),col=k.c>=k.o?UP:DN,bw=Math.max(1,step*.66),yo=y(k.o),yc=y(k.c);
+   const x=X(i),delta=k.c-k.o,col=delta>0?UP:delta<0?DN:FLAT,bw=Math.max(1,step*.66),yo=y(k.o),yc=y(k.c);
    g.strokeStyle=g.fillStyle=col;g.lineWidth=1;g.beginPath();g.moveTo(x,y(k.h));g.lineTo(x,y(k.l));g.stroke();
    g.fillRect(x-bw/2,Math.min(yo,yc),bw,Math.max(1,Math.abs(yc-yo)));
    const h=VH*k.v/vmax;g.globalAlpha=.35;g.fillRect(x-bw/2,H-AX-h,bw,h);g.globalAlpha=1;
@@ -659,7 +659,7 @@ function paintChart(cv,st){
  }
  g.restore();
  const visibleLast=vs[vs.length-1];
- if(st.off===0){const yy=Math.round(y(visibleLast.c))+.5,col=visibleLast.c>=visibleLast.o?UP:DN;g.setLineDash([4,3]);g.strokeStyle=col;g.beginPath();g.moveTo(L,yy);g.lineTo(W-R,yy);g.stroke();g.setLineDash([]);g.fillStyle=col;g.fillRect(W-R+1,yy-9,R-2,18);g.fillStyle='#fff';g.textAlign='left';g.fillText(pf(visibleLast.c),W-R+5,yy,Math.max(1,R-10))}
+ if(st.off===0){const yy=Math.round(y(visibleLast.c))+.5,delta=visibleLast.c-visibleLast.o,col=delta>0?UP:delta<0?DN:FLAT;g.setLineDash([4,3]);g.strokeStyle=col;g.beginPath();g.moveTo(L,yy);g.lineTo(W-R,yy);g.stroke();g.setLineDash([]);g.fillStyle=col;g.fillRect(W-R+1,yy-9,R-2,18);g.fillStyle='#fff';g.textAlign='left';g.fillText(pf(visibleLast.c),W-R+5,yy,Math.max(1,R-10))}
  let hi=vs.length-1,cross=false;if(st.hov!=null){const j=Math.floor((st.hov-L)/step);if(j>=0&&j<vs.length){hi=j;cross=true}}
  const k=vs[hi];if(cross){const x=X(hi);g.setLineDash([3,3]);g.strokeStyle=SB;g.beginPath();g.moveTo(x,T-4);g.lineTo(x,H-AX);g.moveTo(L,y(k.c));g.lineTo(W-R,y(k.c));g.stroke();g.setLineDash([]);g.fillStyle=SB;g.fillRect(W-R+1,y(k.c)-9,R-2,18);g.fillStyle='#fff';g.textAlign='left';g.fillText(pf(k.c),W-R+5,y(k.c),Math.max(1,R-10))}
  g.textAlign='left';g.fillStyle=INK;const wide=W>560;
@@ -733,7 +733,7 @@ function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" 
  $('mnav').innerHTML=(mode==='fx'?T:T.filter(t=>['home','market','hold','hist','exchange'].includes(t[0]))).map(([k,l])=>`<button aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`).join('');
  $('m_s').setAttribute('aria-pressed',mode==='stock');$('m_f').setAttribute('aria-pressed',mode==='fx')}
 function table(rows,empty){return rows||`<tr><td colspan="9" style="text-align:center;color:var(--sub);padding:28px">${empty}</td></tr>`}
-function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${c.n}</span><span class="sec">${c.s} ・ ${c.sec}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,c.p>=c.o):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
+function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${c.n}</span><span class="sec">${c.s} ・ ${c.sec}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,pct(c)):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
 const mhead='<thead><tr><th>銘柄</th><th>現在値 (KCO)</th><th>前日比</th><th>騰落率</th><th>発行済株式数</th><th>市場購入可能株数</th><th>新規発行残数</th><th>時価総額</th><th>推移</th></tr></thead>';
 const tabsHtml=(cur,fn)=>`<span class="tabs">${Object.keys(GR).map(r=>`<button aria-pressed="${r===cur}" onclick="${fn}('${r}')">${r}</button>`).join('')}</span>`;
 const typeHtml=()=>'<span class="tabs"><button data-chart-type="candle" aria-pressed="'+(ctype==='candle')+'" onclick="setType(this.dataset.chartType)">ローソク足</button><button data-chart-type="line" aria-pressed="'+(ctype==='line')+'" onclick="setType(this.dataset.chartType)">ライン</button></span>';
@@ -914,13 +914,13 @@ function primaryEstimate(){
 async function buyPrimary(){
  const c=cur(),offers=primaryOffers(c),id=$('p_lot')?.value||'',offer=offers.find(item=>item.id===id);
  const q=Math.floor(Number($('p_q')?.value)||0),el=$('p_msg');
- if(!offer){el.style.color='var(--up)';el.textContent='購入できる新株がありません。';return}
- if(!(q>0)){el.style.color='var(--up)';el.textContent='数量を1以上の整数で入力してください。';return}
- if(q>offer.quantity){el.style.color='var(--up)';el.textContent='募集残数を超えています。';return}
- if(offer.price*q*(1+FEE)>S.cash){el.style.color='var(--up)';el.textContent='KCO残高が不足しています。';return}
+ if(!offer){el.style.color='var(--error)';el.textContent='購入できる新株がありません。';return}
+ if(!(q>0)){el.style.color='var(--error)';el.textContent='数量を1以上の整数で入力してください。';return}
+ if(q>offer.quantity){el.style.color='var(--error)';el.textContent='募集残数を超えています。';return}
+ if(offer.price*q*(1+FEE)>S.cash){el.style.color='var(--error)';el.textContent='KCO残高が不足しています。';return}
  el.style.color='var(--sub)';el.textContent='新株の購入を処理しています…';
  const result=await marketTradeAction({action:'primary_stock_trade',symbol:c.s,quantity:q,issueLotId:id});
- if(result.error){el.style.color='var(--up)';el.textContent=result.error;return}
+ if(result.error){el.style.color='var(--error)';el.textContent=result.error;return}
  el.style.color='var(--sub)';el.textContent=`${q.toLocaleString('ja-JP')}株を1株 ${f(offer.price)} KCOで購入しました。会社資金へ ${f(offer.price*q)} KCOが入金されました。`;
  refresh();
 }
@@ -1072,9 +1072,9 @@ market(){if(marketScreen!=='detail')return marketOverview();const c=cur();if(!c)
 hold(){const rows=Object.entries(S.hold).map(([k,h])=>{const c=S.cos.find(x=>x.s===k);if(!c)return'';const val=h.q*c.p,pl=val-h.q*h.a;
  return`<tr class="row" onclick="pick('${k}')"><td><span class="nm">${c.n}</span><span class="sec">${k}</span></td><td class="num">${f(h.q,0)}</td><td class="num">${f(h.a)}</td><td class="num">${f(c.p)}</td><td class="num">${f(val)}</td><td class="num ${cls(pl)}">${sg(pl)}<br>${sg(pl/(h.q*h.a)*100)}%</td></tr>`}).join('');
  return`<div class="card"><h2>保有株式一覧<span class="num">評価額 ${f(pv())} KCO ／ 現金 ${f(S.cash)} KCO</span></h2><div class="scroll"><table><thead><tr><th>銘柄</th><th>数量</th><th>平均取得</th><th>現在値</th><th>評価額</th><th>評価損益</th></tr></thead><tbody>${table(rows,'保有している株式はありません。「市場」から購入できます。')}</tbody></table></div></div>`},
-fx(){return`<div class="card"><h2>為替市場<span class="pill">実レート</span></h2><div class="scroll"><table><thead><tr><th>通貨ペア</th><th>レート</th><th>前日比</th><th>推移</th></tr></thead><tbody>${S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr><td class="nm">${x.k}</td><td class="num">${f(x.v,4)}</td><td class="num ${cls(d)}">${arw(d)} ${f(Math.abs(d))}%</td><td>${spark(x.k,x.v,d>=0)}</td></tr>`}).join('')}</tbody></table></div><p class="note">実際の法定通貨とは交換できません。ゲーム内レートです。</p></div>`},
+fx(){return`<div class="card"><h2>為替市場<span class="pill">実レート</span></h2><div class="scroll"><table><thead><tr><th>通貨ペア</th><th>レート</th><th>前日比</th><th>推移</th></tr></thead><tbody>${S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr><td class="nm">${x.k}</td><td class="num">${f(x.v,4)}</td><td class="num ${cls(d)}">${arw(d)} ${f(Math.abs(d))}%</td><td>${spark(x.k,x.v,d)}</td></tr>`}).join('')}</tbody></table></div><p class="note">実際の法定通貨とは交換できません。ゲーム内レートです。</p></div>`},
 rank(){const L=tradedCompanies().filter(c=>pct(c)!==null).sort((a,b)=>pct(b)-pct(a));
- return`<div class="card"><h2>株価ランキング（騰落率）</h2><div class="scroll"><table><thead><tr><th>順位／銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>推移</th></tr></thead><tbody>${L.length?L.map((c,i)=>`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${i+1}位　${c.n}</span><span class="sec">${c.s}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td><td>${spark(c.s,c.p,c.p>=c.o)}</td></tr>`).join(''):'<tr><td colspan="5" class="note">実際の約定データがまだありません。</td></tr>'}</tbody></table></div></div>`},
+ return`<div class="card"><h2>株価ランキング（騰落率）</h2><div class="scroll"><table><thead><tr><th>順位／銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>推移</th></tr></thead><tbody>${L.length?L.map((c,i)=>`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${i+1}位　${c.n}</span><span class="sec">${c.s}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td><td>${spark(c.s,c.p,pct(c))}</td></tr>`).join(''):'<tr><td colspan="5" class="note">実際の約定データがまだありません。</td></tr>'}</tbody></table></div></div>`},
 hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${c?c.n:o.sym}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" onclick="editOrd('${esc(o.id)}')">編集</button> <button class="mini" onclick="cancelOrd('${esc(o.id)}')">取消</button></td></tr>`}).join('');
  const rows=S.hist.map(h=>{
  const isSalary=h.side==="salary"||h.tradeType==="salary";
@@ -1116,18 +1116,18 @@ function est(){const c=cur();if(!c||!$('x_est'))return;const lim=$('x_ot').value
  $('x_est').textContent=f(lp*q)+' KCO（手数料 '+f(lp*q*FEE)+'）'}
 async function go(side){
  const c=cur(),q=Math.floor($('x_q').value),lim=$('x_ot').value==='l',lp=+$('x_lp').value,el=$('x_msg');
- if(!(Number(c?.sh)>0)){el.style.color='var(--up)';el.textContent='発行済株式数が未設定のため、注文できません。';return}
- if(!lim&&(!(Number(c?.p)>0)||!(Number(c?.o)>0))){el.style.color='var(--up)';el.textContent='初値未成立です。買い・売りの指値注文を出すと、最初の約定価格が初値になります。';return}
- if(!(q>0)){el.style.color='var(--up)';el.textContent='数量を1以上の整数で入力してください';return}
- if(lim&&!(lp>0)){el.style.color='var(--up)';el.textContent='指値価格を入力してください';return}
+ if(!(Number(c?.sh)>0)){el.style.color='var(--error)';el.textContent='発行済株式数が未設定のため、注文できません。';return}
+ if(!lim&&(!(Number(c?.p)>0)||!(Number(c?.o)>0))){el.style.color='var(--error)';el.textContent='初値未成立です。買い・売りの指値注文を出すと、最初の約定価格が初値になります。';return}
+ if(!(q>0)){el.style.color='var(--error)';el.textContent='数量を1以上の整数で入力してください';return}
+ if(lim&&!(lp>0)){el.style.color='var(--error)';el.textContent='指値価格を入力してください';return}
  el.style.color='var(--sub)';el.textContent='サーバーに注文を送信しています…';
  let result;
  try{
   result=await marketTradeAction({action:lim?'place_limit_order':'stock_trade',side,symbol:c.s,quantity:q,limitPrice:lim?lp:null,tradeType:'secondary'});
  }catch(error){
-  el.style.color='var(--up)';el.textContent=error?.message||'取引を送信できませんでした。';return;
+  el.style.color='var(--error)';el.textContent=error?.message||'取引を送信できませんでした。';return;
  }
- if(result.error){el.style.color='var(--up)';el.textContent=result.error;return}
+ if(result.error){el.style.color='var(--error)';el.textContent=result.error;return}
  el.style.color='var(--sub)';
  const execution=result.marketExecution;
  if(lim){
@@ -1227,15 +1227,15 @@ function fxTrade(side,k,u){const x=S.fx.find(y=>y.k===k);u=+u;if(!x||!(u>0))retu
  else{const w=S.wal[c];if(!w||w.q<u-1e-9)return c+'の保有数量が不足しています';const r=askA(x),kc=u/r,part=w.c*(u/w.q);w.q-=u;w.c-=part;S.cash+=kc;if(w.q<1e-6)delete S.wal[c];S.fxh.unshift({t,side,k,u,r,kc,pl:kc-part})}
  S.fxh=S.fxh.slice(0,100);save();return null}
 const fxHead=x=>{const d=x.v-x.o,p=(x.v/x.o-1)*100;return`<div class="num" style="font-size:30px">${f(x.v,fd(x))} <small style="font-size:14px;color:var(--sub)">${ccy(x.k)}／1 KCO</small><span class="${cls(d)}" style="font-size:16px;margin-left:10px">${arw(d)} ${sg(p)}%</span></div>`};
-const fxQuote=x=>{const c=ccy(x.k);return`<div class="est" style="margin:0"><span>${c}を買う（KCOを売る）</span><span class="num up" style="font-size:18px">${f(bidA(x),fd(x))}</span></div>
- <div class="est"><span>${c}を売る（KCOを買う）</span><span class="num down" style="font-size:18px">${f(askA(x),fd(x))}</span></div>
+const fxQuote=x=>{const c=ccy(x.k);return`<div class="est" style="margin:0"><span>${c}を買う（KCOを売る）</span><span class="num buy" style="font-size:18px">${f(bidA(x),fd(x))}</span></div>
+ <div class="est"><span>${c}を売る（KCOを買う）</span><span class="num sell" style="font-size:18px">${f(askA(x),fd(x))}</span></div>
  <div class="est"><span>スプレッド</span><span class="num">${f(SPR*100,2)}%</span></div>`};
 function fxStats(x){const c=ccy(x.k),d=fd(x),w=fxCandles(x.k,'1年'),hi=w.length?f(Math.max(...w.map(k=>k.h)),d):'-',lo=w.length?f(Math.min(...w.map(k=>k.l)),d):'-';
  const it=[['前日終値',f(x.o,d)],['直近1年の基準レート最高値',hi],['直近1年の基準レート最低値',lo],['連動先',`1 KCO = ${f(S.peg.n,4)} ${S.peg.c}`],['1 KCO',f(x.v,d)+' '+c],['1 '+c,f(1/x.v,5)+' KCO'],['スプレッド',f(SPR*100,2)+' %'],['レート日付',RT.date||S.fxSourceDate||'-']];
  return it.map(([a,b])=>`<div><small>${a}</small><span class="num">${b}</span></div>`).join('')}
 const fxHold=x=>{const c=ccy(x.k),w=S.wal[c];return`<span>保有 ${c}</span><span class="num">${w?f(w.q)+' ／ 平均 '+f(w.q/w.c,fd(x)):'なし'}</span>`};
 const fxhead='<thead><tr><th>通貨ペア</th><th>外貨を買う</th><th>外貨を売る</th><th>前日比</th><th>推移</th></tr></thead>';
-const fxRows=()=>S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr class="row" onclick="pickFx('${x.k}')"><td><span class="nm">${x.k}</span><span class="sec">${CN[ccy(x.k)]||''}</span></td><td class="num">${f(bidA(x),fd(x))}</td><td class="num">${f(askA(x),fd(x))}</td><td class="num ${cls(d)}">${arw(d)} ${f(Math.abs(d))}%</td><td>${spark(x.k,x.v,d>=0)}</td></tr>`}).join('');
+const fxRows=()=>S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr class="row" onclick="pickFx('${x.k}')"><td><span class="nm">${x.k}</span><span class="sec">${CN[ccy(x.k)]||''}</span></td><td class="num">${f(bidA(x),fd(x))}</td><td class="num">${f(askA(x),fd(x))}</td><td class="num ${cls(d)}">${arw(d)} ${f(Math.abs(d))}%</td><td>${spark(x.k,x.v,d)}</td></tr>`}).join('');
 Object.assign(views,{
 fxmkt(){const v=fxv(),cs=fxcost(),pl=v-cs;
  const fxNews=(S.news||[]).filter(item=>Array.isArray(item)&&item.length>=2);
@@ -1265,10 +1265,10 @@ function setFr(r){fr=r;delete CS.fc;render()}
 function fest(){const x=fxx(),u=+$('f_u').value||0;if($('f_est'))$('f_est').textContent='買う −'+f(u/bidA(x))+' ／ 売る +'+f(u/askA(x))}
 async function fgo(side){
  const x=fxx(),el=$('f_msg'),quantity=Number($('f_u').value);
- if(!(quantity>0)){el.style.color='var(--up)';el.textContent='数量を正しく入力してください';return}
+ if(!(quantity>0)){el.style.color='var(--error)';el.textContent='数量を正しく入力してください';return}
  el.style.color='var(--sub)';el.textContent='サーバーに為替注文を送信しています…';
  const result=await marketTradeAction({action:"fx_trade",side,currency:ccy(x.k),quantity});
- if(result.error){el.style.color='var(--up)';el.textContent=result.error;return}
+ if(result.error){el.style.color='var(--error)';el.textContent=result.error;return}
  el.style.color='var(--sub)';el.textContent=side==='buy'?'買い注文が約定しました。':'売り注文が約定しました。';
  refresh();
 }
