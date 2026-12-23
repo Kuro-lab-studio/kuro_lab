@@ -38,6 +38,21 @@ CREATE TABLE IF NOT EXISTS market_bot_portfolio (
  updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS market_bot_portfolios (
+ bot_id TEXT PRIMARY KEY,
+ bot_name TEXT NOT NULL,
+ role TEXT NOT NULL,
+ cash REAL NOT NULL DEFAULT 0,
+ holdings_json TEXT NOT NULL DEFAULT '{}',
+ orders_json TEXT NOT NULL DEFAULT '[]',
+ trade_count INTEGER NOT NULL DEFAULT 0,
+ last_trade_at TEXT,
+ version INTEGER NOT NULL DEFAULT 1,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_market_bot_portfolios_updated
+ ON market_bot_portfolios(updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS market_bot_trades (
  id TEXT PRIMARY KEY,
  bot_id TEXT NOT NULL,
