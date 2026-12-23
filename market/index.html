@@ -294,7 +294,7 @@ function load(){
 }
 /* KCO残高・保有資産はブラウザへ保存せず、D1から毎回ユーザー別に取得します。 */
 function save(){}
-let marketServerSyncing=false,marketServerUserId=null,marketConfigVersion=null;
+let marketServerSyncing=false,marketServerUserId=null,marketConfigVersion=null,marketServerLastSyncAt=0;
 async function marketAccessToken(){
  const authDb=window.kuroGamesDB;
  if(!authDb?.auth?.getSession)return null;
@@ -360,6 +360,7 @@ const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
   S.orderBook=data.orderBook&&typeof data.orderBook==="object"?data.orderBook:{};
   if(nextConfigVersion!==null)marketConfigVersion=nextConfigVersion;
   applyMarketAccount(data.account||null);
+  marketServerLastSyncAt=Date.now();
   save();
   buildTape();
   if(repaint){
@@ -1388,7 +1389,7 @@ function onMarketRealtime(payload){
  }else if(tab==="fxtrade")fxUpd();
  else if(tab==="fxmkt"||tab==="fx")render();
 }
-function connectMarketRealtime(){if(document.visibilityState!=='visible')return;if(realtime.socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(realtime.socket.readyState))return;const scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/kuro-market/realtime');realtime.socket=socket;socket.addEventListener('open',()=>{realtime.connected=true;realtime.retry=1000;updateMarketClocks();if($('hc'))$('hc').textContent='LIVE・1秒更新';syncServerMarketState(false)});socket.addEventListener('message',event=>{try{onMarketRealtime(JSON.parse(event.data))}catch(error){console.warn('KURO MARKET realtime message invalid',error)}});socket.addEventListener('close',()=>{realtime.connected=false;realtime.socket=null;updateMarketClocks();if($('hc'))$('hc').textContent='再接続中';if(document.visibilityState==='visible'&&!realtime.retryTimer){realtime.retryTimer=setTimeout(()=>{realtime.retryTimer=null;connectMarketRealtime()},realtime.retry);realtime.retry=Math.min(15000,realtime.retry*1.8)}});socket.addEventListener('error',()=>{try{socket.close()}catch(_){}})}
+function connectMarketRealtime(){if(document.visibilityState!=='visible')return;if(realtime.socket&&[WebSocket.OPEN,WebSocket.CONNECTING].includes(realtime.socket.readyState))return;const scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/kuro-market/realtime');realtime.socket=socket;socket.addEventListener('open',()=>{realtime.connected=true;realtime.retry=1000;updateMarketClocks();if($('hc'))$('hc').textContent='LIVE・1秒更新';if(Date.now()-marketServerLastSyncAt>60000)syncServerMarketState(false)});socket.addEventListener('message',event=>{try{onMarketRealtime(JSON.parse(event.data))}catch(error){console.warn('KURO MARKET realtime message invalid',error)}});socket.addEventListener('close',()=>{realtime.connected=false;realtime.socket=null;updateMarketClocks();if($('hc'))$('hc').textContent='再接続中';if(document.visibilityState==='visible'&&!realtime.retryTimer){realtime.retryTimer=setTimeout(()=>{realtime.retryTimer=null;connectMarketRealtime()},realtime.retry);realtime.retry=Math.min(15000,realtime.retry*1.8)}});socket.addEventListener('error',()=>{try{socket.close()}catch(_){}})}
 
 addEventListener('storage',e=>{if(e.key===KEY)syncServerMarketState(true)});
 document.addEventListener('visibilitychange',()=>{
