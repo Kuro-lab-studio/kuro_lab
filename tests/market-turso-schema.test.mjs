@@ -17,8 +17,13 @@ test("KURO MARKET canonical Turso schema contains one market AI engine and curre
   "market_company_credentials","market_company_sessions","market_company_auth_attempts",
   "market_supply_review_queue","market_supply_review_control",
   "market_news_runtime","market_news_sns_state","market_news_sns_outbox",
-  "market_currency_exchanges","market_restore_backups"
+  "market_currency_exchanges","market_restore_backups",
+  "market_user_trade_ledger","market_trade_archive","market_user_trade_daily_parts",
+  "market_bot_trade_daily_stats","market_trade_archive_state"
  ])assert.ok(names.includes(required),"missing canonical schema: "+required);
+ const ledger=MARKET_TURSO_SYSTEM_SCHEMA.find(table=>table.name==="market_user_trade_ledger");
+ assert.ok(Array.isArray(ledger.triggers)&&ledger.triggers.length>=2,"stock trade INSERT and UPDATE capture triggers must be registered");
+ for(const sql of ledger.triggers)assert.match(sql,/^CREATE TRIGGER IF NOT EXISTS /i);
  assert.equal(names.includes("market_bot_accounts"),false,"participant account table must not be created");
  assert.equal(names.includes("market_bot_trigger_state"),false,"obsolete trigger state must not be created");
 });
