@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const root = new URL("../", import.meta.url);
+const read = path => readFileSync(new URL(path, root), "utf8");
+const marketApi = read("kuro-market-d1.js");
+const marketPage = read("market/index.html");
+const publicReader = read("market/market-data.js");
+const tursoSnapshot = read("kuro-market-turso.js");
+const botApi = read("market-bots-d1.js");
+const realtime = read("kuro-market-realtime.js");
+const worker = read("worker.js");
+
+test("account-only market bootstrap does not load or calculate public market data", () => {
+  const routeStart = marketApi.indexOf('if (url.pathname === "/api/kuro-market/state" && request.method === "GET")');
+  const publicStateStart = marketApi.indexOf("let shared = await ensureSharedState(db);", routeStart);
+  const routeEnd = marketApi.indexOf('if (url.pathname === "/api/kuro-market/admin/official-account")', routeStart);
+  assert.ok(routeStart >= 0 && publicStateStart > routeStart && routeEnd > publicStateStart);
+  const fastPath = marketApi.slice(routeStart, publicStateStart);
+  assert.match(fastPath, /url\.searchParams\.get\("account"\) === "1"/);
+  assert.match(fastPath, /ensureUserAccount\(db, auth\.user\.id\)/);
+  for (const expensive of [
+    "ensureSharedState(", "maybeRefreshFx(", "repairLegacyMarketOrders(",
+    "executePendingOrders(", "getClientShareInventory(", "getClientOrderBook("
+  ]) assert.equal(fastPath.includes(expensive), false, "fast account path must not call " + expensive);
+});
+
+test("public market snapshot caches and UI secondary refreshes use bounded intervals", () => {
+  assert.match(publicReader, /const CACHE_MS = 30000/);
+  assert.match(tursoSnapshot, /const PUBLIC_SNAPSHOT_CACHE_MS = 60000/);
+  assert.match(marketPage, /setInterval\(refreshMarketOrderBook,30000\)/);
+  assert.match(marketPage, /setInterval\(loadMarketNews,600000\)/);
+  assert.doesNotMatch(marketPage, /setInterval\(syncServerMarketState/);
+  assert.match(marketPage, /connectMarketRealtime\(\)/);
+});
+
+test("market writes debounce expensive public snapshot rebuilding through one Durable Object", () => {
+  assert.match(realtime, /SNAPSHOT_DEBOUNCE_MS = 5000/);
+  assert.match(realtime, /SNAPSHOT_REFRESH_KEY/);
+  assert.match(realtime, /url\.pathname === "\/snapshot-refresh"/);
+  assert.match(realtime, /publishKuroMarketPublicSnapshot\(this\.env\)/);
+  assert.match(worker, /kuro-market-realtime\.internal\/snapshot-refresh/);
+  assert.doesNotMatch(worker, /await publishKuroMarketPublicSnapshot\(env\);\s*\/\/ The Durable Object/);
+});
+
+test("BOT trade processing reads a rowid watermark and only new trade rows", () => {
+  assert.match(botApi, /SELECT COALESCE\(MAX\(rowid\),0\) AS cursor FROM market_bot_trades/);
+  assert.match(botApi, /FROM market_bot_trades WHERE rowid>\?/);
+  assert.doesNotMatch(botApi, /SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000/);
+  assert.doesNotMatch(botApi, /SELECT id,match_id,trade_type,bot_id,symbol,side,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000/);
+});
+
+test("BOT admin reads share a short resolved-value cache and use index-friendly time filters", () => {
+  const start = botApi.indexOf("async function readBotAdmin(db)");
+  const end = botApi.indexOf("export async function handleKuroMarketBotsRequest", start);
+  assert.ok(start >= 0 && end > start);
+  const adminRead = botApi.slice(start, end);
+  assert.match(adminRead, /botAdminReadCache\.get\(db\)/);
+  assert.match(adminRead, /BOT_ADMIN_CACHE_MS = 3000|expiresAt:Date\.now\(\)\+BOT_ADMIN_CACHE_MS/);
+  assert.match(botApi, /botAdminReadCache\.delete\(db\)/);
+  assert.match(adminRead, /created_at>=\?/);
+  assert.doesNotMatch(adminRead, /datetime\(created_at\)/);
+});
