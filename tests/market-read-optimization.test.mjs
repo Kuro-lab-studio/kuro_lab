@@ -28,7 +28,7 @@ test("account-only market bootstrap does not load or calculate public market dat
 
 test("public market snapshot caches and UI secondary refreshes use bounded intervals", () => {
   assert.match(publicReader, /const CACHE_MS = 30000/);
-  assert.match(tursoSnapshot, /const PUBLIC_SNAPSHOT_CACHE_MS = 60000/);
+  assert.match(tursoSnapshot, /const PUBLIC_SNAPSHOT_CACHE_MS = 30000/);
   assert.match(marketPage, /setInterval\(refreshMarketOrderBook,30000\)/);
   assert.match(marketPage, /setInterval\(loadMarketNews,600000\)/);
   assert.doesNotMatch(marketPage, /setInterval\(syncServerMarketState/);
