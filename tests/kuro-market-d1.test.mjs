@@ -959,7 +959,6 @@ test("account-only market bootstrap avoids public state, FX refresh, order match
     assert.doesNotMatch(statements, /FROM market_user_accounts WHERE orders_json/);
     assert.equal(statements.split("SELECT * FROM market_user_accounts WHERE user_id=? LIMIT 1").length - 1, 2,
       "the endpoint reads only the authenticated account row");
-      "the endpoint reads only the authenticated account row");
   });
 });
 
