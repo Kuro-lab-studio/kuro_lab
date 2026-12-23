@@ -243,7 +243,7 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   assert.equal(nextMinute.settings.effectiveIntervalSeconds, 60);
  });
 
-test("active 1000% mode runs ten fresh market and matching rounds within one minute", async () => {
+test("active 1000% mode runs twenty fresh market and matching rounds within one minute", async () => {
   const fixture = makeAggregateDb({
     settings: {
       activity_percent: 1000,
@@ -257,10 +257,10 @@ test("active 1000% mode runs ten fresh market and matching rounds within one min
     { KURO_BACKEND_DB: fixture.db },
     { scheduledTime: fixture.now, microRoundDelayMs: 0 }
   );
-  assert.equal(result.microRounds, 10);
-  assert.equal(result.microRoundsTarget, 10);
-  assert.equal(result.settings.microRoundsPerMinute, 10);
-  assert.equal(result.evaluated, 10);
+  assert.equal(result.microRounds, 20);
+  assert.equal(result.microRoundsTarget, 20);
+  assert.equal(result.settings.microRoundsPerMinute, 20);
+  assert.equal(result.evaluated, 20);
   assert.ok(result.marketMakerOrdersPlaced >= 10, "BOT A should refresh liquidity each micro-round");
   assert.equal(fixture.savedBatches.size, 1, "all micro-rounds belong to one minute batch");
   assert.equal(fixture.savedBatches.get(result.batchId).evaluated_count, 10);
