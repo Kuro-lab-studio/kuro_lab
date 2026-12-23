@@ -306,6 +306,86 @@ function aggregateBuyQuantity(company,price,cash,settings={}){
   const affordable=Math.max(0,Math.floor(Math.min(budget,Math.max(0,cash))/(price*1.001)));
   return Math.max(0,Math.min(target,affordable));
 }
+
+export function buildAggregateMarketMakerOrders(
+  companies, state, portfolio, settings = {}, strategyMode = "balanced",
+  level = 50, maxSymbols = 30, timestamp = Date.now()
+) {
+  const cash = Math.max(0, Number(portfolio?.cash) || 0);
+  const holdings = portfolio?.hold && typeof portfolio.hold === "object" && !Array.isArray(portfolio.hold)
+    ? portfolio.hold : {};
+  const availableBudget = Math.max(1000, Number(settings.max_order_value_kco) || 625000) *
+    Math.max(1, Math.min(1000, Number(settings.activity_percent) || 100)) / 100;
+  let remainingCash = cash;
+  let symbolCount = 0;
+  const orders = [];
+  const safeMaxSymbols = Math.max(1, Math.min(30, Math.floor(Number(maxSymbols) || 30)));
+  const createdAtMs = Math.max(0, Number(timestamp) || Date.now());
+
+  for (const company of Array.isArray(companies) ? companies : []) {
+    if (symbolCount >= safeMaxSymbols) break;
+    const symbol = String(company?.s || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{2,8}$/.test(symbol) || !(Number(company?.sh) > 0)) continue;
+    const quote = resolveAggregateQuote(company, state);
+    if (!quote || !(quote.price > 0)) continue;
+
+    const mid = Number(quote.price);
+    const reference = Number(quote.open) > 0 ? Number(quote.open) : mid;
+    const move = Math.abs(mid / reference - 1);
+    const totalSpread = Math.min(0.05, Math.max(0.01, 0.01 + move * 0.15));
+    const halfSpread = totalSpread / 2;
+    let bidPrice = Math.floor(mid * (1 - halfSpread) * 100 + 1e-7) / 100;
+    let askPrice = Math.ceil(mid * (1 + halfSpread) * 100 - 1e-7) / 100;
+    bidPrice = Math.max(0.01, bidPrice);
+    askPrice = Math.max(bidPrice + 0.01, askPrice);
+    const holding = holdings[symbol] || { q: 0, a: 0 };
+    const signal = chooseAggregateSide(
+      { ...company, p: mid, o: reference }, state, holding, level, strategyMode
+    );
+    const baseQuantity = aggregateTargetQuantity(company, mid, settings);
+    if (!(baseQuantity > 0)) continue;
+
+    const bidBias = signal === "buy" ? 1.25 : signal === "sell" ? 0.75 : 1;
+    const askBias = signal === "sell" ? 1.25 : signal === "buy" ? 0.75 : 1;
+    const desiredBid = Math.max(0, Math.floor(baseQuantity * bidBias));
+    const bidBudget = Math.min(availableBudget, remainingCash);
+    const bidAffordable = Math.floor(bidBudget / (bidPrice * (1 + 0.001)));
+    const bidQuantity = Math.min(desiredBid, bidAffordable);
+
+    if (bidQuantity > 0) {
+      const reservedCash = bidQuantity * bidPrice * (1 + 0.001);
+      remainingCash = Math.max(0, remainingCash - reservedCash);
+      orders.push({
+        id: "market-maker-" + symbol + "-buy-" + createdAtMs,
+        sym: symbol,
+        side: "buy",
+        q: bidQuantity,
+        lp: bidPrice,
+        createdAtMs,
+        marketMaker: true
+      });
+    }
+
+    const held = Math.max(0, Math.floor(Number(holding?.q) || 0));
+    const desiredAsk = Math.max(0, Math.floor(baseQuantity * askBias));
+    const askBudgetQuantity = Math.floor(availableBudget / askPrice);
+    const askQuantity = Math.min(held, desiredAsk, askBudgetQuantity);
+    if (askQuantity > 0) {
+      orders.push({
+        id: "market-maker-" + symbol + "-sell-" + createdAtMs,
+        sym: symbol,
+        side: "sell",
+        q: askQuantity,
+        lp: askPrice,
+        createdAtMs,
+        marketMaker: true
+      });
+    }
+    symbolCount++;
+  }
+  return orders;
+}
+
 function botMinuteOfDay(timestamp){
   const local=new Date(Number(timestamp)+JST_OFFSET_MS);
   return local.getUTCHours()*60+local.getUTCMinutes();
