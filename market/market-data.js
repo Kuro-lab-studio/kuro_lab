@@ -2,7 +2,7 @@
   "use strict";
   const SNAPSHOT_PATH = "/api/kuro-market/public-snapshot";
   let cachedSnapshot = null, cachedAt = 0, inflight = null;
-  const CACHE_MS = 2000;
+  const CACHE_MS = 15000;
 
   async function load(force) {
     if (!force && cachedSnapshot && Date.now() - cachedAt < CACHE_MS) return cachedSnapshot;
