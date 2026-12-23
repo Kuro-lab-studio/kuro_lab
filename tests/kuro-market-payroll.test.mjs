@@ -26,6 +26,8 @@ test("employee and payroll storage is part of the canonical Market schema", () =
   }
   assert.match(schema, /UNIQUE\(employee_id,period_key\)/);
   assert.match(schema, /idx_market_company_payroll_user/);
+  assert.match(schema, /reason TEXT NOT NULL DEFAULT/);
+  assert.match(worker, /ALTER TABLE market_company_payroll_ledger ADD COLUMN reason TEXT NOT NULL DEFAULT/);
 });
 
 test("payroll posts company cash, employee KCO and an immutable ledger entry in one guarded batch", () => {
@@ -42,6 +44,8 @@ test("payroll posts company cash, employee KCO and an immutable ledger entry in 
   assert.match(source, /already_paid/);
   assert.match(source, /"manual:" \+ String\(nowMs\)/);
   assert.match(source, /already_paid_this_cycle/);
+  assert.match(source, /note: reason, reason/);
+  assert.match(source, /amount, reason, timestamp, timestamp/);
   assert.match(worker, /payrollExpenses/);
   assert.match(worker, /operating\.profit\+shopRevenue-payrollExpenses/);
 });
@@ -121,6 +125,10 @@ test("company management offers hiring, salary settings and payroll controls", (
   }
   assert.match(company, /async function loadCompanyWorkData/);
   assert.match(company, /async function refreshCompanyWorkData/);
+  assert.match(company, /ew_pay_reason_/);
+  assert.match(company, /ew_bulk_reason/);
+  assert.match(work, /理由の記載なし/);
+  assert.match(work, /支給理由/);
 });
 
 test("My Work page exposes offer acceptance, refusal, resignation and payroll history", () => {
@@ -162,6 +170,8 @@ test("company can issue repeatable extra salary without changing recurring payro
   assert.match(source, /guardedBatch\(db, \[sharedOperation, accountOperation, ledgerOperation\]\)/);
   assert.doesNotMatch(source, /UPDATE market_company_employees SET next_pay_at/);
   assert.match(company, /async function payExtraCompanyEmployee/);
+  assert.match(company, /通常給与の支給理由/);
+  assert.match(company, /一括給与の支給理由/);
   assert.match(company, /臨時給与を支給/);
 });
 
