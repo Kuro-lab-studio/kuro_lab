@@ -56,18 +56,35 @@ CREATE TABLE IF NOT EXISTS market_bot_settings (
  updated_at TEXT NOT NULL,
  updated_by TEXT
 );
+-- Legacy single-row shadow. The live capital is held only in the two portfolios below.
 CREATE TABLE IF NOT EXISTS market_bot_portfolio (
  id INTEGER PRIMARY KEY CHECK (id=1),
- cash REAL NOT NULL DEFAULT 125000000,
+ cash REAL NOT NULL DEFAULT 0,
  holdings_json TEXT NOT NULL DEFAULT '{}',
+ orders_json TEXT NOT NULL DEFAULT '[]',
  trade_count INTEGER NOT NULL DEFAULT 0,
  last_trade_at TEXT,
  version INTEGER NOT NULL DEFAULT 1,
  updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS market_bot_portfolios (
+ bot_id TEXT PRIMARY KEY,
+ bot_name TEXT NOT NULL,
+ role TEXT NOT NULL,
+ cash REAL NOT NULL DEFAULT 0,
+ holdings_json TEXT NOT NULL DEFAULT '{}',
+ orders_json TEXT NOT NULL DEFAULT '[]',
+ trade_count INTEGER NOT NULL DEFAULT 0,
+ last_trade_at TEXT,
+ version INTEGER NOT NULL DEFAULT 1,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_market_bot_portfolios_updated ON market_bot_portfolios(updated_at DESC);
 CREATE TABLE IF NOT EXISTS market_bot_trades (
  id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, symbol TEXT NOT NULL,
  side TEXT NOT NULL CHECK (side IN ('buy','sell')), quantity INTEGER NOT NULL,
- price REAL NOT NULL, notional REAL NOT NULL, fee REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+ price REAL NOT NULL, notional REAL NOT NULL, fee REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+ match_id TEXT NOT NULL DEFAULT '', counterparty_bot_id TEXT NOT NULL DEFAULT '',
+ trade_type TEXT NOT NULL DEFAULT 'bot_user'
 );
 CREATE INDEX IF NOT EXISTS idx_market_bot_trades_created ON market_bot_trades(created_at DESC);
