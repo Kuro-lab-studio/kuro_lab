@@ -239,7 +239,7 @@ test("market maker posts a cash-backed bid and does not invent an ask without he
  const asks=quotes.filter(order=>order.side==="sell");
  assert.equal(bids.length,1);
  assert.equal(asks.length,0);
- assert.ok(bids[0].lp<company.p);
+ assert.equal(bids[0].lp,company.p,"active Lv.1000 should quote at the live midpoint");
  assert.ok(bids[0].q*bids[0].lp*1.001<=10000+1e-7);
  assert.equal(bids[0].marketMaker,true);
 });
@@ -254,8 +254,8 @@ test("market maker adds an inventory-backed ask when the BOT owns shares",()=>{
  const ask=quotes.find(order=>order.side==="sell");
  assert.ok(bid);
  assert.ok(ask);
- assert.ok(ask.lp>company.p);
- assert.ok(bid.lp<ask.lp);
+ assert.equal(ask.lp,company.p,"active Lv.1000 ask should be immediately executable at the live midpoint");
+ assert.equal(bid.lp,ask.lp,"active Lv.1000 should keep a zero-spread two-sided quote");
  assert.ok(ask.q<=40);
  assert.equal(ask.sym,"KRTC");
 });
@@ -267,4 +267,24 @@ test("market maker skips unquoted companies without a verified primary quote and
   {activity_percent:100,max_order_value_kco:625000},"active",1000,10,1700000000000
  );
  assert.deepEqual(quotes,[]);
+});
+
+test("active market maker spread tightens with its configured level while other strategies keep a protective spread",()=>{
+ const company={s:"KRTC",p:100,o:100,sh:1000000};
+ const activeMid=buildAggregateMarketMakerOrders(
+  [company],state,{cash:10000,hold:{KRTC:{q:10,a:95}}},
+  {activity_percent:100,max_order_value_kco:625000},"active",500,10,1700000000000
+ );
+ const activeBid=activeMid.find(order=>order.side==="buy");
+ const activeAsk=activeMid.find(order=>order.side==="sell");
+ assert.ok(activeBid.lp<100);
+ assert.ok(activeAsk.lp>100);
+ assert.ok(activeAsk.lp-activeBid.lp<=1);
+
+ const balanced=buildAggregateMarketMakerOrders(
+  [company],state,{cash:10000,hold:{KRTC:{q:10,a:95}}},
+  {activity_percent:100,max_order_value_kco:625000},"balanced",1000,10,1700000000000
+ );
+ assert.ok(balanced.find(order=>order.side==="buy").lp<100);
+ assert.ok(balanced.find(order=>order.side==="sell").lp>100);
 });
