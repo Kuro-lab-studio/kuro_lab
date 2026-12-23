@@ -47,11 +47,13 @@
   },
   "durable_objects": {
     "bindings": [
-      { "name": "KURO_MARKET_REALTIME", "class_name": "KuroMarketRealtime" }
+      { "name": "KURO_MARKET_REALTIME", "class_name": "KuroMarketRealtime" },
+      { "name": "KURO_MARKET_BOT_RUNNER", "class_name": "KuroMarketBotRunner" }
     ]
   },
   "migrations": [
-    { "tag": "v1-kuro-market-realtime", "new_sqlite_classes": ["KuroMarketRealtime"] }
+    { "tag": "v1-kuro-market-realtime", "new_sqlite_classes": ["KuroMarketRealtime"] },
+    { "tag": "v2-kuro-market-bot-runner", "new_sqlite_classes": ["KuroMarketBotRunner"] }
   ],
   "d1_databases": [
 {
