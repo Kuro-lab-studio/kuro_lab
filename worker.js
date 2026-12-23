@@ -6798,9 +6798,19 @@ export default {
         // scheduled jobs so their D1/Turso calls cannot consume its invocation subrequest budget.
         let marketBots = { skipped: true, reason: "market_bot_not_started" };
         try {
+          // KURO_MARKET_BOT_RUNNER uses the fetch interface, not Durable Object RPC.
           const botRunnerNamespace = env?.KURO_MARKET_BOT_RUNNER;
           if (botRunnerNamespace && typeof botRunnerNamespace.getByName === "function") {
-            marketBots = await botRunnerNamespace.getByName("market-bots").start(scheduledAt);
+            const runner = botRunnerNamespace.getByName("market-bots");
+            const runnerResponse = await runner.fetch("https://kuro-market-bot-runner.internal/start", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ scheduledTime: scheduledAt })
+            });
+            if (!runnerResponse.ok) {
+              throw new Error("Market BOT runner start failed: HTTP " + runnerResponse.status);
+            }
+            marketBots = await runnerResponse.json();
           } else {
             // Keep older preview environments operational until the new DO binding is deployed.
             marketBots = await handleKuroMarketScheduledBots(env, { scheduledTime: scheduledAt });
