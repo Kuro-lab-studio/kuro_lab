@@ -474,10 +474,14 @@ export function buildAggregateMarketMakerOrders(
         ? 0.01 * (1 - levelSkill)
         : Math.min(0.05, Math.max(0.01, 0.01 + move * 0.15));
     const halfSpread = totalSpread / 2;
-    let bidPrice = Math.floor(mid * (1 - halfSpread) * 100 + 1e-7) / 100;
-    let askPrice = Math.ceil(mid * (1 + halfSpread) * 100 - 1e-7) / 100;
+    let bidPrice = totalSpread <= 1e-9
+      ? Math.max(0.01, Math.round(mid * 100) / 100)
+      : Math.floor(mid * (1 - halfSpread) * 100 + 1e-7) / 100;
+    let askPrice = totalSpread <= 1e-9
+      ? bidPrice
+      : Math.ceil(mid * (1 + halfSpread) * 100 - 1e-7) / 100;
     bidPrice = Math.max(0.01, bidPrice);
-    askPrice = Math.max(bidPrice + 0.01, askPrice);
+    if (totalSpread > 1e-9) askPrice = Math.max(bidPrice + 0.01, askPrice);
     const holding = holdings[symbol] || { q: 0, a: 0 };
     const signal = chooseAggregateSide(
       { ...company, p: mid, o: reference }, state, holding, level, strategyMode, activityPercent
