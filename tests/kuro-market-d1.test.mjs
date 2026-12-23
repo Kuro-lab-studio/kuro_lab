@@ -14,7 +14,7 @@ function tokenFor(userId = USER_ID) {
   const encode = value => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   return encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ sub: userId, session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", iat: Math.floor(Date.now() / 1000) }) + ".test-signature";
 }
-function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false } = {}) {
+function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], botPortfolio = null, state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false } = {}) {
   const accountProvided = Boolean(account);
   let accountExists = accountProvided;
   const createdAt = new Date().toISOString();
@@ -60,13 +60,16 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             return { total };
           }
           if (/FROM market_bot_portfolio/.test(sql)) {
-            const symbol = String(values[0] || "").match(/^\$\."([^"]+)"\.q$/)?.[1] || "";
-            const total = botAccounts.reduce((sum, row) => {
-              const holdings = JSON.parse(row?.holdings_json || "{}");
-              const quantity = Number(holdings?.[symbol]?.q || 0);
-              return sum + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
-            }, 0);
-            return { total };
+            if (/\b(?:SUM|MAX)\s*\(/i.test(sql)) {
+              const symbol = String(values[0] || "").match(/^\$\."([^"]+)"\.q$/)?.[1] || "";
+              const total = botAccounts.reduce((sum, row) => {
+                const holdings = JSON.parse(row?.holdings_json || "{}");
+                const quantity = Number(holdings?.[symbol]?.q || 0);
+                return sum + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
+              }, 0);
+              return { total };
+            }
+            return botPortfolio;
           }
           if (/FROM market_company_sessions/.test(sql)) {
             const valid = String(values[0] || "") === companySessionHash && String(values[1] || "") === "KRTC" &&
@@ -162,6 +165,21 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
               target.version = Number(target.version || 1) + 1;
             }
           }
+          if (/UPDATE market_bot_portfolio SET cash=.*orders_json/.test(sql) && botPortfolio) {
+            if (Number(botPortfolio.version || 1) === Number(values[7] || 1)) {
+              botPortfolio.cash = Number(values[0]);
+              botPortfolio.holdings_json = values[1];
+              botPortfolio.orders_json = values[2];
+              botPortfolio.trade_count = Number(botPortfolio.trade_count || 0) + Number(values[3] || 0);
+              if (Number(values[4] || 0) > 0) botPortfolio.last_trade_at = values[5];
+              botPortfolio.updated_at = values[6];
+              botPortfolio.version = Number(botPortfolio.version || 1) + 1;
+              const aggregate = botAccounts[0] || {};
+              aggregate.holdings_json = botPortfolio.holdings_json;
+              botAccounts[0] = aggregate;
+            }
+          }
+          if (/INSERT INTO market_bot_trades/.test(sql)) calls.push({ sql, values, method: "bot-trade" });
           if (/INSERT INTO market_news_runtime/.test(sql)) runtimeValue = values[1];
           if (/UPDATE market_shared_state SET state_json=/.test(sql)) {
             sharedRow.state_json = values[0];
