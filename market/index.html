@@ -280,7 +280,7 @@ nav{display:none}main{padding-bottom:70px}.bal{display:none}.mode{margin-left:au
 <main id="view"></main>
 <div class="mnav" id="mnav"></div>
 
-<script src="/market/chart-core.js?v=20261217-chart-archive3"></script>
+<script src="/market/chart-core.js?v=20261223-chart-integrity1"></script>
 <script src="/market/market-data.js?v=20261213-turso-public-read"></script>
 <script>
 /* ===== 市場表示の初期状態。共有設定・価格・ニュースはTurso公開スナップショットを読み取ります ===== */
@@ -493,7 +493,25 @@ const tradedCompanies=()=>S.cos.filter(c=>Number(c.p)>0&&Array.isArray(S.priceHi
 const avgP=()=>{const L=tradedCompanies();return L.length?L.reduce((t,c)=>t+Number(c.p),0)/L.length:null};
 const avgO=()=>{const L=tradedCompanies().filter(c=>Number(c.o)>0);return L.length?L.reduce((t,c)=>t+Number(c.o),0)/L.length:null};
 function series(){return []}
-function spark(){return '<span class="note">値動きデータなし</span>'}
+function spark(symbol,current,positive){
+ let values=[];
+ if(String(symbol||"").startsWith("KCO/")){
+  values=typeof fxCandles==="function"?fxCandles(String(symbol),"1か月").map(bar=>Number(bar.c)).filter(Number.isFinite):[];
+ }else{
+  const history=Array.isArray(S.priceHistory?.[symbol])?S.priceHistory[symbol]:[];
+  values=history.slice(-32).map(point=>Number(point?.[1])).filter(value=>value>0&&Number.isFinite(value));
+ }
+ if(values.length<2)return '<span class="note">値動きデータなし</span>';
+ const min=Math.min(...values),max=Math.max(...values),pad=(max-min)||Math.max(Math.abs(max)*.005,.01);
+ const low=min-pad*.08,high=max+pad*.08;
+ const coords=values.map((value,index)=>{
+  const x=index/(values.length-1)*96,y=22-((value-low)/(high-low))*18;
+  return x.toFixed(1)+','+y.toFixed(1);
+ }).join(' ');
+ const tone=positive?'var(--up)':'var(--down)';
+ return '<svg viewBox="0 0 96 26" width="96" height="26" role="img" aria-label="価格推移" style="display:block;max-width:96px">'+
+  '<polyline points="'+coords+'" fill="none" stroke="'+tone+'" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline></svg>';
+}
 /* ===== チャート足種：秒足〜月足。足は実際の約定データから生成 ===== */
 const ChartCore=window.KuroMarketChartCore;
 const GR={'1秒':{vis:90},'5秒':{vis:90},'15秒':{vis:90},'1分':{vis:90},'5分':{vis:90},'15分':{vis:90},'1時間':{vis:72},'4時間':{vis:72},'1日':{vis:78},'1週間':{vis:72},'1か月':{vis:60},'1年':{vis:52}};
@@ -504,14 +522,15 @@ const mergeLiveBars=(history,live)=>ChartCore.mergeLiveBars(history,live);
 function candles(sym,range,price,open){
  const interval=String(candleInterval(range));
  const stored=S.priceBars?.[sym]?.[interval];
- let bars=Array.isArray(stored)?stored.map(row=>({
-  t:Number(row?.[0]),o:Number(row?.[1]),h:Number(row?.[2]),l:Number(row?.[3]),c:Number(row?.[4]),v:Number(row?.[5])||0
- })).filter(bar=>bar.t>0&&bar.o>0&&bar.h>0&&bar.l>0&&bar.c>0):[];
- if(!bars.length){
-  const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
-  const samples=points.map(point=>({t:Number(point?.[0]),price:Number(point?.[1]),volume:Number(point?.[2])||0}));
-  bars=toOHLC(samples,range);
- }
+ const archived=Array.isArray(stored)?stored.map(row=>({
+  t:Number(row?.[0]),o:Number(row?.[1]),h:Number(row?.[2]),l:Number(row?.[3]),c:Number(row?.[4]),v:Math.max(0,Number(row?.[5])||0)
+ })).filter(bar=>bar.t>0&&bar.o>0&&bar.h>0&&bar.l>0&&bar.c>0&&
+  [bar.t,bar.o,bar.h,bar.l,bar.c].every(Number.isFinite)):[];
+ const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
+ const live=toOHLC(points.slice().sort((a,b)=>Number(a?.[0])-Number(b?.[0])).map(point=>({
+  t:Number(point?.[0]),price:Number(point?.[1]),volume:Math.max(0,Number(point?.[2])||0)
+ })),range);
+ const bars=mergeLiveBars(archived,live);
  return ChartCore.fillGaps(bars,range);
 }
 function idxData(r){
@@ -525,9 +544,9 @@ function idxData(r){
 }
 const marketDate=t=>new Date(Number(t)+9*60*60*1000);
 const tshort={
- '1秒':t=>{const d=marketDate(t);return pd(d.getUTCMinutes())+':'+pd(d.getUTCSeconds())},
- '5秒':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())},
- '15秒':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())},
+ '1秒':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())+':'+pd(d.getUTCSeconds())},
+ '5秒':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())+':'+pd(d.getUTCSeconds())},
+ '15秒':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())+':'+pd(d.getUTCSeconds())},
  '1分':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())},
  '5分':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())},
  '15分':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())},
@@ -536,8 +555,8 @@ const tshort={
  '1日':t=>{const d=marketDate(t);return pd(d.getUTCHours())+':00'},
  '1週間':t=>{const d=marketDate(t);return(d.getUTCMonth()+1)+'/'+d.getUTCDate()},
  '1か月':t=>{const d=marketDate(t);return(d.getUTCMonth()+1)+'/'+d.getUTCDate()},
- '1年':t=>{const d=marketDate(t);return String(d.getUTCFullYear()).slice(2)+'/'+(d.getUTCMonth()+1)}};
-function tfull(t,r){const d=marketDate(t),ymd=d.getUTCFullYear()+'/'+(d.getUTCMonth()+1)+'/'+d.getUTCDate();if(r==='1日')return ymd+' '+pd(d.getUTCHours())+':00';return(['1秒','5秒','15秒','1分','5分','15分','1時間','4時間'].includes(r))?ymd+' '+pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())+':'+pd(d.getUTCSeconds()):ymd}
+ '1年':t=>{const d=marketDate(t);return(d.getUTCMonth()+1)+'/'+d.getUTCDate()}};
+function tfull(t,r){const d=marketDate(t),ymd=d.getUTCFullYear()+'/'+(d.getUTCMonth()+1)+'/'+d.getUTCDate();if(r==='1日')return ymd+' '+pd(d.getUTCHours())+':00';if(['1週間','1か月','1年'].includes(r))return ymd;return ymd+' '+pd(d.getUTCHours())+':'+pd(d.getUTCMinutes())+':'+pd(d.getUTCSeconds())}
 /* ===== チャート描画：ドラッグで過去へ移動・ホイール/ボタンで拡大縮小・十字カーソル ===== */
 const CS={};
 function chart(id,data,o){
@@ -704,7 +723,7 @@ function pick(s){sel=s;marketScreen='detail';tab='market';delete CS.ch;$('sq').v
 addEventListener('click',e=>{if(!e.target.closest('.search'))$('sr').hidden=true});
 /* ===== 画面 ===== */
 const TABS=[['home','ホーム'],['market','市場'],['hold','保有資産'],['rank','ランキング'],['hist','履歴'],['exchange','ポイント交換']];
-let mode='stock',fsel='KCO/USD',fr='1秒',tab='home',sel='KRTC',rg='1秒',ixr='1秒',ctype='candle',buyType='market';
+let mode='stock',fsel='KCO/USD',fr='1か月',tab='home',sel='KRTC',rg='1秒',ixr='1秒',ctype='candle',buyType='market';
 function setTab(t){if(t==='market')marketScreen='overview';tab=t;render();scrollTo(0,0)}
 function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`;
  $('nav').innerHTML=T.map(b).join('');
@@ -714,10 +733,14 @@ function table(rows,empty){return rows||`<tr><td colspan="9" style="text-align:c
 function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${c.n}</span><span class="sec">${c.s} ・ ${c.sec}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,c.p>=c.o):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
 const mhead='<thead><tr><th>銘柄</th><th>現在値 (KCO)</th><th>前日比</th><th>騰落率</th><th>発行済株式数</th><th>市場購入可能株数</th><th>新規発行残数</th><th>時価総額</th><th>推移</th></tr></thead>';
 const tabsHtml=(cur,fn)=>`<span class="tabs">${Object.keys(GR).map(r=>`<button aria-pressed="${r===cur}" onclick="${fn}('${r}')">${r}</button>`).join('')}</span>`;
-const typeHtml=()=>`<span class="tabs"><button aria-pressed="${ctype==='candle'}" onclick="setType('candle')">ローソク足</button><button aria-pressed="${ctype==='line'}" onclick="setType('line')">ライン</button></span>`;
+const typeHtml=()=>'<span class="tabs"><button data-chart-type="candle" aria-pressed="'+(ctype==='candle')+'" onclick="setType(this.dataset.chartType)">ローソク足</button><button data-chart-type="line" aria-pressed="'+(ctype==='line')+'" onclick="setType(this.dataset.chartType)">ライン</button></span>';
 function setType(t){ctype=t;if(tab==='market')render();else render()}
-function chartTools(id){return`<div class="tools"><span>${typeHtml()}</span><span><span class="dot" style="background:#e0a21c"></span>MA5<span class="dot" style="background:#8a63d2"></span>MA25</span>
- <span class="tabs"><button class="mini" onclick="zoom('${id}',.8)" aria-label="拡大">＋</button><button class="mini" onclick="zoom('${id}',1.25)" aria-label="縮小">－</button><button class="mini" onclick="latest('${id}')">最新へ</button></span></div>`}
+function chartTools(id,options={}){
+ const typeControl=options.lineOnly?'':typeHtml();
+ const indicators=options.lineOnly||ctype==='line'?'':'<span><span class="dot" style="background:#e0a21c"></span>MA5<span class="dot" style="background:#8a63d2"></span>MA25</span>';
+ return '<div class="tools"><span>'+typeControl+'</span>'+indicators+
+  '<span class="tabs"><button class="mini" data-chart-id="'+id+'" onclick="zoom(this.dataset.chartId,.8)" aria-label="拡大">＋</button><button class="mini" data-chart-id="'+id+'" onclick="zoom(this.dataset.chartId,1.25)" aria-label="縮小">－</button><button class="mini" data-chart-id="'+id+'" onclick="latest(this.dataset.chartId)">最新へ</button></span></div>';
+}
 const hintTxt='<div class="hint">ドラッグで過去へ移動 ／ ホイールまたは＋－で拡大・縮小 ／ カーソルで四本値を表示</div>';
 function marketClockHtml(){return '<div class="market-clock" aria-label="日本時間の現在時刻"><div class="market-clock-main"><span class="market-clock-label">現在時刻 JST</span><strong class="market-clock-time" data-market-clock-time>--:--:--</strong><span class="market-clock-date" data-market-clock-date>----</span></div><span class="market-clock-status" data-market-clock-status>同期中</span></div>'}
 function homeKpi(){const v=pv(),d=v-pvOpen(),tot=v+S.cash+fxv(),ap=avgP(),ao=avgO(),ac=ap!==null&&ao!==null?(ap/ao-1)*100:null;
@@ -1204,8 +1227,8 @@ const fxHead=x=>{const d=x.v-x.o,p=(x.v/x.o-1)*100;return`<div class="num" style
 const fxQuote=x=>{const c=ccy(x.k);return`<div class="est" style="margin:0"><span>${c}を買う（KCOを売る）</span><span class="num up" style="font-size:18px">${f(bidA(x),fd(x))}</span></div>
  <div class="est"><span>${c}を売る（KCOを買う）</span><span class="num down" style="font-size:18px">${f(askA(x),fd(x))}</span></div>
  <div class="est"><span>スプレッド</span><span class="num">${f(SPR*100,2)}%</span></div>`};
-function fxStats(x){const c=ccy(x.k),d=fd(x),w=fxCandles(x.k,'1か月').slice(-260),hi=w.length?f(Math.max(...w.map(k=>k.h)),d):'-',lo=w.length?f(Math.min(...w.map(k=>k.l)),d):'-';
- const it=[['前日終値',f(x.o,d)],['直近1年の高値',hi],['直近1年の安値',lo],['連動先',`1 KCO = ${f(S.peg.n,4)} ${S.peg.c}`],['1 KCO',f(x.v,d)+' '+c],['1 '+c,f(1/x.v,5)+' KCO'],['スプレッド',f(SPR*100,2)+' %'],['レート日付',RT.date||S.fxSourceDate||'-']];
+function fxStats(x){const c=ccy(x.k),d=fd(x),w=fxCandles(x.k,'1年'),hi=w.length?f(Math.max(...w.map(k=>k.h)),d):'-',lo=w.length?f(Math.min(...w.map(k=>k.l)),d):'-';
+ const it=[['前日終値',f(x.o,d)],['直近1年の基準レート最高値',hi],['直近1年の基準レート最低値',lo],['連動先',`1 KCO = ${f(S.peg.n,4)} ${S.peg.c}`],['1 KCO',f(x.v,d)+' '+c],['1 '+c,f(1/x.v,5)+' KCO'],['スプレッド',f(SPR*100,2)+' %'],['レート日付',RT.date||S.fxSourceDate||'-']];
  return it.map(([a,b])=>`<div><small>${a}</small><span class="num">${b}</span></div>`).join('')}
 const fxHold=x=>{const c=ccy(x.k),w=S.wal[c];return`<span>保有 ${c}</span><span class="num">${w?f(w.q)+' ／ 平均 '+f(w.q/w.c,fd(x)):'なし'}</span>`};
 const fxhead='<thead><tr><th>通貨ペア</th><th>外貨を買う</th><th>外貨を売る</th><th>前日比</th><th>推移</th></tr></thead>';
@@ -1219,7 +1242,7 @@ fxmkt(){const v=fxv(),cs=fxcost(),pl=v-cs;
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>為替レート<span class="pill">実レート</span></h2><div class="scroll"><table>${fxhead}<tbody>${fxRows()}</tbody></table></div><p class="note">${fxStatus()}　1 KCO あたりの外貨レートです。実際の法定通貨とは交換できません。</p></div>
  <div class="card news"><h2>為替ニュース</h2><ul>${fxNews.map(n=>`<li><time>${n[0]}</time>${n[1]}</li>`).join('')||'<li>確認できる為替ニュースはありません。</li>'}</ul></div></div>`},
 fxtrade(){const x=fxx(),c=ccy(x.k);
- return`<div class="grid g2"><div class="card"><h2><span>${x.k}<span class="tag">${CN[c]||''}</span></span><span class="tabs"><button aria-pressed="${fr==='1か月'}" onclick="setFr('1か月')">日足</button><button aria-pressed="${fr==='1秒'}" onclick="setFr('1秒')">1秒足</button><button aria-pressed="${fr==='1年'}" onclick="setFr('1年')">週足</button></span></h2><div class="body"><div id="fp">${fxHead(x)}</div>${marketClockHtml()}${chartTools('fc')}<canvas id="fc"></canvas>${hintTxt}<div class="hint">${fxStatus()}（ECBの日次基準値のため、日中の動きはありません）</div></div></div>
+ return`<div class="grid g2"><div class="card"><h2><span>${x.k}<span class="tag">${CN[c]||''}</span></span><span class="tabs"><button aria-pressed="${fr==='1か月'}" onclick="setFr('1か月')">日足</button><button aria-pressed="${fr==='1年'}" onclick="setFr('1年')">週足</button></span></h2><div class="body"><div id="fp">${fxHead(x)}</div>${marketClockHtml()}${chartTools('fc',{lineOnly:true})}<canvas id="fc"></canvas>${hintTxt}<div class="hint">${fxStatus()}（ECBの公表日次基準レートです。日中の高値・安値ではありません）</div></div></div>
  <div class="grid" style="align-content:start"><div class="card order"><h2>注文（成行）</h2><div class="body"><div class="est" id="fh" style="margin:0">${fxHold(x)}</div>
  <label for="f_u">数量（${c}）</label><input id="f_u" type="number" min="0.01" step="any" value="${c==='JPY'?10000:c==='KRW'?100000:100}" oninput="fest()">
  <div class="est"><span>買う／売る の概算（KCO）</span><span class="num" id="f_est"></span></div>
@@ -1246,7 +1269,7 @@ async function fgo(side){
  el.style.color='var(--sub)';el.textContent=side==='buy'?'買い注文が約定しました。':'売り注文が約定しました。';
  refresh();
 }
-function drawFx(){const x=fxx();chart('fc',fxCandles(x.k,fr),{h:380,vis:GR[fr].vis,type:ctype,r:fr,d:fd(x)});fest()}
+function drawFx(){const x=fxx();chart('fc',fxCandles(x.k,fr),{h:380,vis:fr==='1年'?52:30,type:'line',r:fr,d:fd(x)});fest()}
 function fxUpd(){const x=fxx();$('fp').innerHTML=fxHead(x);$('fq').innerHTML=fxQuote(x);$('fs').innerHTML=fxStats(x);$('fh').innerHTML=fxHold(x);$('fl').innerHTML=fxRows();drawFx()}
 /* ===== 為替API：Frankfurter（ECBの日次基準レート・キー不要・CORS対応） =====
    KCOは S.peg（連動先通貨 c と比率 n）に連動：KCO/X = n × (X/c)。 */
@@ -1285,11 +1308,24 @@ async function fxLoad(){
  })();
  try{return await fxHistoryLoadPromise}finally{fxHistoryLoadPromise=null}
 }
-function fxCandles(k,r){if(r==='1秒')return (realtime.fx[k]||[]).map(bar=>({...bar}));const c=ccy(k),P=S.peg,H=RT.H;if(H.length<3)return[];
- const val=h=>P.n*h.R[c]/h.R[P.c];
- let d=H.map((h,i)=>{const cl=val(h),o=i?val(H[i-1]):cl;return{t:Date.parse(h.d),o,c:cl,h:Math.max(o,cl),l:Math.min(o,cl),v:0}});
- if(r==='1年'){const w=[];for(let e=d.length;e>0;e-=5){const g=d.slice(Math.max(0,e-5),e);w.unshift({t:g[g.length-1].t,o:g[0].o,c:g[g.length-1].c,h:Math.max(...g.map(x=>x.h)),l:Math.min(...g.map(x=>x.l)),v:0})}d=w}
- return d}
+function fxCandles(k,r){
+ const currency=ccy(k),peg=S.peg,history=Array.isArray(RT.H)?RT.H:[];
+ if(history.length<3||!peg||!(Number(peg.n)>0))return[];
+ const value=row=>{
+  const numerator=Number(row?.R?.[currency]),denominator=Number(row?.R?.[peg.c]);
+  return numerator>0&&denominator>0?Number(peg.n)*numerator/denominator:null;
+ };
+ const daily=history.map((row,index)=>{
+  const close=value(row),previous=index?value(history[index-1]):close;
+  const timestamp=Date.parse(String(row?.d||'')+'T00:00:00Z');
+  if(!(close>0&&previous>0&&Number.isFinite(timestamp)))return null;
+  return {t:timestamp,o:previous,h:Math.max(previous,close),l:Math.min(previous,close),c:close,v:0};
+ }).filter(Boolean).sort((a,b)=>a.t-b.t);
+ const days=r==='1年'?365:30,cutoff=Date.now()-days*86400000;
+ const selected=daily.filter(bar=>bar.t>=cutoff);
+ if(r==='1年')return ChartCore.aggregateBars(selected,'1年');
+ return selected;
+}
 /* ===== KURO MARKET live feed: 1-second candles from the canonical D1 market state ===== */
 const realtime={socket:null,connected:false,retry:1000,retryTimer:null,fx:{},lastFx:{},lastSecond:0};
 let marketServerTimeOffset=0,marketServerTimeSynced=false;
