@@ -353,12 +353,23 @@ export function buildAggregateMarketMakerOrders(
     const mid = Number(quote.price);
     const reference = Number(quote.open) > 0 ? Number(quote.open) : mid;
     const move = Math.abs(mid / reference - 1);
-    const totalSpread = Math.min(0.05, Math.max(0.01, 0.01 + move * 0.15));
+    const safeLevel = Math.max(1, Math.min(1000, Math.floor(Number(level) || 50)));
+    const levelSkill = (safeLevel - 1) / 999;
+    // Active Lv.1000 is a true zero-spread liquidity mode: both sides quote
+    // the current cent-rounded market price so ordinary limit orders can cross.
+    // This is still backed by the consolidated BOT's real cash and holdings.
+    const totalSpread = strategyMode === "active"
+      ? 0.01 * (1 - levelSkill)
+      : Math.min(0.05, Math.max(0.01, 0.01 + move * 0.15));
     const halfSpread = totalSpread / 2;
-    let bidPrice = Math.floor(mid * (1 - halfSpread) * 100 + 1e-7) / 100;
-    let askPrice = Math.ceil(mid * (1 + halfSpread) * 100 - 1e-7) / 100;
+    let bidPrice = totalSpread <= 1e-9
+      ? Math.max(0.01, Math.round(mid * 100) / 100)
+      : Math.floor(mid * (1 - halfSpread) * 100 + 1e-7) / 100;
+    let askPrice = totalSpread <= 1e-9
+      ? bidPrice
+      : Math.ceil(mid * (1 + halfSpread) * 100 - 1e-7) / 100;
     bidPrice = Math.max(0.01, bidPrice);
-    askPrice = Math.max(bidPrice + 0.01, askPrice);
+    if (totalSpread > 1e-9) askPrice = Math.max(bidPrice + 0.01, askPrice);
     const holding = holdings[symbol] || { q: 0, a: 0 };
     const signal = chooseAggregateSide(
       { ...company, p: mid, o: reference }, state, holding, level, strategyMode
@@ -667,7 +678,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     if(timingMode==="scheduled"&&localMinute%intervalMinutes!==0){
       return{skipped:true,reason:"not_scheduled_minute",batchId};
     }
-    if(timingMode==="random"&&lastRunAt>0){
+    if(timingMode==="random"&&lastRunAt>0&&!(strategyMode==="active"&&level>=1000)){
       const randomDelay=(hashSeed("market-bot-jitter:"+String(lastRunAt))/0xFFFFFFFF)*configuredIntervalSeconds;
       if(elapsedSeconds<effectiveIntervalSeconds+randomDelay){
         return{skipped:true,reason:"randomized_wait",batchId};
