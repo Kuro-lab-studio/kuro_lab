@@ -182,6 +182,8 @@ async function marketBotPortfolioWithOpenOrders(db) {
       "FROM market_bot_portfolio WHERE id=1 LIMIT 1"
     ).first();
     if (!row) return null;
+    const openOrders = parseJson(row.orders_json, []);
+    if (!Array.isArray(openOrders) || !openOrders.length) return null;
     return {
       user_id: MARKET_BOT_PARTICIPANT_ID,
       cash: Number(row.cash) || 0,
@@ -920,13 +922,19 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     throw Object.assign(new Error("初値が未成立のため成行注文は利用できません。指値注文を利用してください。"), { status: 409 });
   }
   const rows = await marketAccountAll(db);
+  const botRow = await marketBotPortfolioWithOpenOrders(db);
+  const participantRows = [...rows, ...(botRow ? [botRow] : [])];
   const participants = new Map();
   const orders = [];
-  for (const row of rows) {
+  for (const row of participantRows) {
     const id = String(row.user_id || "");
     if (!id || id === String(userId)) continue;
     const account = accountFromRow(row);
-    const participant = { row, account, modified: false };
+    const participant = {
+      row, account, modified: false,
+      isBot: row.is_market_bot === true,
+      botTrades: []
+    };
     for (let index = 0; index < account.ord.length; index++) {
       const order = account.ord[index];
       if (order?.sym !== symbol || order?.side !== (side === "buy" ? "sell" : "buy") ||
@@ -1029,6 +1037,13 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     filledQuantity += fillQuantity;
     totalValue += price * fillQuantity;
     recordStockExecution(state, symbol, fillQuantity, price);
+    if (entry.participant.isBot) {
+      entry.participant.botTrades.push({
+        symbol, side: side === "buy" ? "sell" : "buy",
+        quantity: fillQuantity, price,
+        notional: price * fillQuantity, fee: price * fillQuantity * MARKET_FEE
+      });
+    }
   }
 
   if (!(filledQuantity > 0)) {
@@ -1039,12 +1054,18 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
   for (const participant of participants.values()) {
     if (!participant.modified) continue;
     participant.account.ord = participant.account.ord.filter(order => Math.floor(Number(order?.q)) > 0);
-    const nextRow = marketAccountRowFromModel(
-      participant.row, participant.row.user_id, participant.account, now
-    );
-    counterpartyUpdates.push(await marketAccountPrepareUpdate(
-      db, nextRow, Number(participant.row.version)
-    ));
+    if (participant.isBot) {
+      counterpartyUpdates.push(...marketBotPortfolioPrepareUpdate(
+        db, participant.account, Number(participant.row.version), participant.botTrades, now
+      ));
+    } else {
+      const nextRow = marketAccountRowFromModel(
+        participant.row, participant.row.user_id, participant.account, now
+      );
+      counterpartyUpdates.push(await marketAccountPrepareUpdate(
+        db, nextRow, Number(participant.row.version)
+      ));
+    }
   }
   return {
     requestedQuantity, filledQuantity, remainingQuantity: remaining,
