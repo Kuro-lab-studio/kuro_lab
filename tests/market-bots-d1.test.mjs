@@ -115,6 +115,11 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           runtime.version++;
           return { meta: { changes: 1 } };
         }
+        if (/UPDATE market_bot_batches SET evaluated_count/.test(sql)) {
+          const row=savedBatches.get(values[1]);
+          if(row)row.evaluated_count=Number(values[0]);
+          return {meta:{changes:1}};
+        }
         if (/UPDATE market_bot_batches SET trade_count/.test(sql)) {
           const row=savedBatches.get(values[3]);
           if(row){row.trade_count=values[0];row.volume=values[1];row.notional=values[2];}
@@ -237,6 +242,30 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   assert.equal(nextMinute.skipped, undefined);
   assert.equal(nextMinute.settings.effectiveIntervalSeconds, 60);
  });
+
+test("active 1000% mode runs ten fresh market and matching rounds within one minute", async () => {
+  const fixture = makeAggregateDb({
+    settings: {
+      activity_percent: 1000,
+      strategy_mode: "active",
+      strategy_levels_json: JSON.stringify({
+        active: 1000, balanced: 50, trend: 50, volatility: 50, defensive: 50, news: 50
+      })
+    }
+  });
+  const result = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db },
+    { scheduledTime: fixture.now, microRoundDelayMs: 0 }
+  );
+  assert.equal(result.microRounds, 10);
+  assert.equal(result.microRoundsTarget, 10);
+  assert.equal(result.settings.microRoundsPerMinute, 10);
+  assert.equal(result.evaluated, 10);
+  assert.ok(result.marketMakerOrdersPlaced >= 10, "BOT A should refresh liquidity each micro-round");
+  assert.equal(fixture.savedBatches.size, 1, "all micro-rounds belong to one minute batch");
+  assert.equal(fixture.savedBatches.get(result.batchId).evaluated_count, 10);
+  assert.equal(result.inventorySeedTrades, 1, "opening inventory is seeded only once per minute");
+});
 
 test("unauthorized BOT API requests do not initialize market BOT storage", async () => {
   const fixture = makeAggregateDb();
