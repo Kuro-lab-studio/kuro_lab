@@ -1265,11 +1265,11 @@ async function executePendingOrders(db, sharedRow) {
 }
 async function matchAggregateBotOrders(db, state, botAccount, desiredOrders, timestamp = Date.now()) {
   const planned = (Array.isArray(desiredOrders) ? desiredOrders : []).map((item, index) => ({
-    key: String(item?.key || String(item?.symbol || "") + "|" + String(item?.side || "") + "|" + index),
-    symbol: String(item?.symbol || "").trim().toUpperCase(),
+    key: String(item?.key || item?.id || String(item?.symbol || item?.sym || "") + "|" + String(item?.side || "") + "|" + index),
+    symbol: String(item?.symbol || item?.sym || "").trim().toUpperCase(),
     side: String(item?.side || "").trim().toLowerCase(),
-    remaining: Math.max(0, Math.floor(Number(item?.quantity) || 0)),
-    limitPrice: Number(item?.limitPrice)
+    remaining: Math.max(0, Math.floor(Number(item?.quantity ?? item?.q) || 0)),
+    limitPrice: Number(item?.limitPrice ?? item?.lp)
   })).filter(item =>
     item.symbol && ["buy", "sell"].includes(item.side) &&
     item.remaining > 0 && Number.isFinite(item.limitPrice) && item.limitPrice > 0
