@@ -397,6 +397,7 @@ function defaultMarketState() {
     peg: { c: "USD", n: 1 },
     corp: {},
     fxUpdatedAt: 0,
+    fxSourceDate: null,
     legacyOrderCleanupVersion: 0,
     priceHistory: {},
     priceBars: {}
@@ -495,6 +496,7 @@ function normalizeMarketState(value) {
     peg: { c: pegCurrency, n: Number.isFinite(pegNumber) && pegNumber > 0 && pegNumber < 1e9 ? pegNumber : 1 },
     corp: source.corp && typeof source.corp === "object" && !Array.isArray(source.corp) ? Object.fromEntries(Object.entries(source.corp).filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))) : {},
     fxUpdatedAt: Number(source.fxUpdatedAt) || 0,
+    fxSourceDate: /^\\d{4}-\\d{2}-\\d{2}$/.test(String(source.fxSourceDate || "")) ? String(source.fxSourceDate) : null,
     orderPolicyVersion: Math.max(0, Math.floor(Number(source.orderPolicyVersion) || 0)),
     legacyOrderCleanupVersion: Math.max(0, Math.floor(Number(source.legacyOrderCleanupVersion) || 0)),
     chartEpoch: Math.max(0, Number(source.chartEpoch) || 0),
@@ -2007,6 +2009,7 @@ export function buildKuroMarketPublicSnapshotFromRow(row, shareInventory = {}, o
   const publicState = {
     cos: state.cos, fx: state.fx, news: state.news, notice: state.notice,
     halt: state.halt, peg: state.peg, corp: state.corp, fxUpdatedAt: state.fxUpdatedAt,
+    fxSourceDate: state.fxSourceDate,
     chartEpoch: state.chartEpoch, priceHistory: state.priceHistory, priceBars: state.priceBars, newsArticles: articles
   };
   const quotedCompanies = state.cos.filter(item => Number(item.p) > 0 && Number(item.o) > 0);
@@ -6282,7 +6285,16 @@ export async function handleKuroMarketRequest(request, env) {
         const buyRate = pair.v * (1 - FX_SPREAD / 2);
         const sellRate = pair.v * (1 + FX_SPREAD / 2);
         const now = new Date().toLocaleString("ja-JP");
-        const wallet = account.wal[currency] || { q: 0, c: 0 };
+        account.wal = account.wal && typeof account.wal === "object" && !Array.isArray(account.wal) ? account.wal : {};
+        const storedWallet = account.wal[currency] && typeof account.wal[currency] === "object" && !Array.isArray(account.wal[currency])
+          ? account.wal[currency] : {};
+        const walletQuantity = Number(storedWallet.q ?? 0);
+        const walletCost = Number(storedWallet.c ?? 0);
+        if (!Number.isFinite(walletQuantity) || walletQuantity < 0 ||
+            !Number.isFinite(walletCost) || walletCost < 0) {
+          throw Object.assign(new Error("保有通貨の記録に問題があります。取引を中止しました。"), { status: 409 });
+        }
+        const wallet = { q: walletQuantity, c: walletCost };
         let kcoAmount, rate, profit = null;
         if (side === "buy") {
           rate = buyRate;
