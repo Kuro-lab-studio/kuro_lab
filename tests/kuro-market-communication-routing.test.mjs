@@ -55,5 +55,5 @@ test("market order-book reads use the shared cache and hidden tabs stop nonessen
   assert.match(marketMain, /document\.visibilityState!=='visible'\|\|tab!=='home'/);
   assert.match(marketMain, /socket\.close\(1000,'page hidden'\)/);
   assert.match(marketMain, /setInterval\(refreshMarketOrderBook,30000\)/);
-  assert.match(marketMain, /setInterval\(loadMarketNews,300000\)/);
+  assert.match(marketMain, /setInterval\(loadMarketNews,600000\)/);
 });
