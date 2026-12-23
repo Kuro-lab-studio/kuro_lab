@@ -6868,6 +6868,7 @@ export default {
             const telemetryRetention = await cleanupExpiredAdminTelemetry(env);
             let tradeArchive = { skipped: true };
             try {
+              // KURO_MARKET_TRADE_ARCHIVE_V1: archive aged individual ledgers while preserving daily totals.
               tradeArchive = await runKuroMarketTradeArchiveMaintenance(env);
             } catch (archiveError) {
               tradeArchive = { error: String(archiveError?.message || archiveError).slice(0, 180) };
