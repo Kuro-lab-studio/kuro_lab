@@ -122,6 +122,36 @@ export async function ensureMarketTradeAggregationSchema(db) {
       )`,
       `INSERT OR IGNORE INTO ${STATE}(id,user_backfill_cursor,user_backfill_complete,updated_at)
         VALUES(1,'',0,CURRENT_TIMESTAMP)`,
+      `CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade_insert
+        AFTER INSERT ON market_user_accounts
+        WHEN json_valid(NEW.history_json)
+          AND json_type(NEW.history_json,'$[0]')='object'
+          AND json_extract(NEW.history_json,'$[0].eventId') IS NOT NULL
+        BEGIN
+          INSERT OR IGNORE INTO ${USER_LEDGER}(
+            event_id,user_id,trade_date,symbol,company_name,side,quantity,price,notional,fee,
+            trade_type,traded_at,metadata_json
+          )
+          SELECT
+            CAST(json_extract(NEW.history_json,'$[0].eventId') AS TEXT),NEW.user_id,
+            CAST(json_extract(NEW.history_json,'$[0].tradeDate') AS TEXT),
+            UPPER(CAST(json_extract(NEW.history_json,'$[0].sym') AS TEXT)),
+            COALESCE(CAST(json_extract(NEW.history_json,'$[0].n') AS TEXT),''),
+            CAST(json_extract(NEW.history_json,'$[0].side') AS TEXT),
+            CAST(json_extract(NEW.history_json,'$[0].q') AS REAL),
+            CAST(json_extract(NEW.history_json,'$[0].p') AS REAL),
+            CAST(json_extract(NEW.history_json,'$[0].q') AS REAL) *
+              CAST(json_extract(NEW.history_json,'$[0].p') AS REAL),
+            COALESCE(CAST(json_extract(NEW.history_json,'$[0].fee') AS REAL),0),
+            COALESCE(CAST(json_extract(NEW.history_json,'$[0].tradeType') AS TEXT),'secondary'),
+            CAST(json_extract(NEW.history_json,'$[0].at') AS TEXT),
+            COALESCE(json_extract(NEW.history_json,'$[0]'),'{}')
+          WHERE json_extract(NEW.history_json,'$[0].tradeDate') IS NOT NULL
+            AND json_extract(NEW.history_json,'$[0].sym') IS NOT NULL
+            AND json_extract(NEW.history_json,'$[0].side') IN ('buy','sell')
+            AND CAST(json_extract(NEW.history_json,'$[0].q') AS REAL)>0
+            AND CAST(json_extract(NEW.history_json,'$[0].p') AS REAL)>0;
+        END`,
       `CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade
         AFTER UPDATE OF history_json ON market_user_accounts
         WHEN json_valid(NEW.history_json)
@@ -156,7 +186,13 @@ export async function ensureMarketTradeAggregationSchema(db) {
             AND CAST(json_extract(NEW.history_json,'$[0].p') AS REAL)>0;
         END`
     ];
-    for (const sql of statements) await db.prepare(sql).run();
+    if (typeof db.batch === "function") {
+      // Run DDL in a single database request instead of a dozen cold-start
+      // subrequests for every fresh Worker isolate.
+      await db.batch(statements.map(sql => db.prepare(sql)));
+    } else {
+      for (const sql of statements) await db.prepare(sql).run();
+    }
   })();
 
   schemaReady.set(db, setup);
