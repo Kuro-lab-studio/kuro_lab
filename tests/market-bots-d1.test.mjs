@@ -70,7 +70,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
         }
         if (/FROM market_bot_portfolio WHERE id=1/.test(sql)) return portfolio;
         if (/FROM market_bot_runtime/.test(sql)) return runtime;
-        if (/MAX\\(rowid\\).*FROM market_bot_trades/i.test(sql)) {
+        if (sql.includes("MAX(rowid)") && sql.includes("FROM market_bot_trades")) {
           calls.tradeCursorReads++;
           return { cursor: trades.reduce((max,row)=>Math.max(max,Number(row.rowid)||0),0) };
         }
@@ -94,7 +94,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           return { results: portfolios.map(row=>({...row,user_id:row.bot_id})) };
         }
         if (/FROM market_bot_trades/.test(sql)) {
-          const cursorQuery=/WHERE rowid>\\?/i.test(sql);
+          const cursorQuery=sql.includes("WHERE rowid>?");
           const selected=cursorQuery
             ?trades.filter(row=>(Number(row.rowid)||0)>Number(values[0]||0)).sort((a,b)=>(Number(a.rowid)||0)-(Number(b.rowid)||0))
             :trades.slice().reverse();
