@@ -749,7 +749,7 @@ function marketClockHtml(){return '<div class="market-clock" aria-label="日本�
 function homeKpi(){const v=pv(),d=v-pvOpen(),tot=v+S.cash+fxv(),ap=avgP(),ao=avgO(),ac=ap!==null&&ao!==null?(ap/ao-1)*100:null;
  return`<div class="card kpi body"><small>総資産</small><div class="big num">${f(tot)}<span class="unit">KCO</span></div><small>現金 ${f(S.cash,0)} ／ 株式 ${f(v,0)} ／ 通貨 ${f(fxv(),0)}</small></div>
  <div class="card kpi body"><small>本日の損益（保有株式）</small><div class="big num ${cls(d)}">${sg(d)}<span class="unit">KCO</span></div><span class="${cls(d)} num">${v?sg(d/(v-d||1)*100)+'%':'—'}</span></div>
- <div class="card kpi body"><small>KURO平均株価</small><div class="big num">${f(ap)}<span class="unit">KCO</span></div><small>${ap===null?'実際の株式約定データはまだありません':`対象：実際に約定した銘柄 ／ 前日比 ${sg(ap-ao)}（${sg(ac)}%）`}</small></div>`}
+ <div class="card kpi body"><small>KURO平均株価</small><div class="big num ${cls(ac)}">${f(ap)}<span class="unit">KCO</span></div><small>${ap===null?'実際の株式約定データはまだありません':`対象：実際に約定した銘柄 ／ 前日比 ${sg(ap-ao)}（${sg(ac)}%）`}</small></div>`}
 function homeMov(){const all=tradedCompanies(),L=[...all].filter(c=>pct(c)!==null).sort((a,b)=>pct(a)-pct(b)),u=L.filter(c=>pct(c)>0).length,dn=L.filter(c=>pct(c)<0).length;
  if(!L.length)return'<div class="note">実際の株式約定がある銘柄はまだありません。</div>';
  const row=c=>`<div class="mv" onclick="pick('${c.s}')"><span>${c.n}</span><span class="num ${cls(pct(c))}">${f(c.p)}　${sg(pct(c))}%</span></div>`;
@@ -935,7 +935,7 @@ function marketOverviewSummary(){
  return `<div class="market-overview-kpis">
   <div class="market-overview-kpi"><small>上場企業数</small><strong>${f(companies.length,0)}<span>社</span></strong><em>市場に登録されている銘柄</em></div>
   <div class="market-overview-kpi"><small>時価総額合計</small><strong>${capCompanies.length?f(totalCap,0):'—'}<span>${capCompanies.length?'KCO':'未算出'}</span></strong><em>株価と発行済株式数の両方がある企業</em></div>
-  <div class="market-overview-kpi"><small>KURO平均株価</small><strong>${average===null?'—':f(average)}<span>KCO</span></strong><em class="${cls(averageChange)}">${averageChange===null?'実際の約定データ待ち':arw(averageChange)+' '+sg(averageChange)+'%'}</em></div>
+  <div class="market-overview-kpi"><small>KURO平均株価</small><strong class="${cls(averageChange)}">${average===null?'—':f(average)}<span>KCO</span></strong><em class="${cls(averageChange)}">${averageChange===null?'実際の約定データ待ち':arw(averageChange)+' '+sg(averageChange)+'%'}</em></div>
   <div class="market-overview-kpi"><small>値上がり ／ 値下がり</small><strong><b class="up">${rising}</b><span>社</span> ／ <b class="down">${falling}</b><span>社</span></strong><em>株価が成立している銘柄を集計</em></div>
  </div>`;
 }
