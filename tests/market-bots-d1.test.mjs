@@ -8,6 +8,7 @@ import {
   handleKuroMarketScheduledBots,
   splitAggregateTraderOrders
 } from "../market-bots-d1.js";
+import { KuroMarketBotRunner } from "../market-bot-runner.js";
 
 const workerConfig = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 
@@ -124,7 +125,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           runtime.version++;
           return { meta: { changes: 1 } };
         }
-        if (/UPDATE market_bot_batches SET evaluated_count=evaluated_count\\+/.test(sql)) {
+        if (/UPDATE market_bot_batches SET evaluated_count=evaluated_count\+/.test(sql)) {
           const row=savedBatches.get(values[4]);
           if(row){
             row.evaluated_count=Number(row.evaluated_count||0)+Number(values[0]||0);
@@ -366,7 +367,7 @@ test("maximum activity tops up an existing maker position from backed secondary 
   assert.ok(JSON.parse(finalMaker.holdings_json).KRTC.q > 1);
 });
 
-test("active 1000% mode distributes twenty fresh matcher rounds across the minute", async () => {
+test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds", async () => {
   const fixture = makeAggregateDb({
     settings: {
       activity_percent: 1000,
@@ -376,31 +377,39 @@ test("active 1000% mode distributes twenty fresh matcher rounds across the minut
       })
     }
   });
-  let executedTotal = 0;
+  const values = new Map();
+  let alarmTime = null;
+  const storage = {
+    async get(key) { return values.has(key) ? structuredClone(values.get(key)) : undefined; },
+    async put(key, value) { values.set(key, structuredClone(value)); },
+    async delete(key) { values.delete(key); },
+    async setAlarm(timestamp) { alarmTime = Number(timestamp); },
+    async getAlarm() { return alarmTime; },
+    async deleteAlarm() { alarmTime = null; }
+  };
+  const runner = new KuroMarketBotRunner({ storage }, { KURO_BACKEND_DB: fixture.db });
+  const startedAt = Date.now();
+  const started = await runner.start(startedAt);
+  assert.equal(started.started, true);
+  assert.equal(started.intervalMs, 3000);
+
   for (let roundIndex = 0; roundIndex < 20; roundIndex++) {
-    const result = await handleKuroMarketScheduledBots(
-      { KURO_BACKEND_DB: fixture.db },
-      { scheduledTime: fixture.now + roundIndex * 3000, roundIndex }
-    );
-    assert.equal(result.skipped, undefined, JSON.stringify(result));
-    assert.equal(result.microRounds, 1, "each alarm invocation should run exactly one matcher pass");
-    assert.equal(result.microRoundIndex, roundIndex);
-    assert.equal(result.microRoundsTarget, 20);
-    assert.equal(result.tradeSliceBudgetPerRound, 2);
-    assert.equal(result.tradeSliceBudgetPerMinute, 40);
-    assert.ok(result.traderOrdersPlaced <= 2, "each round must stay within its two-slice budget");
-    executedTotal += result.executed;
-    if (roundIndex === 0) {
-      assert.equal(result.inventorySeedTrades, 1, "backed inventory is prepared only in the first round");
+    await runner.alarm();
+    const run = await storage.get("market-bot-activity-run");
+    if (roundIndex < 19) {
+      assert.ok(run, "the runner should keep scheduling the remaining rounds");
+      assert.equal(run.nextRoundIndex, roundIndex + 1);
     } else {
-      assert.equal(result.inventorySeedTrades, 0, "later rounds must not reseed inventory");
+      assert.equal(run, undefined, "the run should finish after round twenty");
     }
   }
-  const batchId = "market-bots-" + Math.floor(fixture.now / 60000);
+
+  const batchId = "market-bots-" + Math.floor(Math.floor(startedAt / 60000) * 60000 / 60000);
   assert.equal(fixture.savedBatches.size, 1, "all rounds should aggregate into one minute batch");
   assert.equal(fixture.savedBatches.get(batchId).evaluated_count, 20);
-  assert.equal(fixture.calls.accountReads, 20, "each round should obtain a fresh order-book account snapshot");
-  assert.ok(executedTotal > 0, "distributed rounds should still produce real matches when backed liquidity exists");
+  assert.equal(fixture.calls.accountReads, 20, "each alarm must obtain a fresh order-book account snapshot");
+  assert.ok(fixture.trades.some(item => item.trade_type === "bot_to_bot"),
+    "distributed rounds should continue to create actual backed matches");
 });
 test("unauthorized BOT API requests do not initialize market BOT storage", async () => {
   const fixture = makeAggregateDb();
