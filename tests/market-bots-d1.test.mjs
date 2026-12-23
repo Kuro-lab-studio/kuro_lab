@@ -402,6 +402,11 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
   const started = await startedResponse.json();
   assert.equal(started.started, true);
   assert.equal(started.intervalMs, 3000);
+  const savedRun = await storage.get("market-bot-activity-run");
+  assert.equal(savedRun.scheduledAt, startedAt,
+    "the runner must preserve the exact Cron timestamp, including its seconds offset");
+  assert.equal(savedRun.minuteKey, String(Math.floor(startedAt / 60000) * 60000),
+    "the idempotency key should still be grouped to the same minute");
 
   for (let roundIndex = 0; roundIndex < 20; roundIndex++) {
     await runner.alarm();
