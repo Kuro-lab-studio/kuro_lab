@@ -21,6 +21,7 @@ import {
   activateKuroMarketTurso
 } from "./market-turso-migration.js";
 export { KuroMarketRealtime } from "./kuro-market-realtime.js";
+export { KuroMarketBotRunner } from "./market-bot-runner.js";
 import { handleKuroD1AdminContent } from "./kuro-admin-content-d1.js";
 import { handleKuroD1PortalAnnouncements } from "./kuro-portal-announcements-d1.js";
 import { handleKuroD1UsageEvents } from "./kuro-usage-events-d1.js";
@@ -6797,7 +6798,13 @@ export default {
         // scheduled jobs so their D1/Turso calls cannot consume its invocation subrequest budget.
         let marketBots = { skipped: true, reason: "market_bot_not_started" };
         try {
-          marketBots = await handleKuroMarketScheduledBots(env, { scheduledTime: scheduledAt });
+          const botRunnerNamespace = env?.KURO_MARKET_BOT_RUNNER;
+          if (botRunnerNamespace && typeof botRunnerNamespace.getByName === "function") {
+            marketBots = await botRunnerNamespace.getByName("market-bots").start(scheduledAt);
+          } else {
+            // Keep older preview environments operational until the new DO binding is deployed.
+            marketBots = await handleKuroMarketScheduledBots(env, { scheduledTime: scheduledAt });
+          }
         } catch (marketBotError) {
           marketBots = {
             skipped: true,
