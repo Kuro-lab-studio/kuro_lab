@@ -75,10 +75,6 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           if (/SELECT bot_id FROM market_bot_portfolios/.test(sql)) {
             return { results: portfolios.map(row=>({bot_id:row.bot_id})) };
           }
-          if (/orders_json/.test(sql) && /bot_name/.test(sql)) {
-            return { results: portfolios.filter(row=>Array.isArray(JSON.parse(row.orders_json||"[]"))&&JSON.parse(row.orders_json||"[]").length>0).map(row=>({...row,user_id:row.bot_id})) };
-          }
-          if (/id,bot_id|bot_id,bot_name/.test(sql)) return { results: portfolios.map(row=>({...row,user_id:row.bot_id})) };
           return { results: portfolios.map(row=>({...row,user_id:row.bot_id})) };
         }
         if (/FROM market_bot_trades/.test(sql)) return { results: trades.slice().reverse() };
