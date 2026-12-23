@@ -1570,13 +1570,15 @@ async function getClientOrderBook(db, state) {
   // Aggregate from each user's actual holdings and orders so a share already
   // transferred to company treasury can never remain represented as a public ask.
   const rows = await marketAccountWithOpenOrders(db);
+  const botRow = await marketBotPortfolioWithOpenOrders(db);
+  const orderRows = [...rows, ...(botRow ? [botRow] : [])];
   const grouped = {};
   const levels = new Map();
   for (const company of Array.isArray(state?.cos) ? state.cos : []) {
     const symbol = String(company?.s || "").toUpperCase();
     if (symbol) grouped[symbol] = { asks: [], bids: [] };
   }
-  for (const row of rows) {
+  for (const row of orderRows) {
     const account = accountFromRow(row);
     // Only display bids that remain fully backed by unreserved account cash.
     // This is a read-time safeguard; executePendingOrders persists the same cleanup.
