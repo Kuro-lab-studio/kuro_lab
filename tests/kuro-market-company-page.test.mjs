@@ -810,6 +810,8 @@ test("selected stock order book refreshes through the shared public snapshot cac
   assert.match(source, /marketOrderBookRefreshBusy/);
   assert.match(marketHtml, /setInterval\(refreshMarketOrderBook,15000\)/);
   assert.match(marketHtml, /void refreshMarketOrderBook\(\)/);
+  assert.match(marketHtml, /marketServerLastSyncAt>60000/);
+  assert.match(marketHtml, /marketServerLastSyncAt=Date\.now\(\)/);
 });
 
 test("public market snapshots use a 15-second shared cache instead of forced frequent reads", () => {
@@ -817,7 +819,7 @@ test("public market snapshots use a 15-second shared cache instead of forced fre
   assert.match(marketDataSource, /cache: force \? "no-store" : "default"/);
   assert.match(marketTursoSource, /PUBLIC_SNAPSHOT_CACHE_MS = 15000/);
   assert.match(marketTursoSource, /cachedPublicSnapshotAt < PUBLIC_SNAPSHOT_CACHE_MS/);
-  assert.match(workerEntrySource, /Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=30"/);
+  assert.match(workerEntrySource, /Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0"/);
 });
 
 
