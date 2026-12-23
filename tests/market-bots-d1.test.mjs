@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  buildAggregateMarketMakerOrders,
   buildAggregateTraderOrders,
   chooseAggregateSide,
   handleKuroMarketBotsRequest,
   handleKuroMarketScheduledBots,
+  rankAggregateCompanies,
   splitAggregateTraderOrders
 } from "../market-bots-d1.js";
 import { KuroMarketBotRunner } from "../market-bot-runner.js";
@@ -216,6 +218,45 @@ test("strategy modes apply their own level to entry and exit decisions", () => {
   const positiveNews = { newsArticles: [{ status: "published", factIds: ["quote-KRTC"], title: "KRTC 業績好調", summary: "成長を発表" }] };
   assert.equal(chooseAggregateSide({ s: "KRTC", p: 100, o: 100 }, positiveNews, {}, 50, "news"), "buy");
  });
+
+test("maximum activity maker quotes a bounded real spread on both backed sides", () => {
+  const company = { s: "KRTC", p: 100, o: 100, sh: 1000 };
+  const settings = {
+    activity_percent: 1000,
+    max_order_value_kco: 50000000,
+    max_activity_mode: true
+  };
+  const portfolio = { cash: 1000000, hold: { KRTC: { q: 200, a: 100 } } };
+  const orders = buildAggregateMarketMakerOrders(
+    [company], { newsArticles: [] }, portfolio, settings, "active", 1000, 30, 3000
+  );
+  const bid = orders.find(order => order.sym === "KRTC" && order.side === "buy");
+  const ask = orders.find(order => order.sym === "KRTC" && order.side === "sell");
+  assert.ok(bid && ask, "both quotes should be backed by BOT cash and held shares");
+  assert.ok(bid.lp < company.p, "the bid should be below the current market price");
+  assert.ok(ask.lp > company.p, "the ask should be above the current market price");
+  assert.ok(company.p - bid.lp < 1, "spread must remain controlled");
+  assert.ok(ask.lp - company.p < 1, "spread must remain controlled");
+  const repeated = buildAggregateMarketMakerOrders(
+    [company], { newsArticles: [] }, portfolio, settings, "active", 1000, 30, 3000
+  );
+  assert.deepEqual(repeated.map(order => [order.side, order.lp]), orders.map(order => [order.side, order.lp]),
+    "the quote variation must be deterministic for the same symbol and round");
+});
+
+test("BOT symbol priority rotates between independent alarm rounds", () => {
+  const companies = ["KRA", "KRB", "KRC", "KRD"].map(s => ({
+    s, p: 100, o: 100, sh: 1000
+  }));
+  const state = { newsArticles: [] };
+  const first = rankAggregateCompanies(companies, state, "active", "market-bots-1:round:0");
+  const second = rankAggregateCompanies(companies, state, "active", "market-bots-1:round:1");
+  const third = rankAggregateCompanies(companies, state, "active", "market-bots-1:round:2");
+  assert.notEqual(first[0].s, second[0].s);
+  assert.notEqual(second[0].s, third[0].s);
+  assert.deepEqual(first.map(item => item.s).sort(), second.map(item => item.s).sort(),
+    "round-robin rotation must retain every tradeable symbol");
+});
 
 test("maximum activity trader submits one backed strategy direction per symbol", () => {
   const company = { s: "KRTC", p: 100, o: 100, sh: 1000 };

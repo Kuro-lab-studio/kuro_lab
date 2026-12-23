@@ -340,8 +340,12 @@ export function rankAggregateCompanies(companies,state,strategyMode="balanced",b
     const quote=resolveAggregateQuote(company,state);
     return quote?quote.price/quote.open-1:0;
   };
-  const tieBreak=(a,b)=>hashSeed(String(batchId)+":"+a.s)-hashSeed(String(batchId)+":"+b.s);
-  return companies.slice().sort((a,b)=>{
+  // Keep the priority order stable within a minute, then rotate its starting
+  // symbol on each alarm round. This prevents small symbol limits from
+  // repeatedly selecting the same first companies.
+  const stableBatchId=String(batchId).replace(/:round:\d+$/,"");
+  const tieBreak=(a,b)=>hashSeed(stableBatchId+":"+a.s)-hashSeed(stableBatchId+":"+b.s);
+  const ranked=companies.slice().sort((a,b)=>{
     const aMove=moveOf(a),bMove=moveOf(b);
     if(strategyMode==="active")return Math.abs(bMove)-Math.abs(aMove)||tieBreak(a,b);
     if(strategyMode==="defensive")return Math.abs(aMove)-Math.abs(bMove)||tieBreak(a,b);
@@ -350,6 +354,10 @@ export function rankAggregateCompanies(companies,state,strategyMode="balanced",b
     if(strategyMode==="news")return newsBias(state,b.s)-newsBias(state,a.s)||tieBreak(a,b);
     return tieBreak(a,b);
   });
+  const roundMatch=String(batchId).match(/:round:(\d+)$/);
+  if(ranked.length<2||!roundMatch)return ranked;
+  const offset=Math.floor(Number(roundMatch[1])||0)%ranked.length;
+  return offset?ranked.slice(offset).concat(ranked.slice(0,offset)):ranked;
 }
 
 export function chooseAggregateSide(company,state,holding={},level=50,strategyMode="balanced",activityPercent=100,fullThrottle=false){
@@ -454,21 +462,22 @@ export function buildAggregateMarketMakerOrders(
     const move = Math.abs(mid / reference - 1);
     const safeLevel = Math.max(1, Math.min(1000, Math.floor(Number(level) || 50)));
     const levelSkill = (safeLevel - 1) / 999;
-    // Active Lv.1000 is a true zero-spread liquidity mode: both sides quote
-    // the current cent-rounded market price so ordinary limit orders can cross.
-    // This is still backed by the consolidated BOT's real cash and holdings.
-    const totalSpread = strategyMode === "active"
-      ? 0.01 * (1 - levelSkill)
-      : Math.min(0.05, Math.max(0.01, 0.01 + move * 0.15));
+    // At maximum activity, keep a real two-sided spread instead of quoting
+    // both sides at the last fill. A small symbol/round variation creates
+    // price discovery through actual matched orders, never synthetic chart ticks.
+    const maxActivityMode = settings.max_activity_mode === true && strategyMode === "active" && safeLevel >= 900;
+    const roundBucket = Math.floor(createdAtMs / MARKET_BOT_MICRO_ROUND_INTERVAL_MS);
+    const spreadWave = (hashSeed(symbol + ":" + roundBucket) % 1000) / 999;
+    const totalSpread = maxActivityMode
+      ? 0.006 + spreadWave * 0.004 + Math.min(0.002, move * 0.02)
+      : strategyMode === "active"
+        ? 0.01 * (1 - levelSkill)
+        : Math.min(0.05, Math.max(0.01, 0.01 + move * 0.15));
     const halfSpread = totalSpread / 2;
-    let bidPrice = totalSpread <= 1e-9
-      ? Math.max(0.01, Math.round(mid * 100) / 100)
-      : Math.floor(mid * (1 - halfSpread) * 100 + 1e-7) / 100;
-    let askPrice = totalSpread <= 1e-9
-      ? bidPrice
-      : Math.ceil(mid * (1 + halfSpread) * 100 - 1e-7) / 100;
+    let bidPrice = Math.floor(mid * (1 - halfSpread) * 100 + 1e-7) / 100;
+    let askPrice = Math.ceil(mid * (1 + halfSpread) * 100 - 1e-7) / 100;
     bidPrice = Math.max(0.01, bidPrice);
-    if (totalSpread > 1e-9) askPrice = Math.max(bidPrice + 0.01, askPrice);
+    askPrice = Math.max(bidPrice + 0.01, askPrice);
     const holding = holdings[symbol] || { q: 0, a: 0 };
     const signal = chooseAggregateSide(
       { ...company, p: mid, o: reference }, state, holding, level, strategyMode, activityPercent
@@ -907,7 +916,9 @@ function botInTradingWindow(timestamp,startValue,endValue){
 }
 
 async function readBotAdmin(db){
-  const [setting,bots,tradeTotals,trades,batches,runtime]=await Promise.all([
+  const activitySince1m=new Date(Date.now()-60*1000).toISOString();
+  const activitySince5m=new Date(Date.now()-5*60*1000).toISOString();
+  const [setting,bots,tradeTotals,activity,trades,batches,runtime]=await Promise.all([
     db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,updated_at FROM market_bot_settings WHERE id=1").first(),
     marketGetAll(db.prepare("SELECT bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version FROM market_bot_portfolios ORDER BY bot_id")),
     db.prepare(
@@ -920,6 +931,17 @@ async function readBotAdmin(db){
       "COUNT(CASE WHEN trade_type='inventory_seed' THEN 1 END) AS inventory_seed_count "+
       "FROM market_bot_trades"
     ).first(),
+    db.prepare(
+      "SELECT "+
+      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_to_bot' AND match_id<>'' THEN match_id WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_user' THEN id ELSE NULL END) AS trades_1m,"+
+      "COALESCE(SUM(CASE WHEN datetime(created_at)>=datetime(?) THEN CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 WHEN trade_type='bot_user' THEN quantity ELSE 0 END ELSE 0 END),0) AS volume_1m,"+
+      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type IN('bot_to_bot','bot_user') THEN symbol END) AS symbols_1m,"+
+      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_to_bot' AND match_id<>'' THEN match_id WHEN datetime(created_at)>=datetime(?) AND trade_type='bot_user' THEN id ELSE NULL END) AS trades_5m,"+
+      "COALESCE(SUM(CASE WHEN datetime(created_at)>=datetime(?) THEN CASE WHEN trade_type='bot_to_bot' THEN quantity*0.5 WHEN trade_type='bot_user' THEN quantity ELSE 0 END ELSE 0 END),0) AS volume_5m,"+
+      "COUNT(DISTINCT CASE WHEN datetime(created_at)>=datetime(?) AND trade_type IN('bot_to_bot','bot_user') THEN symbol END) AS symbols_5m "+
+      "FROM market_bot_trades WHERE trade_type IN('bot_to_bot','bot_user')"
+    ).bind(activitySince1m,activitySince1m,activitySince1m,activitySince1m,
+      activitySince5m,activitySince5m,activitySince5m,activitySince5m).first(),
     marketGetAll(db.prepare(
       "SELECT t.id,t.bot_id,t.symbol,t.side,t.quantity,t.price,t.notional,t.fee,t.created_at,"+
       "t.match_id,t.counterparty_bot_id,t.trade_type,p.bot_name "+
@@ -974,6 +996,14 @@ async function readBotAdmin(db){
       botToBotTradeCount:Number(tradeTotals?.bot_to_bot_count)||0,
       botToUserTradeCount:Number(tradeTotals?.bot_user_count)||0,
       inventorySeedTradeCount:Number(tradeTotals?.inventory_seed_count)||0
+    },
+    activity:{
+      trades1m:Number(activity?.trades_1m)||0,
+      volume1m:Number(activity?.volume_1m)||0,
+      symbols1m:Number(activity?.symbols_1m)||0,
+      trades5m:Number(activity?.trades_5m)||0,
+      volume5m:Number(activity?.volume_5m)||0,
+      symbols5m:Number(activity?.symbols_5m)||0
     },
     runtime:{lastRunAt:runtime?.last_run_at||null,lastBatchId:runtime?.last_batch_id||null},
     batches,trades

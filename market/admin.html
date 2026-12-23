@@ -713,7 +713,7 @@ sns(){
 },
 
 bots(){
-  const data=marketBotData||{},settings=data.settings||{},summary=data.summary||{};
+  const data=marketBotData||{},settings=data.settings||{},summary=data.summary||{},activity=data.activity||{};
   const trades=Array.isArray(data.trades)?data.trades:[];
   const bots=Array.isArray(data.bots)?data.bots:[];
   const batches=Array.isArray(data.batches)?data.batches:[];
@@ -758,6 +758,10 @@ bots(){
   k('設定上の取引頻度','最短 '+f(settings.minIntervalMinutes||5,0)+' 分','実際の間隔は市場状況・実行モードで変動')+
   k('BOT運転資金合計',f(summary.totalCash||0,0)+' KCO','A・Bそれぞれ独立口座')+
   k('約定件数',f(summary.tradeCount||0,0),'BOT間 '+f(summary.botToBotTradeCount||0,0)+' ／ BOT・利用者間 '+f(summary.botToUserTradeCount||0,0))+'</div>'+
+  '<div class="grid g3 mt">'+
+  k('直近1分の実約定',f(activity.trades1m||0,0)+' 件','直近5分 '+f(activity.trades5m||0,0)+' 件')+
+  k('直近1分の出来高',f(activity.volume1m||0,0)+' 株','直近5分 '+f(activity.volume5m||0,0)+' 株')+
+  k('直近1分の取引銘柄',f(activity.symbols1m||0,0)+' 銘柄','直近5分 '+f(activity.symbols5m||0,0)+' 銘柄')+'</div>'+
   '<div class="grid g2 mt">'+(botCards||'<div class="card body">BOT口座情報を読み込めません。</div>')+'</div>'+
   '<div class="card mt"><h2>2体の市場BOT設定</h2><div class="body">'+
   '<p class="note">BOT Aは保有株・資金の範囲で買い注文と売り注文を提示します。BOT Bは価格変動・保有損益・ニュースを判断して方向性注文を出します。両者は独立した資金・保有株を持ち、同じ注文板・約定エンジンを利用します。BOT間取引は利用者との取引と区別して記録します。</p>'+
@@ -776,7 +780,7 @@ bots(){
   field('頻度の自動調整','<label class="chk"><input type="checkbox" id="marketBotAdaptive" '+(settings.adaptiveFrequency?'checked':'')+'> 市場の値動きに応じて間隔を延長</label>')+
   '<button class="btn" style="align-self:end" onclick="saveMarketBotSettings()">設定を保存</button></div>'+
   '<div class="sw mt"><div><span class="pill '+(settings.enabled?'on':'off')+'">'+(settings.enabled?'2体稼働中':'停止中')+'</span><p class="note">'+(settings.enabled?'Aが流動性を供給し、Bが判断して売買します。':'BOT A・Bの自動売買は停止中です。')+'</p></div><button class="btn '+(settings.enabled?'r':'g')+'" onclick="setMarketBotRunState('+(settings.enabled?'false':'true')+')">'+(settings.enabled?'即時停止':'再開')+'</button></div>'+
-  '<p class="note mt">取引活動度はBOT Bの売買判断幅・在庫回転と、BOT A・Bの注文目標数量・1分あたりの実行ラウンド数に反映されます。活況化Lv.900以上かつ活動度900%以上では、BOT Bは保有株がある銘柄を売り、保有がなくなった銘柄を再購入する高回転モードになります。活況化Lv.1,000・活動度1,000%では、Durable Objectのアラームから約3秒ごとに独立した実行を起動し、1分間に最大20ラウンド、各回で最新の価格・残高・保有株・注文板を読み直して注文更新と照合を行います。1分間の注文予算は全ラウンドに分配し、合計最大40件の注文スライスを上限にします。各ラウンドは別々のWorker実行になるため、1回の実行に20回分のDB処理を詰め込みません。成立した取引だけを出来高に計上し、資金・保有株・市場在庫の制限も維持します。初期在庫割当は出来高・約定件数に含めません。初期在庫割当：'+f(summary.inventorySeedTradeCount||0,0)+'回 ／ 現在の最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
+  '<p class="note mt">取引活動度はBOT Bの売買判断幅・在庫回転と、BOT A・Bの注文目標数量・1分あたりの実行ラウンド数に反映されます。最大活性モードではBOT Aが小幅の両側スプレッドを提示し、BOT Bとの実約定価格に変化が出るようにします。銘柄の選択開始位置はラウンドごとに巡回し、取引先の偏りを抑えます。活況化Lv.900以上かつ活動度900%以上では、BOT Bは保有株がある銘柄を売り、保有がなくなった銘柄を再購入する高回転モードになります。活況化Lv.1,000・活動度1,000%では、Durable Objectのアラームから約3秒ごとに独立した実行を起動し、1分間に最大20ラウンド、各回で最新の価格・残高・保有株・注文板を読み直して注文更新と照合を行います。1分間の注文予算は全ラウンドに分配し、合計最大40件の注文スライスを上限にします。各ラウンドは別々のWorker実行になるため、1回の実行に20回分のDB処理を詰め込みません。成立した取引だけを出来高に計上し、資金・保有株・市場在庫の制限も維持します。初期在庫割当は出来高・約定件数に含めません。初期在庫割当：'+f(summary.inventorySeedTradeCount||0,0)+'回 ／ 現在の最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
   '<div class="card mt"><h2>実行履歴</h2><div class="scroll"><table><thead><tr><th>処理時刻</th><th>分析銘柄数</th><th>約定件数</th><th>株数</th><th>取引金額</th><th class="l">バッチID</th></tr></thead><tbody>'+(batchRows||'<tr><td colspan="6" class="note">実行履歴はまだありません。</td></tr>')+'</tbody></table></div></div>'+
   '<div class="card mt"><h2>BOT取引・在庫履歴（'+trades.length+'件）</h2><div class="scroll"><table><thead><tr><th>日時</th><th>銘柄</th><th>売買</th><th>取引区分</th><th>数量</th><th>約定価格</th><th>取引金額</th><th class="l">参加者</th></tr></thead><tbody>'+(tradeRows||'<tr><td colspan="8" class="note">まだBOTの約定はありません。</td></tr>')+'</tbody></table></div></div>';
  },
