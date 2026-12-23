@@ -379,6 +379,13 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
       })
     }
   });
+  // The runner expires a minute after the real Cron timestamp. Align the
+  // in-memory market fixture with the test clock instead of its fixed historic
+  // seed date so the alarm lifecycle is exercised rather than pre-expired.
+  fixture.now = Date.now();
+  fixture.shared.last_tick_ms = fixture.now;
+  fixture.shared.updated_at = new Date(fixture.now).toISOString();
+
   const values = new Map();
   let alarmTime = null;
   const storage = {
@@ -390,7 +397,7 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
     async deleteAlarm() { alarmTime = null; }
   };
   const runner = new KuroMarketBotRunner({ storage }, { KURO_BACKEND_DB: fixture.db });
-  const startedAt = Date.now();
+  const startedAt = fixture.now;
   const invalidMethod = await runner.fetch(new Request("https://market-bot-runner.internal/start", { method: "GET" }));
   assert.equal(invalidMethod.status, 404);
   const startedResponse = await runner.fetch(new Request("https://market-bot-runner.internal/start", {
