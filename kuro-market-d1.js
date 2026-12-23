@@ -9,7 +9,7 @@ const MARKET_LIMIT = 0.2;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 import { readOwnAccountSuspension } from "./kuro-account-authority.js";
 import { verifyKuroMarketAdmin, verifyKuroMarketCompanyAccess } from "./kuro-market-admin-auth.js";
-import { ensureMarketTradeAggregationSchema, readKuroMarketArchivedTradeSummary } from "./market-trade-aggregation.js";
+import { ensureMarketTradeAggregationSchema, readKuroMarketArchivedTradeSummary, readKuroMarketRecentTradeHistory } from "./market-trade-aggregation.js";
 const ALLOWED_ORIGINS = new Set([
   "https://kurolab.cc.cd", "https://www.kurolab.cc.cd", "https://admin.kurolab.cc.cd"
 ]);
@@ -5984,8 +5984,11 @@ export async function handleKuroMarketRequest(request, env) {
       await ensureMarketTradeAggregationSchema(db);
       const auth = await authenticate(request, env);
       const requestedLimit = Math.max(1, Math.min(730, Math.floor(Number(url.searchParams.get("limit")) || 365)));
-      const daily = await readKuroMarketArchivedTradeSummary(db, auth.user.id, requestedLimit);
-      return json({ ok: true, daily, retentionDays: 30, source: "cloudflare-turso" }, 200, origin);
+      const [recent,daily] = await Promise.all([
+        readKuroMarketRecentTradeHistory(db,auth.user.id,2000),
+        readKuroMarketArchivedTradeSummary(db,auth.user.id,requestedLimit)
+      ]);
+      return json({ ok: true, recent, daily, retentionDays: 30, source: "cloudflare-turso" }, 200, origin);
     }
     if (url.pathname === "/api/kuro-market/exchange") {
       return await handleMarketExchangeRequest(request, env, db, origin);
