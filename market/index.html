@@ -727,7 +727,7 @@ addEventListener('click',e=>{if(!e.target.closest('.search'))$('sr').hidden=true
 /* ===== 画面 ===== */
 const TABS=[['home','ホーム'],['market','市場'],['hold','保有資産'],['rank','ランキング'],['hist','履歴'],['exchange','ポイント交換']];
 let mode='stock',fsel='KCO/USD',fr='1か月',tab='home',sel='KRTC',rg='1秒',ixr='1秒',ctype='candle',buyType='market';
-let archivedTradeDailyRows=[],archivedTradeHistoryLoadedAt=0,archivedTradeHistoryPromise=null;
+let archivedTradeDailyRows=[],recentStockTradeRows=[],archivedTradeHistoryLoadedAt=0,archivedTradeHistoryPromise=null;
 function setTab(t){if(t==='market')marketScreen='overview';tab=t;render();scrollTo(0,0)}
 function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`;
  $('nav').innerHTML=T.map(b).join('');
@@ -1077,13 +1077,10 @@ fx(){return`<div class="card"><h2>為替市場<span class="pill">実レート</s
 rank(){const L=tradedCompanies().filter(c=>pct(c)!==null).sort((a,b)=>pct(b)-pct(a));
  return`<div class="card"><h2>株価ランキング（騰落率）</h2><div class="scroll"><table><thead><tr><th>順位／銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>推移</th></tr></thead><tbody>${L.length?L.map((c,i)=>`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${i+1}位　${c.n}</span><span class="sec">${c.s}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td><td>${spark(c.s,c.p,pct(c))}</td></tr>`).join(''):'<tr><td colspan="5" class="note">実際の約定データがまだありません。</td></tr>'}</tbody></table></div></div>`},
 hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${c?c.n:o.sym}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" onclick="editOrd('${esc(o.id)}')">編集</button> <button class="mini" onclick="cancelOrd('${esc(o.id)}')">取消</button></td></tr>`}).join('');
- const recentCutoff=Date.now()-30*24*60*60*1000;
- const rows=S.hist.filter(h=>{
-  const isSalary=h.side==="salary"||h.tradeType==="salary";
-  if(isSalary)return true;
-  const stamp=Date.parse(String(h.at||h.t||""));
-  return !Number.isFinite(stamp)||stamp>=recentCutoff;
- }).map(h=>{
+ const rows=S.hist.filter(h=>h.side==="salary"||h.tradeType==="salary")
+  .concat(recentStockTradeRows)
+  .sort((a,b)=>Date.parse(String(b.at||b.t||""))-Date.parse(String(a.at||a.t||"")))
+  .map(h=>{
  const isSalary=h.side==="salary"||h.tradeType==="salary";
  const amount=Number(h.amount??((Number(h.p)||0)*(Number(h.q)||0)));
  return `<tr><td>${esc(h.t)}</td><td class="${isSalary?'buy':h.side==='buy'?'buy':'sell'}" style="text-align:left">${isSalary?'受取':h.side==='buy'?'買い':'売り'}</td><td style="text-align:left">${isSalary?'企業支給':h.tradeType==='primary'?'新規発行':'市場'}</td><td style="text-align:left">${esc(isSalary?(h.companyName||h.n||'企業支給'):(h.n||''))}</td><td class="num">${isSalary?'—':f(h.q,0)}</td><td class="num">${isSalary?'—':f(h.p)}</td><td class="num">${f(isSalary?amount:(Number(h.p)||0)*(Number(h.q)||0))}</td><td class="num">${f(h.fee||0)}</td><td>${isSalary?esc(h.note||h.reason||'理由の記載なし'):'—'}</td></tr>`;
@@ -1256,7 +1253,9 @@ async function loadArchivedTradeHistory(force=false){
    const data=await response.json().catch(()=>null);
    if(!response.ok||!data?.ok)throw new Error(data?.error||'集計履歴を取得できませんでした。');
    archivedTradeDailyRows=Array.isArray(data.daily)?data.daily:[];
+   recentStockTradeRows=Array.isArray(data.recent)?data.recent:[];
    archivedTradeHistoryLoadedAt=Date.now();
+   if(tab==='hist')render();
    renderArchivedTradeDaily();
   }catch(error){
    console.warn('KURO MARKET archived trade history load failed:',error);
