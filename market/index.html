@@ -1264,7 +1264,7 @@ async function fxLoad(){
    });
    if(!response.ok)throw new Error('FX history provider returned '+response.status);
    const payload=await response.json(),ratesByDate=payload?.rates&&typeof payload.rates==='object'?payload.rates:{};
-   const H=Object.keys(ratesByDate).filter(date=>/^\\d{4}-\\d{2}-\\d{2}$/.test(date)).sort().map(date=>{
+   const H=Object.keys(ratesByDate).filter(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)).sort().map(date=>{
     const rates=ratesByDate[date]&&typeof ratesByDate[date]==='object'?ratesByDate[date]:{};
     return{d:date,R:{USD:1,...rates}};
    }).filter(row=>FX_CCYS.some(currency=>Number.isFinite(Number(row.R[currency]))&&Number(row.R[currency])>0));
