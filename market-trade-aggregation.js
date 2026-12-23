@@ -2,7 +2,7 @@ import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 
 const USER_LEDGER = "market_user_trade_ledger";
 const USER_PARTS = "market_user_trade_daily_parts";
-const BOT_PARTS = "market_bot_trade_daily_parts";
+const BOT_PARTS = "market_bot_trade_daily_stats";
 const ARCHIVE = "market_trade_archive";
 const STATE = "market_trade_archive_state";
 const RETENTION_DAYS = 30;
@@ -171,8 +171,25 @@ export async function ensureMarketTradeAggregationSchema(db) {
 
 function parseLegacyTradeDate(entry) {
   const fromIso = String(entry?.at || "").trim();
-  if (fromIso && marketTradeDateJst(fromIso)) return { at: fromIso, date: marketTradeDateJst(fromIso) };
-  const parsed = Date.parse(String(entry?.t || ""));
+  if (fromIso && marketTradeDateJst(fromIso)) {
+    return { at: fromIso, date: marketTradeDateJst(fromIso) };
+  }
+
+  // Legacy account history stored ja-JP local display strings without an
+  // explicit timezone. Preserve the date the user saw instead of guessing
+  // whether the original runtime formatted it in UTC or JST.
+  const legacyLabel = String(entry?.t || "").trim();
+  const dateMatch = legacyLabel.match(/(\\d{4})[\\/-](\\d{1,2})[\\/-](\\d{1,2})/);
+  if (dateMatch) {
+    const date = dateMatch[1] + "-" + dateMatch[2].padStart(2, "0") + "-" + dateMatch[3].padStart(2, "0");
+    const parsed = Date.parse(legacyLabel);
+    const at = Number.isFinite(parsed)
+      ? new Date(parsed).toISOString()
+      : new Date(date + "T00:00:00+09:00").toISOString();
+    return { at, date };
+  }
+
+  const parsed = Date.parse(legacyLabel);
   if (!Number.isFinite(parsed)) return null;
   const date = new Date(parsed);
   return { at: date.toISOString(), date: marketTradeDateJst(date) };
