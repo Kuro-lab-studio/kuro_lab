@@ -41,9 +41,19 @@ test("public market reads use the same-origin Worker cache without exposing data
   assert.doesNotMatch(worker, /TURSO_PUBLIC_READONLY_TOKEN/);
 });
 
-test("Worker caches public market snapshots and the browser keeps a short local cache", () => {
-  assert.match(reader, /CACHE_MS = 2000/);
-  assert.match(worker, /"Cache-Control": forceSnapshot \? "no-store" : "public, max-age=1, s-maxage=2, stale-while-revalidate=0"/);
+test("Worker and browser cache public market snapshots for 15 seconds", () => {
+  assert.match(reader, /CACHE_MS = 15000/);
+  assert.match(worker, /"Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=30"/);
   assert.match(worker, /readKuroMarketPublicSnapshot/);
   assert.doesNotMatch(worker, /config\.token/);
+});
+
+
+test("market order-book reads use the shared cache and hidden tabs stop nonessential traffic", () => {
+  assert.doesNotMatch(marketMain, /KuroMarketPublicData\?\.load\(\{force:true\}\)/);
+  assert.match(marketMain, /document\.visibilityState!=='visible'\|\|tab!=='market'/);
+  assert.match(marketMain, /document\.visibilityState!=='visible'\|\|tab!=='home'/);
+  assert.match(marketMain, /socket\.close\(1000,'page hidden'\)/);
+  assert.match(marketMain, /setInterval\(refreshMarketOrderBook,15000\)/);
+  assert.match(marketMain, /setInterval\(loadMarketNews,300000\)/);
 });
