@@ -439,8 +439,10 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
     )`,
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_market_user_trade_ledger_user_time ON market_user_trade_ledger(user_id,traded_at DESC,event_id)",
-      "CREATE INDEX IF NOT EXISTS idx_market_user_trade_ledger_archive ON market_user_trade_ledger(traded_at,trade_date,symbol,event_id)",
-            `CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade
+      "CREATE INDEX IF NOT EXISTS idx_market_user_trade_ledger_archive ON market_user_trade_ledger(traded_at,trade_date,symbol,event_id)"
+    ],
+    triggers: [
+      `CREATE TRIGGER IF NOT EXISTS market_capture_user_stock_trade
         AFTER UPDATE OF history_json ON market_user_accounts
         WHEN json_valid(NEW.history_json)
           AND json_type(NEW.history_json,'$[0]')='object'
