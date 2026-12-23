@@ -2351,3 +2351,72 @@ test("company endpoint reports the unsupported action name for stale or unknown 
     assert.match(result.error, /unsupported_action_for_diagnostic_test/);
   });
 });
+
+
+test("public order book shows the aggregate BOT's cash-backed maker bid",async()=>{
+ const now=new Date().toISOString();
+ const botPortfolio={
+  id:1,cash:10000,
+  holdings_json:"{}",
+  orders_json:JSON.stringify([{id:"maker-bid-visible",sym:"KRTC",side:"buy",q:5,lp:99,createdAtMs:1,marketMaker:true}]),
+  trade_count:0,last_trade_at:null,version:1,updated_at:now
+ };
+ const db=fakeDb({botPortfolio});
+ const snapshot=await buildKuroMarketPublicSnapshot(db);
+ assert.deepEqual(snapshot.orderBook.KRTC.bids,[{price:99,quantity:5,orderCount:1}]);
+ assert.deepEqual(snapshot.orderBook.KRTC.asks,[]);
+});
+
+test("user sell order fills against the aggregate BOT's resting maker bid",async()=>{
+ const now=new Date().toISOString();
+ const seller={
+  user_id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",cash:100,
+  holdings_json:JSON.stringify({KRTC:{q:5,a:80}}),wallets_json:"{}",
+  orders_json:JSON.stringify([{id:"seller-maker-test",sym:"KRTC",side:"sell",q:3,lp:99,createdAtMs:2}]),
+  history_json:"[]",fx_history_json:"[]",version:1,created_at:now,updated_at:now
+ };
+ const botPortfolio={
+  id:1,cash:10000,holdings_json:"{}",
+  orders_json:JSON.stringify([{id:"bot-maker-bid-fill",sym:"KRTC",side:"buy",q:3,lp:100,createdAtMs:1,marketMaker:true}]),
+  trade_count:0,last_trade_at:null,version:1,updated_at:now
+ };
+ const db=fakeDb({accounts:[seller],botPortfolio});
+ const snapshot=await buildKuroMarketPublicSnapshot(db);
+ assert.equal(botPortfolio.cash,9699.7);
+ assert.equal(JSON.parse(botPortfolio.holdings_json).KRTC.q,3);
+ assert.deepEqual(JSON.parse(botPortfolio.orders_json),[]);
+ assert.equal(botPortfolio.trade_count,1);
+ assert.deepEqual(JSON.parse(seller.holdings_json).KRTC,{q:2,a:80});
+ assert.deepEqual(JSON.parse(seller.orders_json),[]);
+ assert.equal(JSON.parse(seller.history_json)[0].side,"sell");
+ assert.equal(snapshot.state.cos[0].vol,STATE.cos[0].vol+3);
+ assert.deepEqual(snapshot.orderBook.KRTC.bids,[]);
+ assert.ok(db.calls.some(call=>call.method==="bot-trade"),"BOT fills must be added to aggregate trade history");
+});
+
+test("user buy order fills against the aggregate BOT's inventory-backed maker ask",async()=>{
+ const now=new Date().toISOString();
+ const buyer={
+  user_id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",cash:2000,
+  holdings_json:"{}",wallets_json:"{}",
+  orders_json:JSON.stringify([{id:"buyer-maker-test",sym:"KRTC",side:"buy",q:3,lp:105,createdAtMs:2}]),
+  history_json:"[]",fx_history_json:"[]",version:1,created_at:now,updated_at:now
+ };
+ const botPortfolio={
+  id:1,cash:1000,holdings_json:JSON.stringify({KRTC:{q:5,a:90}}),
+  orders_json:JSON.stringify([{id:"bot-maker-ask-fill",sym:"KRTC",side:"sell",q:3,lp:101,createdAtMs:1,marketMaker:true}]),
+  trade_count:0,last_trade_at:null,version:1,updated_at:now
+ };
+ const db=fakeDb({accounts:[buyer],botPortfolio,botAccounts:[{holdings_json:botPortfolio.holdings_json}]});
+ const snapshot=await buildKuroMarketPublicSnapshot(db);
+ assert.equal(botPortfolio.cash,1302.697);
+ assert.equal(JSON.parse(botPortfolio.holdings_json).KRTC.q,2);
+ assert.deepEqual(JSON.parse(botPortfolio.orders_json),[]);
+ assert.equal(botPortfolio.trade_count,1);
+ assert.deepEqual(JSON.parse(buyer.holdings_json).KRTC,{q:3,a:101});
+ assert.deepEqual(JSON.parse(buyer.orders_json),[]);
+ assert.equal(JSON.parse(buyer.history_json)[0].side,"buy");
+ assert.equal(snapshot.state.cos[0].vol,STATE.cos[0].vol+3);
+ assert.deepEqual(snapshot.orderBook.KRTC.asks,[]);
+ assert.ok(db.calls.some(call=>call.method==="bot-trade"),"BOT sells must be added to aggregate trade history");
+});
