@@ -10,7 +10,7 @@ test("KURO MARKET canonical Turso schema contains one market AI engine and curre
  assert.equal(names.length,new Set(names).size);
  for(const required of [
   "market_shared_state","market_user_accounts","market_admin_audit",
-  "market_bot_settings","market_bot_portfolio","market_bot_trades",
+  "market_bot_settings","market_bot_portfolio","market_bot_portfolios","market_bot_trades",
   "market_bot_runtime","market_bot_batches",
   "market_ai_company_settings","market_ai_companies",
   "market_ai_company_decisions","market_ai_company_actions",
@@ -41,6 +41,7 @@ test("canonical table and index statements are idempotent and only seed system r
   market_shared_state:1,
   market_bot_settings:1,
   market_bot_portfolio:1,
+  market_bot_portfolios:2,
   market_bot_runtime:1,
   market_ai_company_settings:1,
   market_supply_review_control:1,
