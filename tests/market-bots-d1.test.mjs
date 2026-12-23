@@ -9,9 +9,8 @@ import {
 
 const workerConfig = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 
-test("KURO MARKET high-activity scheduler has bounded CPU and subrequest headroom", () => {
-  assert.equal(workerConfig.limits?.cpu_ms, 5000);
-  assert.equal(workerConfig.limits?.subrequests, 10000);
+test("KURO MARKET high-activity scheduler stays within platform resource limits without custom overrides", () => {
+  assert.equal(workerConfig.limits, undefined, "Cloudflare Worker subrequest limits are enforced by the platform");
 });
 
 function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = {} } = {}) {
