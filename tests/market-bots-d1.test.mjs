@@ -52,7 +52,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
   };
   const savedBatches = new Map();
   const trades = [];
-  const calls = { portfolioUpdates: 0, accountReads: 0, batches: 0, batchStatements: 0, legacyDeletes: 0, droppedLegacyTables: 0 };
+  const calls = { portfolioUpdates: 0, accountReads: 0, batches: 0, batchStatements: 0, legacyDeletes: 0, droppedLegacyTables: 0, tradeCursorReads: 0, incrementalTradeRowsRead: 0 };
 
   function statement(sql, values = []) {
     return {
@@ -70,6 +70,10 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
         }
         if (/FROM market_bot_portfolio WHERE id=1/.test(sql)) return portfolio;
         if (/FROM market_bot_runtime/.test(sql)) return runtime;
+        if (/MAX\\(rowid\\).*FROM market_bot_trades/i.test(sql)) {
+          calls.tradeCursorReads++;
+          return { cursor: trades.reduce((max,row)=>Math.max(max,Number(row.rowid)||0),0) };
+        }
         if (/FROM market_bot_batches WHERE batch_id/.test(sql)) {
           return savedBatches.has(values[0]) ? { batch_id: values[0] } : null;
         }
@@ -89,7 +93,14 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
           }
           return { results: portfolios.map(row=>({...row,user_id:row.bot_id})) };
         }
-        if (/FROM market_bot_trades/.test(sql)) return { results: trades.slice().reverse() };
+        if (/FROM market_bot_trades/.test(sql)) {
+          const cursorQuery=/WHERE rowid>\\?/i.test(sql);
+          const selected=cursorQuery
+            ?trades.filter(row=>(Number(row.rowid)||0)>Number(values[0]||0)).sort((a,b)=>(Number(a.rowid)||0)-(Number(b.rowid)||0))
+            :trades.slice().reverse();
+          if(cursorQuery)calls.incrementalTradeRowsRead+=selected.length;
+          return { results: selected };
+        }
         return { results: [] };
       },
       async run() {
@@ -139,6 +150,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
         }
         if (/INSERT INTO market_bot_trades/.test(sql)) {
           trades.push({
+            rowid:trades.length+1,
             id:values[0],bot_id:values[1],symbol:values[2],side:values[3],quantity:values[4],
             price:values[5],notional:values[6],fee:values[7],created_at:values[8],
             match_id:values[9]||"",counterparty_bot_id:values[10]||"",trade_type:values[11]||"bot_user"
@@ -172,6 +184,7 @@ function makeAggregateDb({ enabled = 1, companies = null, settings: overrides = 
         }
         if (/INSERT INTO market_bot_trades/.test(sql)) {
           trades.push({
+            rowid:trades.length+1,
             id: values[0], bot_id: values[1], symbol: values[2], side: values[3],
             quantity: values[4], price: values[5], notional: values[6], fee: values[7]
           });
