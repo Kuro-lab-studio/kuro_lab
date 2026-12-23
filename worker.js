@@ -56,17 +56,25 @@ async function publishKuroMarketRealtime(env) {
 
 function queueKuroMarketPublicSnapshot(ctx, env) {
   const task = (async () => {
-    try {
-      await publishKuroMarketPublicSnapshot(env);
-    } catch (error) {
-      console.error("KURO MARKET Turso public snapshot publish failed", String(error?.message || error).slice(0, 180));
+    const namespace = env?.KURO_MARKET_REALTIME;
+    if (!namespace || typeof namespace.idFromName !== "function") {
+      // Compatibility fallback for preview environments without the coalescer.
+      try {
+        await publishKuroMarketPublicSnapshot(env);
+      } catch (error) {
+        console.error("KURO MARKET Turso public snapshot publish failed", String(error?.message || error).slice(0, 180));
+      }
+      return;
     }
-    // The Durable Object reads the canonical state once per coalesced event,
-    // only when at least one realtime client is connected.
     try {
-      await publishKuroMarketRealtime(env);
+      const id = namespace.idFromName("global-market-feed");
+      const response = await namespace.get(id).fetch("https://kuro-market-realtime.internal/snapshot-refresh", {
+        method: "POST",
+        headers: { "X-Kuro-Market-Event": "worker-internal" }
+      });
+      if (!response.ok) throw new Error("Snapshot refresh queue failed: HTTP " + response.status);
     } catch (error) {
-      console.error("KURO MARKET realtime event dispatch failed", String(error?.message || error).slice(0, 180));
+      console.error("KURO MARKET snapshot refresh queue failed", String(error?.message || error).slice(0, 180));
     }
   })();
   if (ctx?.waitUntil) ctx.waitUntil(task);
