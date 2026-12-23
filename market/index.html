@@ -280,7 +280,7 @@ nav{display:none}main{padding-bottom:70px}.bal{display:none}.mode{margin-left:au
 <main id="view"></main>
 <div class="mnav" id="mnav"></div>
 
-<script src="/market/chart-core.js?v=20261223-chart-integrity1"></script>
+<script src="/market/chart-core.js?v=20261223-chart-integrity2"></script>
 <script src="/market/market-data.js?v=20261213-turso-public-read"></script>
 <script>
 /* ===== 市場表示の初期状態。共有設定・価格・ニュースはTurso公開スナップショットを読み取ります ===== */
@@ -527,7 +527,7 @@ function candles(sym,range,price,open){
  })).filter(bar=>bar.t>0&&bar.o>0&&bar.h>0&&bar.l>0&&bar.c>0&&
   [bar.t,bar.o,bar.h,bar.l,bar.c].every(Number.isFinite)):[];
  const points=Array.isArray(S.priceHistory?.[sym])?S.priceHistory[sym]:[];
- const live=toOHLC(points.slice().sort((a,b)=>Number(a?.[0])-Number(b?.[0])).map(point=>({
+ const live=toOHLC(points.filter(point=>Number(point?.[2])>0).slice().sort((a,b)=>Number(a?.[0])-Number(b?.[0])).map(point=>({
   t:Number(point?.[0]),price:Number(point?.[1]),volume:Math.max(0,Number(point?.[2])||0)
  })),range);
  const bars=mergeLiveBars(archived,live);
