@@ -45,7 +45,7 @@ test("payroll posts company cash, employee KCO and an immutable ledger entry in 
   assert.match(source, /"manual:" \+ String\(nowMs\)/);
   assert.match(source, /already_paid_this_cycle/);
   assert.match(source, /note: reason, reason/);
-  assert.match(source, /amount, reason, timestamp, timestamp/);
+  assert.match(source, /salary, reason, timestamp, timestamp/);
   assert.match(worker, /payrollExpenses/);
   assert.match(worker, /operating\.profit\+shopRevenue-payrollExpenses/);
 });
