@@ -300,7 +300,7 @@ const LIMIT=.2;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const f=(n,d=2)=>n===null||n===undefined||n===''||!Number.isFinite(Number(n))?'—':Number(n).toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
-const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(v>=0?'+':'')+f(v),cls=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':Number(v)>0?'up':Number(v)<0?'down':'flat',arw=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':Number(v)>0?'▲':Number(v)<0?'▼':'—';
+const sg=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(Number(v)>0?'+':'')+f(v),cls=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':Number(v)>0?'up':Number(v)<0?'down':'flat',arw=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':Number(v)>0?'▲':Number(v)<0?'▼':'—';
 const pct=c=>c&&Number(c.p)>0&&Number(c.o)>0?(Number(c.p)/Number(c.o)-1)*100:null;
 const val=id=>$(id).value,num=id=>+$(id).value,txt=id=>$(id).value.trim();
 let S=null,tab='dash',marketAccounts=[],marketAudit=[],marketTargetUserId='',marketStateVersion=1,marketAccountVersion=1;
