@@ -490,8 +490,9 @@ const arw=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'':v>=0?'▲':
 const pd=n=>String(n).padStart(2,'0');
 const cur=()=>S.cos.find(x=>x.s===sel)||S.cos[0];
 const tradedCompanies=()=>S.cos.filter(c=>Number(c.p)>0&&Array.isArray(S.priceHistory?.[c.s])&&S.priceHistory[c.s].length>0);
-const avgP=()=>{const L=tradedCompanies();return L.length?L.reduce((t,c)=>t+Number(c.p),0)/L.length:null};
-const avgO=()=>{const L=tradedCompanies().filter(c=>Number(c.o)>0);return L.length?L.reduce((t,c)=>t+Number(c.o),0)/L.length:null};
+// 市場全体の平均株価は約定履歴の有無ではなく、現在値が設定された全銘柄を対象にする。
+const avgP=()=>{const L=S.cos.filter(c=>Number.isFinite(Number(c.p))&&Number(c.p)>0);return L.length?L.reduce((t,c)=>t+Number(c.p),0)/L.length:null};
+const avgO=()=>{const L=S.cos.filter(c=>Number(c.p)>0&&Number.isFinite(Number(c.o))&&Number(c.o)>0);return L.length?L.reduce((t,c)=>t+Number(c.o),0)/L.length:null};
 function series(){return []}
 function spark(symbol,current,positive){
  let values=[];
