@@ -1043,8 +1043,6 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       ord:[],
       hist:[]
     });
-    const makerAccount=accountFromBotRow(makerRow);
-    const traderAccount=accountFromBotRow(traderRow);
     const configuredMaxSymbols=Math.max(1,Math.min(30,Number(setting.max_symbols_per_tick)||3));
     const maxSymbols=strategyMode==="active"
       ?Math.max(1,Math.ceil(configuredMaxSymbols*(.5+.5*levelSkill)))
@@ -1054,74 +1052,154 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       activity_percent:activityPercent,
       max_order_value_kco:Math.max(1000,Number(setting.max_order_value_kco)||625000)
     };
-    const orderedCompanies=rankAggregateCompanies(companies,state,strategyMode,batchId);
-    const seedTrades=await seedMarketMakerInventory(
-      db,state,orderedCompanies,makerAccount,strategySettings,maxSymbols,scheduledAt
-    );
-    const makerOrders=buildAggregateMarketMakerOrders(
-      orderedCompanies,state,makerAccount,strategySettings,strategyMode,level,maxSymbols,scheduledAt
-    );
-    const traderPlan=buildAggregateTraderOrderPlan(
-      orderedCompanies,state,traderAccount,strategySettings,strategyMode,level,maxSymbols,scheduledAt,makerOrders
-    );
-    const traderOrders=traderPlan.orders;
-    makerAccount.ord=makerOrders;
-    traderAccount.ord=traderOrders;
-    const makerChanged=seedTrades.length>0||JSON.stringify(marketParseJson(makerRow.orders_json,[]))!==JSON.stringify(makerOrders);
-    const traderChanged=JSON.stringify(marketParseJson(traderRow.orders_json,[]))!==JSON.stringify(traderOrders);
-    const makerBids=makerOrders.filter(order=>order.side==="buy");
-    const makerAsks=makerOrders.filter(order=>order.side==="sell");
-    const traderBuys=traderOrders.filter(order=>order.side==="buy");
-    const traderSells=traderOrders.filter(order=>order.side==="sell");
-
+    // One Cloudflare Cron invocation still starts each minute. At high activity,
+    // run several fresh order/matching rounds inside that minute instead of only
+    // increasing the size of one order.
+    const activityRoundScale=strategyMode==="active"?(.5+.5*levelSkill):0;
+    const microRoundsTarget=strategyMode==="active"
+      ?Math.max(1,Math.min(10,Math.ceil(activityPercent/100*activityRoundScale)))
+      :1;
+    const configuredRoundDelay=Number(options?.microRoundDelayMs);
+    const microRoundDelayMs=Number.isFinite(configuredRoundDelay)&&configuredRoundDelay>=0
+      ?Math.min(5000,configuredRoundDelay)
+      :(microRoundsTarget>1?2500:0);
     const priorTradeRows=await marketGetAll(db.prepare(
-      "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 400"
+      "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
     ));
     const priorTradeIds=new Set(priorTradeRows.map(row=>String(row.id)));
-    const operations=[
-      db.prepare("INSERT INTO market_bot_batches(batch_id,scheduled_at_ms,evaluated_count,trade_count,volume,notional,created_at) VALUES(?,?,?,?,?,?,?)")
-        .bind(batchId,scheduledAt,companies.length,0,0,0,now),
-      db.prepare("UPDATE market_bot_runtime SET cursor_bot_id=?,last_run_at=?,last_batch_id=?,version=version+1,updated_at=? WHERE id=1 AND version=? AND EXISTS(SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1)")
-        .bind(MARKET_BOT_ID,now,batchId,now,Number(runtime.version)||1)
-    ];
-    const addBotUpdate=(row,account,tradeRows)=>{
-      operations.push(db.prepare(
-        "UPDATE market_bot_portfolios SET cash=?,holdings_json=?,orders_json=?,trade_count=trade_count+?,"+
-        "last_trade_at=CASE WHEN ?>0 THEN ? ELSE last_trade_at END,version=version+1,updated_at=? WHERE bot_id=? AND version=?"
-      ).bind(
-        account.cash,JSON.stringify(account.hold),JSON.stringify(account.ord),
-        tradeRows.length,tradeRows.length,now,now,row.bot_id,Number(row.version)||1
-      ));
-      for(const trade of tradeRows){
-        operations.push(db.prepare(
-          "INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at,match_id,counterparty_bot_id,trade_type) "+
-          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
-        ).bind(
-          crypto.randomUUID(),row.bot_id,trade.symbol,trade.side,trade.quantity,trade.price,
-          trade.notional,trade.fee,now,String(trade.matchId||""),String(trade.counterpartyBotId||""),
-          trade.tradeType==="inventory_seed"?"inventory_seed":"bot_user"
-        ));
-      }
-    };
-    if(makerChanged||seedTrades.length)addBotUpdate(makerRow,makerAccount,seedTrades);
-    else addBotUpdate(makerRow,makerAccount,[]);
-    if(traderChanged)addBotUpdate(traderRow,traderAccount,[]);
-    if(makerChanged||traderChanged||seedTrades.length){
-      operations.push(db.prepare(
-        "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
-      ).bind(JSON.stringify(state),now,Number(shared.version)));
-    }
-    await marketGuardedBatch(db,operations);
-
+    let roundsCompleted=0;
+    let evaluatedTotal=0;
+    let marketMakerOrdersPlaced=0;
+    let traderOrdersPlaced=0;
+    let inventorySeedTrades=0;
+    let portfolioWrites=0;
     let pendingOrdersProcessed=false;
-    try{
-      await marketExecutePendingOrders(db,await marketGetSharedRow(db));
-      pendingOrdersProcessed=true;
-    }catch(error){
-      console.error("[KURO MARKET BOT] dual participant order pass failed",String(error?.message||error).slice(0,180));
+    let pendingOrdersError="";
+    let marketMakerBidOrders=0;
+    let marketMakerAskOrders=0;
+    let traderBuyOrders=0;
+    let traderSellOrders=0;
+    let marketMakerAskShares=0;
+    let traderBuyShares=0;
+    const traderDiagnostics=[];
+    for(let roundIndex=0;roundIndex<microRoundsTarget;roundIndex++){
+      if(roundIndex>0&&microRoundDelayMs>0){
+        await new Promise(resolve=>setTimeout(resolve,microRoundDelayMs));
+      }
+      if(roundIndex>0){
+        const latestSetting=await db.prepare("SELECT enabled FROM market_bot_settings WHERE id=1").first();
+        if(Number(latestSetting?.enabled)!==1)break;
+      }
+      const roundScheduledAt=scheduledAt+roundIndex*3000;
+      const roundNow=new Date(roundScheduledAt).toISOString();
+      const roundShared=roundIndex===0?shared:await marketGetSharedRow(db);
+      if(!roundShared)break;
+      const roundState=marketNormalizeState(marketParseJson(roundShared.state_json,{}));
+      if(roundState.halt)break;
+      const roundCompanies=roundState.cos.filter(company=>
+        Number(company.sh)>0&&(
+          (Number(company.p)>0&&Number(company.o)>0)||aggregateHasPrimaryOffer(company,roundState)
+        )
+      );
+      if(!roundCompanies.length)break;
+      const roundBotRows=roundIndex===0?botRows:await marketGetAll(db.prepare(
+        "SELECT bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version,updated_at "+
+        "FROM market_bot_portfolios ORDER BY bot_id"
+      ));
+      const roundMakerRow=roundBotRows.find(row=>row.bot_id==="kuro-market-maker");
+      const roundTraderRow=roundBotRows.find(row=>row.bot_id==="kuro-market-trader");
+      if(!roundMakerRow||!roundTraderRow)break;
+      const makerAccount=accountFromBotRow(roundMakerRow);
+      const traderAccount=accountFromBotRow(roundTraderRow);
+      const orderedCompanies=rankAggregateCompanies(
+        roundCompanies,roundState,strategyMode,batchId+":round:"+roundIndex
+      );
+      const seedTrades=roundIndex===0
+        ?await seedMarketMakerInventory(
+          db,roundState,orderedCompanies,makerAccount,strategySettings,maxSymbols,roundScheduledAt
+        )
+        :[];
+      const makerOrders=buildAggregateMarketMakerOrders(
+        orderedCompanies,roundState,makerAccount,strategySettings,strategyMode,level,maxSymbols,roundScheduledAt
+      );
+      const traderPlan=buildAggregateTraderOrderPlan(
+        orderedCompanies,roundState,traderAccount,strategySettings,strategyMode,level,maxSymbols,
+        roundScheduledAt,makerOrders
+      );
+      const traderOrders=traderPlan.orders;
+      makerAccount.ord=makerOrders;
+      traderAccount.ord=traderOrders;
+      const makerChanged=seedTrades.length>0||
+        JSON.stringify(marketParseJson(roundMakerRow.orders_json,[]))!==JSON.stringify(makerOrders);
+      const traderChanged=
+        JSON.stringify(marketParseJson(roundTraderRow.orders_json,[]))!==JSON.stringify(traderOrders);
+      const makerBids=makerOrders.filter(order=>order.side==="buy");
+      const makerAsks=makerOrders.filter(order=>order.side==="sell");
+      const traderBuys=traderOrders.filter(order=>order.side==="buy");
+      const traderSells=traderOrders.filter(order=>order.side==="sell");
+      const operations=[];
+      if(roundIndex===0){
+        operations.push(
+          db.prepare("INSERT INTO market_bot_batches(batch_id,scheduled_at_ms,evaluated_count,trade_count,volume,notional,created_at) VALUES(?,?,?,?,?,?,?)")
+            .bind(batchId,scheduledAt,0,0,0,0,now),
+          db.prepare("UPDATE market_bot_runtime SET cursor_bot_id=?,last_run_at=?,last_batch_id=?,version=version+1,updated_at=? WHERE id=1 AND version=? AND EXISTS(SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1)")
+            .bind(MARKET_BOT_ID,now,batchId,now,Number(runtime.version)||1)
+        );
+      }
+      const addBotUpdate=(row,account,tradeRows)=>{
+        operations.push(db.prepare(
+          "UPDATE market_bot_portfolios SET cash=?,holdings_json=?,orders_json=?,trade_count=trade_count+?,"+
+          "last_trade_at=CASE WHEN ?>0 THEN ? ELSE last_trade_at END,version=version+1,updated_at=? WHERE bot_id=? AND version=?"
+        ).bind(
+          account.cash,JSON.stringify(account.hold),JSON.stringify(account.ord),
+          tradeRows.length,tradeRows.length,roundNow,roundNow,row.bot_id,Number(row.version)||1
+        ));
+        for(const trade of tradeRows){
+          operations.push(db.prepare(
+            "INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at,match_id,counterparty_bot_id,trade_type) "+
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
+          ).bind(
+            crypto.randomUUID(),row.bot_id,trade.symbol,trade.side,trade.quantity,trade.price,
+            trade.notional,trade.fee,roundNow,String(trade.matchId||""),String(trade.counterpartyBotId||""),
+            trade.tradeType==="inventory_seed"?"inventory_seed":"bot_user"
+          ));
+        }
+      };
+      addBotUpdate(roundMakerRow,makerAccount,seedTrades);
+      if(traderChanged)addBotUpdate(roundTraderRow,traderAccount,[]);
+      if(makerChanged||traderChanged||seedTrades.length){
+        operations.push(db.prepare(
+          "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=NULL WHERE id=1 AND version=?"
+        ).bind(JSON.stringify(roundState),roundNow,Number(roundShared.version)));
+      }
+      await marketGuardedBatch(db,operations);
+      roundsCompleted++;
+      evaluatedTotal+=roundCompanies.length;
+      marketMakerOrdersPlaced+=makerOrders.length;
+      traderOrdersPlaced+=traderOrders.length;
+      inventorySeedTrades+=seedTrades.length;
+      portfolioWrites+=1+(traderChanged?1:0);
+      marketMakerBidOrders+=makerBids.length;
+      marketMakerAskOrders+=makerAsks.length;
+      traderBuyOrders+=traderBuys.length;
+      traderSellOrders+=traderSells.length;
+      marketMakerAskShares+=makerAsks.reduce((sum,item)=>sum+item.q,0);
+      traderBuyShares+=traderBuys.reduce((sum,item)=>sum+item.q,0);
+      for(const item of traderPlan.diagnostics)traderDiagnostics.push({...item,round:roundIndex+1});
+      try{
+        await marketExecutePendingOrders(db,await marketGetSharedRow(db));
+        pendingOrdersProcessed=true;
+      }catch(error){
+        pendingOrdersError=String(error?.message||error).slice(0,180);
+        console.error("[KURO MARKET BOT] micro-round matching failed",{
+          batchId,round:roundIndex+1,error:pendingOrdersError
+        });
+        break;
+      }
     }
+    if(roundsCompleted===0)return{skipped:true,reason:"no_micro_round_completed",batchId};
     const newTradeRows=(await marketGetAll(db.prepare(
-      "SELECT id,match_id,trade_type,bot_id,symbol,side,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 400"
+      "SELECT id,match_id,trade_type,bot_id,symbol,side,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
     ))).filter(row=>!priorTradeIds.has(String(row.id))&&row.trade_type!=="inventory_seed");
     const groupedTrades=new Map();
     for(const trade of newTradeRows){
@@ -1136,6 +1214,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     const botToBotMatches=actualTrades.filter(item=>item.trade_type==="bot_to_bot").length;
     const botUserMatches=actualTrades.filter(item=>item.trade_type!=="bot_to_bot").length;
     await db.prepare(
+      "UPDATE market_bot_batches SET evaluated_count=? WHERE batch_id=?"
+    ).bind(evaluatedTotal,batchId).run();
+    await db.prepare(
       "UPDATE market_bot_batches SET trade_count=?,volume=?,notional=? WHERE batch_id=?"
     ).bind(actualTrades.length,totalVolume,totalNotional,batchId).run();
 
@@ -1143,38 +1224,64 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       "SELECT bot_id,orders_json FROM market_bot_portfolios"
     ));
     const openOrders=freshBots.reduce((sum,row)=>sum+marketParseJson(row.orders_json,[]).length,0);
-    const tradedSymbols=new Set(newTradeRows
-      .filter(item=>String(item.bot_id||"")==="kuro-market-trader")
-      .map(item=>String(item.symbol||"").trim().toUpperCase()).filter(Boolean));
-    const symbolDiagnostics=traderPlan.diagnostics.map(item=>({
-      ...item,matched:tradedSymbols.has(String(item.symbol||"").toUpperCase())
+    const tradedSymbols=new Map();
+    for(const item of newTradeRows){
+      if(String(item.bot_id||"")!=="kuro-market-trader")continue;
+      const symbol=String(item.symbol||"").trim().toUpperCase();
+      if(symbol)tradedSymbols.set(symbol,(tradedSymbols.get(symbol)||0)+1);
+    }
+    const symbolStats=new Map();
+    for(const item of traderDiagnostics){
+      let stat=symbolStats.get(item.symbol);
+      if(!stat){
+        stat={symbol:item.symbol,evaluations:0,signalCount:0,orderCount:0,lastSignal:"none",lastStatus:"",matchedTradeCount:0};
+        symbolStats.set(item.symbol,stat);
+      }
+      stat.evaluations++;
+      if(item.signal!=="none")stat.signalCount++;
+      if(item.orderQuantity>0)stat.orderCount++;
+      stat.lastSignal=item.signal;
+      stat.lastStatus=item.status;
+    }
+    for(const [symbol,count] of tradedSymbols){
+      const stat=symbolStats.get(symbol);
+      if(stat)stat.matchedTradeCount=count;
+    }
+    const symbolDiagnostics=[...symbolStats.values()].map(item=>({
+      ...item,matched:item.matchedTradeCount>0
     }));
     const diagnosticCounts=symbolDiagnostics.reduce((counts,item)=>{
-      counts[item.status]=(counts[item.status]||0)+1;
+      counts[item.lastStatus]=(counts[item.lastStatus]||0)+1;
       return counts;
     },{});
-    console.info("[KURO MARKET BOT SYMBOL DIAGNOSTICS]",JSON.stringify({
+    console.info("[KURO MARKET BOT MICRO-ROUNDS]",JSON.stringify({
       batchId,activityPercent,strategyMode,level,
-      signalCount:symbolDiagnostics.filter(item=>item.signal!=="none").length,
-      orderCount:traderOrders.length,matchedSymbols:[...tradedSymbols],
-      statusCounts:diagnosticCounts,symbols:symbolDiagnostics.slice(0,30)
+      roundsCompleted,microRoundsTarget,microRoundDelayMs,
+      evaluated:evaluatedTotal,ordersPlaced:marketMakerOrdersPlaced+traderOrdersPlaced,
+      traderSignalCount:traderDiagnostics.filter(item=>item.signal!=="none").length,
+      executed:actualTrades.length,volume:totalVolume,
+      statusCounts:diagnosticCounts,symbols:symbolDiagnostics.slice(0,30),
+      matchingError:pendingOrdersError||null
     }));
     return{
-      databaseSource,batchId,evaluated:companies.length,executed:actualTrades.length,
-      volume:totalVolume,notional:totalNotional,executedAt:now,
-      engine:"dual_market_bots",portfolioWrites:(makerChanged||traderChanged||seedTrades.length)?2:0,
-      pendingOrdersProcessed,marketMakerOrdersPlaced:makerOrders.length,
-      traderOrdersPlaced:traderOrders.length,inventorySeedTrades:seedTrades.length,
+      databaseSource,batchId,evaluated:evaluatedTotal,executed:actualTrades.length,
+      volume:totalVolume,notional:totalNotional,executedAt:new Date().toISOString(),
+      engine:"dual_market_bots",portfolioWrites,
+      pendingOrdersProcessed,pendingOrdersError:pendingOrdersError||null,
+      microRounds:roundsCompleted,microRoundsTarget,
+      marketMakerOrdersPlaced,traderOrdersPlaced,inventorySeedTrades,
       diagnostics:{
-        marketMakerBidOrders:makerBids.length,marketMakerAskOrders:makerAsks.length,
-        traderBuyOrders:traderBuys.length,traderSellOrders:traderSells.length,
-        marketMakerAskShares:makerAsks.reduce((sum,item)=>sum+item.q,0),
-        traderBuyShares:traderBuys.reduce((sum,item)=>sum+item.q,0),
+        marketMakerBidOrders,marketMakerAskOrders,
+        traderBuyOrders,traderSellOrders,
+        marketMakerAskShares,traderBuyShares,
         botToBotMatches,botUserMatches,openBotOrders:openOrders,
-        traderSignalCount:symbolDiagnostics.filter(item=>item.signal!=="none").length,
-        matchedSymbols:[...tradedSymbols],symbolStatusCounts:diagnosticCounts,symbols:symbolDiagnostics
+        traderSignalCount:traderDiagnostics.filter(item=>item.signal!=="none").length,
+        matchedSymbols:[...tradedSymbols.keys()],symbolStatusCounts:diagnosticCounts,symbols:symbolDiagnostics
       },
-      settings:{effectiveIntervalSeconds,maxSymbolsPerTick:maxSymbols,activityPercent,level,strategyMode,strategyLevels,timingMode}
+      settings:{
+        effectiveIntervalSeconds,maxSymbolsPerTick:maxSymbols,activityPercent,level,strategyMode,
+        strategyLevels,timingMode,microRoundsPerMinute:roundsCompleted
+      }
     };
   }catch(error){
     const message=String(error?.message||error).slice(0,180);
