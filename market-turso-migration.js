@@ -243,7 +243,8 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     source: "system",
     name: table.name,
     createSql: table.createSql,
-    indexes: Array.isArray(table.indexes) ? table.indexes : []
+    indexes: Array.isArray(table.indexes) ? table.indexes : [],
+    triggers: Array.isArray(table.triggers) ? table.triggers : []
   })).sort((left, right) => left.name.localeCompare(right.name));
   if (!tables.length) return { ok: false, status: "blocked", reason: "no_market_schema_found" };
   const schemasByName = new Map();
@@ -294,6 +295,9 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       });
       for (const indexSql of table.indexes || []) {
         schemaStatements.push({ sql: String(indexSql), wantRows: false });
+      }
+      for (const triggerSql of table.triggers || []) {
+        schemaStatements.push({ sql: String(triggerSql), wantRows: false });
       }
     }
     await tursoExecBatch(env, schemaStatements);
@@ -389,6 +393,9 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
     const expectedIndexes = tables.flatMap(table =>
       (table.indexes || []).map(sql => String(sql).match(/CREATE INDEX IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1])
     ).filter(Boolean);
+    const expectedTriggers = tables.flatMap(table =>
+      (table.triggers || []).map(sql => String(sql).match(/CREATE TRIGGER IF NOT EXISTS\s+([A-Za-z0-9_]+)/i)?.[1])
+    ).filter(Boolean);
     if (expectedIndexes.length) {
       const quotedIndexes = expectedIndexes.map(name => "'" + name.replace(/'/g, "''") + "'").join(",");
       const actualIndexes = await tursoRows(env,
@@ -397,6 +404,16 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       const actualIndexNames = new Set(actualIndexes.map(row => String(row.name || "")));
       for (const name of expectedIndexes) {
         if (!actualIndexNames.has(name)) throw new Error("Canonical index missing: " + name);
+      }
+    }
+    if (expectedTriggers.length) {
+      const quotedTriggers = expectedTriggers.map(name => "'" + name.replace(/'/g, "''") + "'").join(",");
+      const actualTriggers = await tursoRows(env,
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" + quotedTriggers + ")"
+      );
+      const actualTriggerNames = new Set(actualTriggers.map(row => String(row.name || "")));
+      for (const name of expectedTriggers) {
+        if (!actualTriggerNames.has(name)) throw new Error("Canonical trigger missing: " + name);
       }
     }
 
