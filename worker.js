@@ -41,10 +41,33 @@ function isKuroMarketCompanyPublicWriteAction(action) {
   return KURO_MARKET_COMPANY_PUBLIC_WRITE_ACTIONS.has(String(action || ""));
 }
 
-function queueKuroMarketPublicSnapshot(ctx, env) {
-  const task = publishKuroMarketPublicSnapshot(env).catch(error => {
-    console.error("KURO MARKET Turso public snapshot publish failed", String(error?.message || error).slice(0, 180));
+async function publishKuroMarketRealtime(env) {
+  const namespace = env?.KURO_MARKET_REALTIME;
+  if (!namespace || typeof namespace.idFromName !== "function") return { skipped: true, reason: "realtime_binding_unavailable" };
+  const id = namespace.idFromName("global-market-feed");
+  const response = await namespace.get(id).fetch("https://kuro-market-realtime.internal/publish", {
+    method: "POST",
+    headers: { "X-Kuro-Market-Event": "worker-internal" }
   });
+  if (!response.ok) throw new Error("KURO MARKET realtime event failed: HTTP " + response.status);
+  return response.json().catch(() => ({ ok: true }));
+}
+
+function queueKuroMarketPublicSnapshot(ctx, env) {
+  const task = (async () => {
+    try {
+      await publishKuroMarketPublicSnapshot(env);
+    } catch (error) {
+      console.error("KURO MARKET Turso public snapshot publish failed", String(error?.message || error).slice(0, 180));
+    }
+    // The Durable Object reads the canonical state once per coalesced event,
+    // only when at least one realtime client is connected.
+    try {
+      await publishKuroMarketRealtime(env);
+    } catch (error) {
+      console.error("KURO MARKET realtime event dispatch failed", String(error?.message || error).slice(0, 180));
+    }
+  })();
   if (ctx?.waitUntil) ctx.waitUntil(task);
   else return task;
 }
@@ -6874,9 +6897,31 @@ export default {
         if (runMarketSnapshot) {
           try {
             const published = await publishKuroMarketPublicSnapshot(env);
-            if (published?.published) console.log("KURO MARKET public Turso snapshot refreshed", published.version);
+            if (published?.published) {
+              console.log("KURO MARKET public Turso snapshot refreshed", published.version);
+              await publishKuroMarketRealtime(env);
+            }
           } catch (publishError) {
             console.error("KURO MARKET scheduled Turso snapshot refresh failed", String(publishError?.message || publishError).slice(0, 180));
+          }
+        }
+
+        // Scheduled systems can update company values, prices, orders or FX.
+        // Publish one event after the scheduled lane completes, never on a timer.
+        const scheduledMarketResults = [
+          runMarketAiCompanies ? marketAiCompanies : null,
+          runMarketPayroll ? marketPayroll : null,
+          runMarketSupplyReview ? marketSupplyReview : null,
+          runMarketEconomy ? marketEconomy : null
+        ];
+        const scheduledMarketChanged = scheduledMarketResults.some(result =>
+          result && result.skipped !== true && result.ok !== false
+        );
+        if (scheduledMarketChanged || Number(marketBots?.executed) > 0) {
+          try {
+            await publishKuroMarketRealtime(env);
+          } catch (realtimeError) {
+            console.error("KURO MARKET scheduled realtime dispatch failed", String(realtimeError?.message || realtimeError).slice(0, 180));
           }
         }
 
