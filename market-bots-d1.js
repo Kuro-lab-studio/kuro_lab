@@ -73,9 +73,20 @@ async function ensureAggregateBotPortfolio(db) {
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS market_bot_portfolio (" +
     "id INTEGER PRIMARY KEY CHECK(id=1),cash REAL NOT NULL DEFAULT 125000000," +
-    "holdings_json TEXT NOT NULL DEFAULT '{}',trade_count INTEGER NOT NULL DEFAULT 0," +
-    "last_trade_at TEXT,version INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL)"
+    "holdings_json TEXT NOT NULL DEFAULT '{}',orders_json TEXT NOT NULL DEFAULT '[]'," +
+    "trade_count INTEGER NOT NULL DEFAULT 0,last_trade_at TEXT," +
+    "version INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL)"
   ).run();
+
+  const portfolioInfo = await db.prepare("PRAGMA table_info(market_bot_portfolio)").all();
+  const portfolioColumns = new Set((portfolioInfo?.results || []).map(row => String(row.name || "")));
+  if (!portfolioColumns.has("orders_json")) {
+    try {
+      await db.prepare("ALTER TABLE market_bot_portfolio ADD COLUMN orders_json TEXT NOT NULL DEFAULT '[]'").run();
+    } catch (error) {
+      if (!/duplicate column name/i.test(String(error?.message || error))) throw error;
+    }
+  }
 
   const info = await db.prepare("PRAGMA table_info(market_bot_settings)").all();
   const columns = new Set((info?.results || []).map(row => String(row.name || "")));
