@@ -1458,7 +1458,7 @@ document.addEventListener('visibilitychange',()=>{
  if(tab==='home')loadMarketNews();
  if(tab==='market'&&marketScreen==='detail')refreshMarketOrderBook();
 });
-buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(refreshMarketOrderBook,15000);setInterval(loadMarketNews,300000);
+buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(refreshMarketOrderBook,60000);setInterval(loadMarketNews,600000);
 </script>
 <script src="/market/market-number-format.js?v=20261217-decimals-1" defer></script>
 </body>
