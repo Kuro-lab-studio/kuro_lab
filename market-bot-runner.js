@@ -55,8 +55,6 @@ export class KuroMarketBotRunner {
     const exactScheduledAt = Number(scheduledTime) > 0 ? Number(scheduledTime) : Date.now();
     const startAt = minuteStart(exactScheduledAt);
     const minuteKey = String(startAt);
-    if (Number(result?.executed) > 0) await this.publishRealtimeEvent();
-
     const current = await this.state.storage.get(RUN_STORAGE_KEY);
     if (current && current.minuteKey === minuteKey) {
       return {
@@ -141,6 +139,8 @@ export class KuroMarketBotRunner {
         error: result.error
       });
     }
+
+    if (Number(result?.executed) > 0) await this.publishRealtimeEvent();
 
     const current = await this.state.storage.get(RUN_STORAGE_KEY);
     if (!current || current.minuteKey !== run.minuteKey) return;
