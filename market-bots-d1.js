@@ -1077,7 +1077,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     const configuredRoundDelay=Number(options?.microRoundDelayMs);
     const microRoundDelayMs=Number.isFinite(configuredRoundDelay)&&configuredRoundDelay>=0
       ?Math.min(5000,configuredRoundDelay)
-      :(microRoundsTarget>1?750:0);
+      :(microRoundsTarget>1?1000:0);
     const priorTradeRows=await marketGetAll(db.prepare(
       "SELECT id FROM market_bot_trades ORDER BY created_at DESC LIMIT 2000"
     ));
