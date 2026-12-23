@@ -41,11 +41,16 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
     initialState.companyIdentitySeq = identitySeq;
   }
   const sharedRow = { id: 1, state_json: JSON.stringify(initialState), version: 1, config_version: 1, last_tick_ms: Date.now(), updated_at: new Date().toISOString() };
-  const botPortfolioRows = botPortfolios || botAccounts.map((row,index)=>({
-    bot_id:"kuro-market-bot-"+(index+1),bot_name:"テストBOT "+(index+1),role:"market_maker",
-    cash:100000,holdings_json:row.holdings_json||"{}",orders_json:row.orders_json||"[]",
-    trade_count:0,last_trade_at:null,version:1,updated_at:createdAt
-  }));
+  const botPortfolioRows = botPortfolios || (botPortfolio
+    ? [Object.assign(botPortfolio,{
+        bot_id:"kuro-market-maker",bot_name:"BOT A：マーケットメーカー",
+        role:"market_maker",user_id:"kuro-market-maker"
+      })]
+    : botAccounts.map((row,index)=>({
+        bot_id:"kuro-market-bot-"+(index+1),bot_name:"テストBOT "+(index+1),role:"market_maker",
+        cash:100000,holdings_json:row.holdings_json||"{}",orders_json:row.orders_json||"[]",
+        trade_count:0,last_trade_at:null,version:1,updated_at:createdAt
+      })));
   const botTradeRows=[];
   let runtimeValue = null;
   return {
@@ -185,6 +190,24 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
               target.trade_count=Number(target.trade_count||0)+Number(values[3]||0);
               if(Number(values[4]||0)>0)target.last_trade_at=values[5];
               target.updated_at=values[6];target.version=Number(target.version||1)+1;
+            }
+          }
+          if (/UPDATE market_bot_portfolios SET holdings_json=/.test(sql)) {
+            const target=botPortfolioRows.find(row=>String(row.bot_id)===String(values[2]||""));
+            if(target&&Number(target.version||1)===Number(values[3]||1)){
+              target.holdings_json=values[0];target.updated_at=values[1];target.version++;
+            }
+          }
+          if (/UPDATE market_bot_portfolios SET cash=cash\+/.test(sql)) {
+            const path=String(values[1]||"");
+            const symbol=path.match(/^\$\."([^"]+)"\.q$/)?.[1]||"";
+            for(const target of botPortfolioRows){
+              let holdings={};try{holdings=JSON.parse(target.holdings_json||"{}")}catch(_){}
+              const quantity=Math.max(0,Number(holdings?.[symbol]?.q)||0);
+              if(quantity>0){
+                target.cash=Number(target.cash||0)+Number(values[0])*quantity;
+                target.updated_at=values[2];target.version=Number(target.version||1)+1;
+              }
             }
           }
           if (/UPDATE market_bot_portfolio SET cash=.*orders_json/.test(sql) && botPortfolio) {
@@ -2401,8 +2424,9 @@ test("company dividend includes and credits the aggregate BOT shareholder portfo
     assert.equal(result.botShares, 5);
     assert.equal(result.total, 10);
   });
-  assert.ok(db.calls.some(call => /UPDATE market_bot_portfolio SET cash=cash\+\?/.test(call.sql || "")),
-    "BOT dividend cash must be credited to the aggregate BOT account");
+  assert.ok(db.calls.some(call => /UPDATE market_bot_portfolios SET cash=cash\+\?/.test(call.sql || "")),
+    "BOT dividend cash must be credited to the independent BOT portfolio");
+  assert.equal(db.botPortfolioRows[0].cash,100010);
 });
 
 
