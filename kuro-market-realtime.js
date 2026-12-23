@@ -66,7 +66,10 @@ export class KuroMarketRealtime {
         await this.state.storage.put("lastPublishedAt", lastPublishedAt);
       }
       const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
-      server.send(JSON.stringify(marketPayload(row, connectedAt, lastPublishedAt || connectedAt)));
+      // The public browser snapshot may be up to 15 seconds behind. Backfill
+      // that small window for this new socket; chart history merging de-duplicates
+      // points already present in the browser cache.
+      server.send(JSON.stringify(marketPayload(row, connectedAt, Math.max(0, connectedAt - 15000))));
     } catch (error) {
       server.close(1011, "market snapshot unavailable");
       return Response.json({ error: "market_snapshot_unavailable" }, { status: 503 });
@@ -92,7 +95,7 @@ export class KuroMarketRealtime {
         try { socket.send(encoded); delivered++; }
         catch (_) { try { socket.close(1011, "send failed"); } catch (_) {} }
       }
-      if (delivered) await this.state.storage.put("lastPublishedAt", now);
+      if (delivered) await this.state.storage.put("lastPublishedAt", Math.max(0, now - 1));
     } catch (error) {
       console.error("KURO MARKET realtime event publish failed", error?.message || error);
       // Cloudflare retries failed Durable Object alarms; never create a timer
