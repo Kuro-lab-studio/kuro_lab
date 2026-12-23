@@ -3047,7 +3047,7 @@ async function renameMarketCompanySymbol(db, authDb, sharedRow, current, company
     Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)
   );
   const requiredOperations = [sharedUpdate, ...accountUpdates];
-  if (botPortfolioUpdate) requiredOperations.push(botPortfolioUpdate);
+  if (botPortfolioUpdates.length) requiredOperations.push(...botPortfolioUpdates);
   let authReferencesMoved = false;
   try {
     if (authDb !== db && referenceUpdates.authOperations.length) {
