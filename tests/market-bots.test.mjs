@@ -24,6 +24,27 @@ test("higher market AI levels use more selective entry thresholds",()=>{
  assert.equal(chooseAggregateSide(company,state,{},1000),null);
 });
 
+test("1000% activity widens active entry opportunities and scales order size",()=>{
+ const volatileCompany={s:"KRTC",p:130,o:100,sh:100000};
+ assert.equal(chooseAggregateSide(volatileCompany,state,{},1000,"active",100),null);
+ assert.equal(chooseAggregateSide(volatileCompany,state,{},1000,"active",1000),"buy");
+
+ const company={s:"KRTC",p:100,o:100,sh:100000};
+ const baseline=buildAggregateTraderOrders(
+  [company],state,{cash:100000000,hold:{}},
+  {activity_percent:100,max_order_value_kco:50000000},"active",1000,10,1700000000000
+ );
+ const maximum=buildAggregateTraderOrders(
+  [company],state,{cash:100000000,hold:{}},
+  {activity_percent:1000,max_order_value_kco:50000000},"active",1000,10,1700000000000
+ );
+ assert.equal(baseline.length,1);
+ assert.equal(maximum.length,1);
+ assert.equal(baseline[0].q,250);
+ assert.equal(maximum[0].q,2500);
+ assert.equal(maximum[0].side,"buy");
+});
+
 test("market AI can price an unquoted IPO from its primary issue lot",()=>{
  const company={s:"KIPO",p:0,o:0,sh:100000};
  const ipoState={
