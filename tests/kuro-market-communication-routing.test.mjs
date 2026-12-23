@@ -42,7 +42,7 @@ test("public market reads use the same-origin Worker cache without exposing data
 });
 
 test("Worker and browser cache public market snapshots for 30 seconds", () => {
-  assert.match(reader, /CACHE_MS = 15000/);
+  assert.match(reader, /CACHE_MS = 30000/);
   assert.match(worker, /"Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0"/);
   assert.match(worker, /readKuroMarketPublicSnapshot/);
   assert.doesNotMatch(worker, /config\.token/);
