@@ -257,6 +257,7 @@ test("scheduled market AI initializes two independent portfolios and sends both 
   assert.equal(result.portfolioWrites, 2);
   assert.ok(fixture.calls.portfolioUpdates >= 2);
   assert.ok(fixture.trades.some(item=>item.trade_type==="inventory_seed"));
+  assert.equal(JSON.parse(fixture.shared.state_json).cos[0].vol,0,"inventory initialization must not create a market trade print");
   assert.equal(fixture.portfolios.length,2);
   assert.equal(fixture.portfolios.reduce((sum,item)=>sum+item.cash,0)+fixture.trades.filter(item=>item.trade_type==="inventory_seed").reduce((sum,item)=>sum+item.notional+item.fee,0),125000000);
   assert.equal(fixture.runtime.cursor_bot_id, "kuro-market-maker");
