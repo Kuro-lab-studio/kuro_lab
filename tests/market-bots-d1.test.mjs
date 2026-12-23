@@ -304,7 +304,7 @@ test("active strategy uses its own level to keep quiet-market cadence active", a
   assert.equal(nextMinute.settings.effectiveIntervalSeconds, 60);
  });
 
-test("active 1000% mode expands a small-cap inventory target enough for twenty real fills", async () => {
+test("active 1000% mode keeps the backed small-cap inventory target and caps each spaced round", async () => {
   const fixture = makeAggregateDb({
     companies: [{
       s: "KRTC", n: "KURO TECH", sec: "Technology",
@@ -322,8 +322,10 @@ test("active 1000% mode expands a small-cap inventory target enough for twenty r
     { KURO_BACKEND_DB: fixture.db },
     { scheduledTime: fixture.now }
   );
-  assert.equal(result.executed, 20, "the backed 20% small-cap allocation should produce twenty actual match records");
-  assert.equal(result.diagnostics.botToBotMatches, 20);
+  assert.equal(result.executed, 2, "each independent round should consume only its two-slice budget");
+  assert.equal(result.diagnostics.botToBotMatches, 2);
+  assert.equal(result.tradeSliceBudgetPerRound, 2);
+  assert.equal(result.microRoundsTarget, 20);
   assert.equal(result.inventorySeedTrades, 1);
   assert.equal(result.settings.targetShareRatio, 0.2);
   const seeded = fixture.trades.find(item => item.trade_type === "inventory_seed");
