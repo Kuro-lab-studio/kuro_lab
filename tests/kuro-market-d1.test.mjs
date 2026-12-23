@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration } from "../kuro-market-d1.js";
+import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration, marketExecutePendingOrders } from "../kuro-market-d1.js";
 import { handleKuroMarketBotsRequest } from "../market-bots-d1.js";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -1592,6 +1592,49 @@ test("public market state reports current share inventory including human and BO
   assert.equal(inventory.isConsistent, true);
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_user_accounts AS account/.test(call.sql)));
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_bot_portfolios AS account/.test(call.sql)));
+});
+
+test("two independent market BOT accounts can trade against each other through the regular matcher", async () => {
+  const now=new Date().toISOString();
+  const state={
+    ...STATE,
+    cos:[{s:"KRTC",n:"KURO TECH",p:100,o:100,op:100,h:100,l:100,sh:1000000,vol:0}],
+    corp:{KRTC:{cash:0,treasury:0,auth:1000000,primaryAvailableShares:0,secondaryAvailableShares:999987,log:[]}},
+    legacyOrderCleanupVersion:1,
+    orderPolicyVersion:1,
+    priceHistory:{},priceBars:{}
+  };
+  const botPortfolios=[
+    {
+      bot_id:"kuro-market-maker",bot_name:"BOT A：マーケットメーカー",role:"market_maker",
+      cash:10000,holdings_json:JSON.stringify({KRTC:{q:10,a:90}}),
+      orders_json:JSON.stringify([{id:"a-ask",side:"sell",sym:"KRTC",q:5,lp:100,createdAtMs:1}]),
+      trade_count:0,last_trade_at:null,version:1,updated_at:now
+    },
+    {
+      bot_id:"kuro-market-trader",bot_name:"BOT B：アクティブトレーダー",role:"active_trader",
+      cash:10000,holdings_json:"{}",
+      orders_json:JSON.stringify([{id:"b-bid",side:"buy",sym:"KRTC",q:5,lp:100,createdAtMs:2}]),
+      trade_count:0,last_trade_at:null,version:1,updated_at:now
+    }
+  ];
+  const db=fakeDb({state,botPortfolios});
+  const shared=await db.prepare("SELECT id,state_json,version FROM market_shared_state WHERE id=1").first();
+  await marketExecutePendingOrders(db,shared);
+
+  const maker=db.botPortfolioRows.find(row=>row.bot_id==="kuro-market-maker");
+  const trader=db.botPortfolioRows.find(row=>row.bot_id==="kuro-market-trader");
+  assert.equal(JSON.parse(maker.holdings_json).KRTC.q,5);
+  assert.equal(JSON.parse(trader.holdings_json).KRTC.q,5);
+  assert.equal(JSON.parse(maker.orders_json).length,0);
+  assert.equal(JSON.parse(trader.orders_json).length,0);
+  assert.ok(maker.cash>10000,"maker receives the sale proceeds after the fee");
+  assert.ok(trader.cash<10000,"trader pays the purchase price and fee");
+  assert.equal(db.botTradeRows.length,2,"both bot legs are independently recorded");
+  assert.deepEqual(new Set(db.botTradeRows.map(row=>row.trade_type)),new Set(["bot_to_bot"]));
+  assert.equal(db.botTradeRows[0].match_id,db.botTradeRows[1].match_id);
+  assert.equal(db.botTradeRows[0].counterparty_bot_id,db.botTradeRows[1].bot_id);
+  assert.equal(db.botTradeRows[1].counterparty_bot_id,db.botTradeRows[0].bot_id);
 });
 
 test("public market state aggregates pending limit orders into price-level buy and sell boards", async () => {
