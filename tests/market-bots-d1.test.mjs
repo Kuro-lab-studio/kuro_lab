@@ -440,21 +440,12 @@ test("active 1000% mode is driven by twenty spaced Durable Object alarm rounds",
     async deleteAlarm() { alarmTime = null; }
   };
   const realtimeEvents = [];
-  const realtimeNamespace = {
-    idFromName(name) { assert.equal(name, "global-market-feed"); return name; },
-    get(id) {
-      return {
-        async fetch(request) {
-          realtimeEvents.push({ id, url: request.url, method: request.method, event: request.headers.get("X-Kuro-Market-Event") });
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
-        }
-      };
-    }
+  const runner = new KuroMarketBotRunner({ storage }, { KURO_BACKEND_DB: fixture.db });
+  // Isolate the runner's event hook from the Durable Object namespace adapter.
+  // The actual namespace path and auth marker are verified in the realtime test.
+  runner.publishRealtimeEvent = async () => {
+    realtimeEvents.push({ hook: "publishRealtimeEvent" });
   };
-  const runner = new KuroMarketBotRunner({ storage }, {
-    KURO_BACKEND_DB: fixture.db,
-    KURO_MARKET_REALTIME: realtimeNamespace
-  });
   const startedAt = fixture.now;
   const invalidMethod = await runner.fetch(new Request("https://market-bot-runner.internal/start", { method: "GET" }));
   assert.equal(invalidMethod.status, 404);
