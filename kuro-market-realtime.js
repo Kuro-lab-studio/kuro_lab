@@ -49,7 +49,9 @@ export class KuroMarketRealtime {
         : { sequence: 1, requestedAt: Date.now() };
       await this.state.storage.put(SNAPSHOT_REFRESH_KEY, next);
       const alarm = await this.state.storage.getAlarm();
-      if (alarm === null) await this.state.storage.setAlarm(Date.now() + EVENT_DEBOUNCE_MS);
+      if (alarm === null || alarm > Date.now() + EVENT_DEBOUNCE_MS) {
+        await this.state.storage.setAlarm(Date.now() + EVENT_DEBOUNCE_MS);
+      }
       return Response.json({ ok: true, queued: true, sequence: next.sequence });
     }
 
@@ -62,7 +64,9 @@ export class KuroMarketRealtime {
       const sockets = this.state.getWebSockets();
       if (!sockets.length) return Response.json({ ok: true, skipped: "no_connected_clients" });
       const alarm = await this.state.storage.getAlarm();
-      if (alarm === null) await this.state.storage.setAlarm(Date.now() + EVENT_DEBOUNCE_MS);
+      if (alarm === null || await this.state.storage.get(SNAPSHOT_REFRESH_KEY)) {
+        await this.state.storage.setAlarm(Date.now() + EVENT_DEBOUNCE_MS);
+      }
       return Response.json({ ok: true, queued: true });
     }
 
