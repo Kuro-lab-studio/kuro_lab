@@ -1121,7 +1121,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       console.error("[KURO MARKET BOT] dual participant order pass failed",String(error?.message||error).slice(0,180));
     }
     const newTradeRows=(await marketGetAll(db.prepare(
-      "SELECT id,match_id,trade_type,symbol,side,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 400"
+      "SELECT id,match_id,trade_type,bot_id,symbol,side,quantity,notional FROM market_bot_trades ORDER BY created_at DESC LIMIT 400"
     ))).filter(row=>!priorTradeIds.has(String(row.id))&&row.trade_type!=="inventory_seed");
     const groupedTrades=new Map();
     for(const trade of newTradeRows){
@@ -1143,7 +1143,9 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       "SELECT bot_id,orders_json FROM market_bot_portfolios"
     ));
     const openOrders=freshBots.reduce((sum,row)=>sum+marketParseJson(row.orders_json,[]).length,0);
-    const tradedSymbols=new Set(actualTrades.map(item=>String(item.symbol||"").trim().toUpperCase()).filter(Boolean));
+    const tradedSymbols=new Set(newTradeRows
+      .filter(item=>String(item.bot_id||"")==="kuro-market-trader")
+      .map(item=>String(item.symbol||"").trim().toUpperCase()).filter(Boolean));
     const symbolDiagnostics=traderPlan.diagnostics.map(item=>({
       ...item,matched:tradedSymbols.has(String(item.symbol||"").toUpperCase())
     }));
