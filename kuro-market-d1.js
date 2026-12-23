@@ -177,16 +177,15 @@ async function marketAccountWithOpenOrders(db) {
 
 async function marketBotPortfolioWithOpenOrders(db) {
   try {
-    const row = await db.prepare(
-      "SELECT id,cash,holdings_json,orders_json,version,updated_at " +
-      "FROM market_bot_portfolio WHERE id=1 " +
-      "AND EXISTS(SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1) LIMIT 1"
-    ).first();
-    if (!row) return null;
-    const openOrders = parseJson(row.orders_json, []);
-    if (!Array.isArray(openOrders) || !openOrders.length) return null;
-    return {
-      user_id: MARKET_BOT_PARTICIPANT_ID,
+    const rows = await getAll(db.prepare(
+      "SELECT bot_id AS user_id,bot_id,bot_name,role,cash,holdings_json,orders_json,version,updated_at " +
+      "FROM market_bot_portfolios " +
+      "WHERE EXISTS(SELECT 1 FROM market_bot_settings WHERE id=1 AND enabled=1) " +
+      "AND orders_json IS NOT NULL AND orders_json<>'' AND orders_json<>'[]' ORDER BY bot_id"
+    ));
+    return rows.map(row => ({
+      ...row,
+      user_id: String(row.bot_id || row.user_id || ""),
       cash: Number(row.cash) || 0,
       holdings_json: String(row.holdings_json || "{}"),
       wallets_json: "{}",
@@ -197,38 +196,73 @@ async function marketBotPortfolioWithOpenOrders(db) {
       created_at: row.updated_at || new Date().toISOString(),
       updated_at: row.updated_at || null,
       is_market_bot: true
-    };
+    }));
   } catch (error) {
     const message = String(error?.message || error);
-    if (/no such table.*market_bot_portfolio|no such table.*market_bot_settings|no such column.*orders_json/i.test(message)) return null;
-    throw error;
+    if (!/no such table.*market_bot_portfolios/i.test(message)) {
+      if (/no such table.*market_bot_settings|no such column.*orders_json/i.test(message)) return [];
+      throw error;
+    }
+    // Compatibility while an older deployment has not applied the dual-BOT schema.
+    try {
+      const row = await db.prepare(
+        "SELECT id,cash,holdings_json,orders_json,version,updated_at FROM market_bot_portfolio WHERE id=1 LIMIT 1"
+      ).first();
+      const orders = parseJson(row?.orders_json, []);
+      if (!row || !Array.isArray(orders) || !orders.length) return [];
+      return [{
+        user_id: MARKET_BOT_PARTICIPANT_ID, bot_id: MARKET_BOT_PARTICIPANT_ID,
+        bot_name: "旧統合市場AI", role: "legacy", cash: Number(row.cash) || 0,
+        holdings_json: String(row.holdings_json || "{}"), wallets_json: "{}",
+        orders_json: String(row.orders_json || "[]"), history_json: "[]",
+        fx_history_json: "[]", version: Number(row.version) || 1,
+        created_at: row.updated_at || new Date().toISOString(),
+        updated_at: row.updated_at || null, is_market_bot: true
+      }];
+    } catch (legacyError) {
+      if (/no such table.*market_bot_portfolio|no such table.*market_bot_settings|no such column.*orders_json/i.test(String(legacyError?.message || legacyError))) return [];
+      throw legacyError;
+    }
   }
 }
 
-function marketBotPortfolioPrepareUpdate(db, account, expectedVersion, tradeRows, now) {
+function marketBotPortfolioPrepareUpdate(db, account, expectedVersion, tradeRows, now, botId = "") {
   const trades = Array.isArray(tradeRows) ? tradeRows : [];
-  const update = db.prepare(
-    "UPDATE market_bot_portfolio SET cash=?,holdings_json=?,orders_json=?," +
-    "trade_count=trade_count+?,last_trade_at=CASE WHEN ?>0 THEN ? ELSE last_trade_at END," +
-    "version=version+1,updated_at=? WHERE id=1 AND version=?"
-  ).bind(
-    Number(account.cash) || 0,
-    JSON.stringify(account.hold || {}),
-    JSON.stringify(Array.isArray(account.ord) ? account.ord : []),
-    trades.length,
-    trades.length,
-    now,
-    now,
-    Number(expectedVersion) || 1
-  );
+  const participantId = String(botId || account?.botId || account?.user_id || MARKET_BOT_PARTICIPANT_ID);
+  let update;
+  try {
+    update = db.prepare(
+      "UPDATE market_bot_portfolios SET cash=?,holdings_json=?,orders_json=?," +
+      "trade_count=trade_count+?,last_trade_at=CASE WHEN ?>0 THEN ? ELSE last_trade_at END," +
+      "version=version+1,updated_at=? WHERE bot_id=? AND version=?"
+    ).bind(
+      Number(account.cash) || 0,
+      JSON.stringify(account.hold || {}),
+      JSON.stringify(Array.isArray(account.ord) ? account.ord : []),
+      trades.length, trades.length, now, now, participantId, Number(expectedVersion) || 1
+    );
+  } catch (_) {
+    update = db.prepare(
+      "UPDATE market_bot_portfolio SET cash=?,holdings_json=?,orders_json=?," +
+      "trade_count=trade_count+?,last_trade_at=CASE WHEN ?>0 THEN ? ELSE last_trade_at END," +
+      "version=version+1,updated_at=? WHERE id=1 AND version=?"
+    ).bind(
+      Number(account.cash) || 0, JSON.stringify(account.hold || {}),
+      JSON.stringify(Array.isArray(account.ord) ? account.ord : []),
+      trades.length, trades.length, now, now, Number(expectedVersion) || 1
+    );
+  }
   const statements = [update];
   for (const trade of trades) {
     statements.push(db.prepare(
-      "INSERT INTO market_bot_trades(id,bot_id,symbol,side,quantity,price,notional,fee,created_at) " +
-      "VALUES(?,?,?,?,?,?,?,?,?)"
+      "INSERT INTO market_bot_trades(" +
+      "id,bot_id,symbol,side,quantity,price,notional,fee,created_at,match_id,counterparty_bot_id,trade_type" +
+      ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
     ).bind(
-      crypto.randomUUID(), MARKET_BOT_PARTICIPANT_ID, trade.symbol, trade.side,
-      trade.quantity, trade.price, trade.notional, trade.fee, now
+      crypto.randomUUID(), participantId, trade.symbol, trade.side,
+      trade.quantity, trade.price, trade.notional, trade.fee, now,
+      String(trade.matchId || ""), String(trade.counterpartyBotId || ""),
+      ["bot_to_bot","bot_user","inventory_seed"].includes(trade.tradeType) ? trade.tradeType : "bot_user"
     ));
   }
   return statements;
@@ -923,8 +957,8 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     throw Object.assign(new Error("初値が未成立のため成行注文は利用できません。指値注文を利用してください。"), { status: 409 });
   }
   const rows = await marketAccountAll(db);
-  const botRow = await marketBotPortfolioWithOpenOrders(db);
-  const participantRows = [...rows, ...(botRow ? [botRow] : [])];
+  const botRows = await marketBotPortfolioWithOpenOrders(db);
+  const participantRows = [...rows, ...botRows];
   const participants = new Map();
   const orders = [];
   for (const row of participantRows) {
@@ -1057,7 +1091,8 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
     participant.account.ord = participant.account.ord.filter(order => Math.floor(Number(order?.q)) > 0);
     if (participant.isBot) {
       counterpartyUpdates.push(...marketBotPortfolioPrepareUpdate(
-        db, participant.account, Number(participant.row.version), participant.botTrades, now
+        db, participant.account, Number(participant.row.version), participant.botTrades, now,
+        String(participant.row.bot_id || participant.row.user_id || "")
       ));
     } else {
       const nextRow = marketAccountRowFromModel(
@@ -1086,8 +1121,8 @@ async function executePendingOrders(db, sharedRow) {
   // Matching is price-time priority: best bid/highest first, best ask/lowest first,
   // then oldest order.
   const rows = await marketAccountWithOpenOrders(db);
-  const botRow = await marketBotPortfolioWithOpenOrders(db);
-  const participantRows = [...rows, ...(botRow ? [botRow] : [])];
+  const botRows = await marketBotPortfolioWithOpenOrders(db);
+  const participantRows = [...rows, ...botRows];
   if (!participantRows.length) return sharedRow;
 
   const participants = participantRows.map(row => {
@@ -1209,16 +1244,24 @@ async function executePendingOrders(db, sharedRow) {
         bid.order.q = bid.remaining;
         ask.order.q = ask.remaining;
         recordStockExecution(state, symbol, quantity, fillPrice);
+        const matchId = crypto.randomUUID();
+        const botToBot = bid.participant.isBot && ask.participant.isBot;
         if (bid.participant.isBot) {
           bid.participant.botTrades.push({
             symbol, side: "buy", quantity, price: fillPrice,
-            notional: fillPrice * quantity, fee: fillPrice * quantity * MARKET_FEE
+            notional: fillPrice * quantity, fee: fillPrice * quantity * MARKET_FEE,
+            matchId,
+            counterpartyBotId: botToBot ? String(ask.participant.row.bot_id || ask.participant.row.user_id) : "",
+            tradeType: botToBot ? "bot_to_bot" : "bot_user"
           });
         }
         if (ask.participant.isBot) {
           ask.participant.botTrades.push({
             symbol, side: "sell", quantity, price: fillPrice,
-            notional: fillPrice * quantity, fee: fillPrice * quantity * MARKET_FEE
+            notional: fillPrice * quantity, fee: fillPrice * quantity * MARKET_FEE,
+            matchId,
+            counterpartyBotId: botToBot ? String(bid.participant.row.bot_id || bid.participant.row.user_id) : "",
+            tradeType: botToBot ? "bot_to_bot" : "bot_user"
           });
         }
         executed = true;
@@ -1247,7 +1290,8 @@ async function executePendingOrders(db, sharedRow) {
       .filter(order => Math.floor(Number(order?.q)) > 0);
     if (item.isBot) {
       accountUpdates.push(...marketBotPortfolioPrepareUpdate(
-        db, item.account, Number(item.row.version), item.botTrades, now
+        db, item.account, Number(item.row.version), item.botTrades, now,
+        String(item.row.bot_id || item.row.user_id || "")
       ));
     } else {
       const nextRow = marketAccountRowFromModel(item.row, item.row.user_id, item.account, now);
@@ -1488,8 +1532,8 @@ async function getBotHeldStockShares(db, symbol) {
   const path = '$."' + String(symbol).replace(/"/g, "") + '".q';
   try {
     const row = await db.prepare(
-      "SELECT MAX(CAST(COALESCE(json_extract(holdings_json, ?),0) AS REAL)) AS total " +
-      "FROM market_bot_portfolio WHERE id=1"
+      "SELECT COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json, ?),0) AS REAL)),0) AS total " +
+      "FROM market_bot_portfolios"
     ).bind(path).first();
     return Math.max(0, Number(row?.total) || 0);
   } catch (error) {
@@ -1498,7 +1542,7 @@ async function getBotHeldStockShares(db, symbol) {
     try {
       const legacy = await db.prepare(
         "SELECT COALESCE(SUM(CAST(json_extract(holdings_json, ?) AS REAL)),0) AS total " +
-        "FROM market_bot_accounts WHERE json_valid(holdings_json)=1 " +
+        "FROM market_bot_portfolio WHERE json_valid(holdings_json)=1 " +
         "AND CAST(COALESCE(json_extract(holdings_json, ?),0) AS REAL)>0"
       ).bind(path, path).first();
       return Math.max(0, Number(legacy?.total) || 0);
@@ -1517,14 +1561,14 @@ async function getTotalHeldStockShares(db, symbol) {
 }
 
 async function getStockHoldingTotalsBySymbol(db, source) {
-  const table = source === "bot" ? "market_bot_portfolio" : "market_user_accounts";
+  const table = source === "bot" ? "market_bot_portfolios" : "market_user_accounts";
   const sql =
     "SELECT holding.key AS symbol, " +
     "COALESCE(SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 " +
     "THEN CAST(json_extract(holding.value,'$.q') AS REAL) ELSE 0 END),0) AS total " +
     "FROM " + table + " AS account, " +
     "json_each(CASE WHEN json_valid(account.holdings_json)=1 THEN account.holdings_json ELSE '{}' END) AS holding " +
-    (source === "bot" ? "WHERE account.id=1 " : "") +
+    "" +
     "GROUP BY holding.key";
   try {
     const rows = await getAll(db.prepare(sql));
@@ -1536,12 +1580,12 @@ async function getStockHoldingTotalsBySymbol(db, source) {
     if (source !== "bot" || !/no such table.*market_bot_portfolio/i.test(String(error?.message || error))) {
       throw error;
     }
-    // Backward-compatible read while the new single-row portfolio is created.
+    // Backward-compatible read before the dual-BOT portfolios are initialized.
     const legacyRows = await getAll(db.prepare(
       "SELECT holding.key AS symbol," +
       "SUM(CASE WHEN CAST(COALESCE(json_extract(holding.value,'$.q'),0) AS REAL)>0 " +
       "THEN CAST(json_extract(holding.value,'$.q') AS REAL) ELSE 0 END) AS total " +
-      "FROM market_bot_accounts AS account," +
+      "FROM market_bot_portfolio AS account," +
       "json_each(CASE WHEN json_valid(account.holdings_json)=1 THEN account.holdings_json ELSE '{}' END) AS holding " +
       "GROUP BY holding.key"
     ));
@@ -1592,8 +1636,8 @@ async function getClientOrderBook(db, state) {
   // Aggregate from each user's actual holdings and orders so a share already
   // transferred to company treasury can never remain represented as a public ask.
   const rows = await marketAccountWithOpenOrders(db);
-  const botRow = await marketBotPortfolioWithOpenOrders(db);
-  const orderRows = [...rows, ...(botRow ? [botRow] : [])];
+  const botRows = await marketBotPortfolioWithOpenOrders(db);
+  const orderRows = [...rows, ...botRows];
   const grouped = {};
   const levels = new Map();
   for (const company of Array.isArray(state?.cos) ? state.cos : []) {
@@ -1924,7 +1968,7 @@ async function prepareShareSplitAccountUpdate(db, symbol, multiplier, now) {
   const botQuantityPath = botRoot + ".q";
   const botAveragePath = botRoot + ".a";
   updates.push(db.prepare(`
-    UPDATE market_bot_portfolio
+    UPDATE market_bot_portfolios
     SET holdings_json = CASE
       WHEN CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0
       THEN json_set(holdings_json,?,json_extract(holdings_json,?)*?,
@@ -2959,12 +3003,12 @@ async function renameMarketCompanySymbol(db, authDb, sharedRow, current, company
   if (!authDb) throw Object.assign(new Error('会社認証データベースに接続できません。'), { status: 503 });
   const referenceUpdates = await prepareMarketCompanySymbolReferenceUpdates(db, authDb, oldSymbol, newSymbol);
   const optionalOperations = referenceUpdates.marketOperations;
-  let botPortfolioUpdate = null;
-  if (await marketCompanyRenameTableExists(db, "market_bot_portfolio")) {
-    const portfolio = await db.prepare(
-      "SELECT holdings_json,version FROM market_bot_portfolio WHERE id=1 LIMIT 1"
-    ).first();
-    if (portfolio) {
+  const botPortfolioUpdates = [];
+  if (await marketCompanyRenameTableExists(db, "market_bot_portfolios")) {
+    const portfolios = await getAll(db.prepare(
+      "SELECT bot_id,holdings_json,version FROM market_bot_portfolios"
+    ));
+    for (const portfolio of portfolios) {
       const botHoldings = parseJson(portfolio.holdings_json, {});
       if (Number(botHoldings?.[newSymbol]?.q || 0) > 0) {
         throw Object.assign(new Error("変更先コードには市場BOTの保有株式があります。別のコードを指定してください。"), { status: 409 });
@@ -2972,9 +3016,9 @@ async function renameMarketCompanySymbol(db, authDb, sharedRow, current, company
       if (Object.prototype.hasOwnProperty.call(botHoldings, oldSymbol)) {
         botHoldings[newSymbol] = botHoldings[oldSymbol];
         delete botHoldings[oldSymbol];
-        botPortfolioUpdate = db.prepare(
-          "UPDATE market_bot_portfolio SET holdings_json=?,version=version+1,updated_at=? WHERE id=1 AND version=?"
-        ).bind(JSON.stringify(botHoldings), now, Number(portfolio.version) || 1);
+        botPortfolioUpdates.push(db.prepare(
+          "UPDATE market_bot_portfolios SET holdings_json=?,version=version+1,updated_at=? WHERE bot_id=? AND version=?"
+        ).bind(JSON.stringify(botHoldings), now, portfolio.bot_id, Number(portfolio.version) || 1));
       }
     }
   }
@@ -3448,7 +3492,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       throw Object.assign(new Error("未約定の自己株式売り注文に予約済みの株数を消却することはできません。先に注文を取消してください。"), { status: 409 });
     }
     const botHeldRow = await db.prepare(
-      "SELECT COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0) AS total FROM market_bot_portfolio WHERE id=1"
+      "SELECT COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0) AS total FROM market_bot_portfolios"
     ).bind('$."' + symbol + '".q').first();
     const botHeldShares = Math.max(0, Number(botHeldRow?.total) || 0);
     const heldShares = accounts.reduce((total, row) =>
@@ -3623,7 +3667,7 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     const quantityPath = '$."' + symbol + '".q';
     const botSharesRow = await db.prepare(
       "SELECT COALESCE(SUM(CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)),0) AS total " +
-      "FROM market_bot_portfolio WHERE id=1"
+      "FROM market_bot_portfolios"
     ).bind(quantityPath).first();
     const botShares = Math.max(0, Number(botSharesRow?.total) || 0);
     const totalShares = humanShares + botShares;
@@ -3641,8 +3685,8 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
       "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND config_version=?"
     ).bind(JSON.stringify(current), now, auth.user.id, Number(body.configVersion || body.stateVersion || sharedRow.config_version || 1));
     const botCashUpdate = botShares > 0 ? db.prepare(
-      "UPDATE market_bot_portfolio SET cash=cash+?,version=version+1,updated_at=? WHERE id=1"
-    ).bind(botShares * perShare, now) : null;
+      "UPDATE market_bot_portfolios SET cash=cash+?*CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL),version=version+1,updated_at=? WHERE CAST(COALESCE(json_extract(holdings_json,?),0) AS REAL)>0"
+    ).bind(perShare, quantityPath, now, quantityPath) : null;
     if (db?.marketAccounts?.prepareUpdate) {
       const dividendUpdates = [];
       for (const row of rows) {
