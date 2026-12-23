@@ -2409,7 +2409,7 @@ test("user buy order fills against the aggregate BOT's inventory-backed maker as
  };
  const db=fakeDb({accounts:[buyer],botPortfolio,botAccounts:[{holdings_json:botPortfolio.holdings_json}]});
  const snapshot=await buildKuroMarketPublicSnapshot(db);
- assert.equal(botPortfolio.cash,1302.697);
+ assert.ok(Math.abs(botPortfolio.cash-1302.697)<1e-8);
  assert.equal(JSON.parse(botPortfolio.holdings_json).KRTC.q,2);
  assert.deepEqual(JSON.parse(botPortfolio.orders_json),[]);
  assert.equal(botPortfolio.trade_count,1);
