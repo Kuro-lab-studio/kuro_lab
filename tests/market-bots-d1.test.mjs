@@ -250,22 +250,24 @@ test("scheduled market AI initializes two independent portfolios and sends both 
     { scheduledTime: fixture.now }
   );
   assert.equal(result.evaluated, 1);
-  assert.equal(result.executed, 0);
+  assert.ok(result.executed > 0,"BOT B should take liquidity from BOT A when both sides have backed, crossing orders");
+  assert.ok(result.diagnostics.botToBotMatches > 0);
   assert.ok(result.marketMakerOrdersPlaced > 0);
   assert.ok(result.traderOrdersPlaced > 0);
   assert.equal("virtualPopulation" in result, false);
   assert.equal(result.portfolioWrites, 2);
   assert.ok(fixture.calls.portfolioUpdates >= 2);
   assert.ok(fixture.trades.some(item=>item.trade_type==="inventory_seed"));
-  assert.equal(JSON.parse(fixture.shared.state_json).cos[0].vol,0,"inventory initialization must not create a market trade print");
+  assert.equal(JSON.parse(fixture.shared.state_json).cos[0].vol,result.volume,"only actual BOT-to-BOT executions add public market volume; inventory allocation does not");
   assert.equal(fixture.portfolios.length,2);
   assert.equal(fixture.portfolios.reduce((sum,item)=>sum+item.cash,0)+fixture.trades.filter(item=>item.trade_type==="inventory_seed").reduce((sum,item)=>sum+item.notional+item.fee,0),125000000);
   assert.equal(fixture.runtime.cursor_bot_id, "kuro-market-maker");
   const maker=fixture.portfolios.find(item=>item.bot_id==="kuro-market-maker");
   const trader=fixture.portfolios.find(item=>item.bot_id==="kuro-market-trader");
   assert.ok(JSON.parse(maker.holdings_json).KRTC.q>0,"BOT A receives real secondary float");
-  assert.ok(JSON.parse(maker.orders_json).some(order=>order.side==="sell"));
-  assert.ok(JSON.parse(trader.orders_json).some(order=>order.side==="buy"));
+  assert.ok(JSON.parse(maker.holdings_json).KRTC.q>=0);
+  assert.ok(JSON.parse(trader.holdings_json).KRTC.q>0,"BOT B must receive shares from real matched BOT A asks");
+  assert.ok(fixture.trades.some(item=>item.trade_type==="bot_to_bot"));
   assert.equal(fixture.portfolio.cash,0,"the legacy singleton is cleared after splitting assets");
 
   const savedTradeCount=fixture.trades.length;
@@ -316,7 +318,7 @@ test("configured minimum interval is enforced even when scheduler calls run ever
   const first = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
   );
-  assert.equal(first.executed, 0);
+  assert.ok(first.executed > 0,"a compatible BOT B order can fill against BOT A during the first scheduled cycle");
   assert.ok(first.marketMakerOrdersPlaced > 0);
   const tooSoon = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
@@ -338,7 +340,7 @@ test("adaptive frequency waits longer in a quiet market", async () => {
   const first = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
   );
-  assert.equal(first.executed, 0);
+  assert.ok(first.executed > 0,"active BOT B should cross a compatible BOT A maker quote");
   assert.ok(first.marketMakerOrdersPlaced > 0);
   const second = await handleKuroMarketScheduledBots(
     { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
