@@ -329,6 +329,43 @@ test("active 1000% mode expands a small-cap inventory target enough for twenty r
   assert.equal(seeded.quantity, 20, "the maker must acquire only available shares, not mint inventory");
 });
 
+test("maximum activity tops up an existing maker position from backed secondary inventory", async () => {
+  const fixture = makeAggregateDb({
+    settings: {
+      activity_percent: 1000,
+      strategy_mode: "active",
+      max_order_value_kco: 50000000,
+      strategy_levels_json: JSON.stringify({
+        active: 1000, balanced: 50, trend: 50, volatility: 50, defensive: 50, news: 50
+      })
+    }
+  });
+  await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now }
+  );
+  const maker = fixture.portfolios.find(row => row.bot_id === "kuro-market-maker");
+  assert.ok(maker, "the independent market-maker portfolio should be initialized");
+  assert.ok(fixture.trades.some(item => item.trade_type === "inventory_seed"),
+    "the initial allocation should use a real available share lot");
+
+  const makerHoldings = JSON.parse(maker.holdings_json);
+  makerHoldings.KRTC = { q: 1, a: 110 };
+  maker.holdings_json = JSON.stringify(makerHoldings);
+  const state = JSON.parse(fixture.shared.state_json);
+  state.corp.KRTC.secondaryAvailableShares = 500000;
+  fixture.shared.state_json = JSON.stringify(state);
+
+  const second = await handleKuroMarketScheduledBots(
+    { KURO_BACKEND_DB: fixture.db }, { scheduledTime: fixture.now + 60000 }
+  );
+  assert.equal(second.inventorySeedTrades, 1,
+    "an existing one-share position should be replenished instead of skipped");
+  const topUp = fixture.trades.filter(item => item.trade_type === "inventory_seed").at(-1);
+  assert.ok(topUp.quantity > 1, "the top-up must purchase only backed, unowned shares");
+  const finalMaker = fixture.portfolios.find(row => row.bot_id === "kuro-market-maker");
+  assert.ok(JSON.parse(finalMaker.holdings_json).KRTC.q > 1);
+});
+
 test("active 1000% mode creates twenty real fills in one bounded matcher pass", async () => {
   const fixture = makeAggregateDb({
     settings: {
