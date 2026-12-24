@@ -7,6 +7,8 @@ import {
   chooseAggregateSide,
   handleKuroMarketBotsRequest,
   handleKuroMarketScheduledBots,
+  normalizeMarketBotInstructionPlan,
+  resolveMarketBotInstructionSettings,
   rankAggregateCompanies,
   splitAggregateTraderOrders
 } from "../market-bots-d1.js";
@@ -715,4 +717,63 @@ test("scheduled timing mode only executes on configured minute boundaries", asyn
   );
   assert.equal(result.skipped, true);
   assert.equal(result.reason, "not_scheduled_minute");
+});
+
+
+test("market BOT AI instructions are normalized to bounded strategy controls", () => {
+  const plan = normalizeMarketBotInstructionPlan({
+    allowed: true,
+    summary: "市場全体の取引参加を増やす",
+    strategyMode: "active",
+    strategyLevel: 1200,
+    activityPercent: 1000,
+    minIntervalMinutes: 1,
+    maxSymbolsPerTick: 30,
+    adaptiveFrequency: false,
+    arbitraryOrder: "ignore"
+  });
+  assert.deepEqual(plan, {
+    summary: "市場全体の取引参加を増やす",
+    strategyMode: "active",
+    strategyLevel: 1000,
+    activityPercent: 1000,
+    minIntervalMinutes: 1,
+    maxSymbolsPerTick: 30,
+    adaptiveFrequency: false
+  });
+  assert.throws(
+    () => normalizeMarketBotInstructionPlan({ allowed: false, reason: "価格操作につながる指示です" }),
+    error => error.status === 422
+  );
+  assert.throws(
+    () => normalizeMarketBotInstructionPlan({ allowed: true, strategyMode: "unknown" }),
+    error => error.status === 502
+  );
+});
+
+test("market BOT AI instruction overrides only supported controls and preserves base limits", () => {
+  const effective = resolveMarketBotInstructionSettings({
+    strategy_mode: "balanced",
+    strategy_levels_json: JSON.stringify({ balanced: 50, active: 500, trend: 70 }),
+    level: 50,
+    min_interval_seconds: 600,
+    max_symbols_per_tick: 3,
+    activity_percent: 100,
+    adaptive_frequency: 1,
+    max_order_value_kco: 625000
+  }, {
+    strategyMode: "active",
+    strategyLevel: 1000,
+    activityPercent: 900,
+    minIntervalMinutes: 2,
+    maxSymbolsPerTick: 20,
+    adaptiveFrequency: false
+  });
+  assert.equal(effective.strategyMode, "active");
+  assert.equal(effective.level, 1000);
+  assert.equal(effective.activityPercent, 900);
+  assert.equal(effective.minIntervalSeconds, 120);
+  assert.equal(effective.maxSymbolsPerTick, 20);
+  assert.equal(effective.adaptiveFrequency, false);
+  assert.equal(effective.strategyLevels.balanced, 50);
 });
