@@ -274,7 +274,7 @@ async function connectRoomPolling(roomData, members, session) {
         roomId: roomData.id,
         state: state,
         expectedUpdatedAt: expectedUpdatedAt || null,
-        hostOnly: true,
+        hostOnly: true, // Durable Objects state transitions are always host-authorized.
       });
       if (!result.conflict) {
         const noticeData = { state: state, updatedAt: result.updatedAt || null };
