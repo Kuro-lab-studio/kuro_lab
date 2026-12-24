@@ -3499,6 +3499,8 @@ window.KURO_GAMES_PLATFORM="pc";
     if (!NET.on) return;
     NET.sendT += dt;
     if (NET.sendT > 0.066) { NET.sendT = 0; netSend({ t: 'st' }); }
+    var second = Math.floor(Date.now() / 1000);
+    if (NET.lastHudSecond !== second) { NET.lastHudSecond = second; updateNetHud(); }
     netTryFinishMatch();
     var k = Math.min(1, dt * 12);
     Object.keys(NET.remotes).forEach(function (id) {
@@ -3716,6 +3718,14 @@ window.KURO_GAMES_PLATFORM="pc";
   document.addEventListener('pointerlockchange', function () { if (document.pointerLockElement === canvas) $('lockGateText').textContent = GATE_TXT; });
   ['mode', 'skin', 'perk'].forEach(function (id) { if (!$(id)) return; $(id).addEventListener('change', function () { PROF[id] = this.value; saveProf(); if (id === 'skin') applySkin(); if (id === 'mode') updateModeDescription(); }); });
   drawMenu(); applySkin();
+  if (window.KuroGames && typeof window.KuroGames.init === 'function') {
+    window.KuroGames.init({ gameId: FPS_GAME_ID }).then(function (config) {
+      var features = config && config.features || {};
+      if (features.cloudSave === true) void loadCloudProfile();
+    }).catch(function (error) {
+      console.info('ブロックFPSのアカウント連携は未接続です:', error && error.message || error);
+    });
+  }
   $('diff').addEventListener('change', function () { try { localStorage.setItem('blockfps-diff', this.value); } catch (e) {} });
   $('go').addEventListener('click', async function () {
     if (this.disabled) return;
