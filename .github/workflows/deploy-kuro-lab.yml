@@ -83,7 +83,7 @@ jobs:
               .github/workflows/deploy-kuro-lab.yml)
                 ;;
               worker.js)
-                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- worker.js | grep -Eq '^\+        // MARKET_(BOT_PRIORITY_SCHEDULER|BACKGROUND_SCHEDULER_LANES_V2):|^\+.*(KURO_MARKET_BOT_RUNNER|KuroMarketBotRunner|KURO_MARKET_TRADE_ARCHIVE_V1)'; then
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- worker.js | grep -Eq '^\+        // MARKET_(BOT_PRIORITY_SCHEDULER|BACKGROUND_SCHEDULER_LANES_V2):|^\+.*(KURO_MARKET_BOT_RUNNER|KuroMarketBotRunner|KURO_MARKET_TRADE_ARCHIVE_V1|withKuroMarketTursoUsage|snapshotKuroMarketTursoUsageScope|handleKuroMarketTursoUsageAdmin)'; then
                   has_market_change=true
                 else
                   market_only=false
@@ -98,7 +98,14 @@ jobs:
                   market_only=false
                 fi
                 ;;
-              kuro-market-d1.js|market-bots-d1.js|market-bot-runner.js|market-economy-d1.js|market-supply-review-queue.js|market-ai-companies-d1.js|kuro-market-turso-db.js|market-turso-migration.js|market-turso-schema.js|market/**|tests/kuro-market-*.test.mjs|tests/market-*.test.mjs|migrations/*kuro_market*.sql)
+              admin/index.html)
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- admin/index.html | grep -Eq '^\+.*(marketTursoUsage|KURO MARKET · Turso DB使用量)'; then
+                  has_market_change=true
+                else
+                  market_only=false
+                fi
+                ;;
+              kuro-market-d1.js|kuro-market-realtime.js|kuro-market-turso.js|kuro-market-turso-db.js|kuro-market-turso-usage.js|kuro-market-turso-usage-admin.js|market-bots-d1.js|market-bot-runner.js|market-economy-d1.js|market-supply-review-queue.js|market-ai-companies-d1.js|market-turso-migration.js|market-turso-schema.js|market/**|tests/kuro-market-*.test.mjs|tests/market-*.test.mjs|migrations/*kuro_market*.sql)
                 has_market_change=true
                 ;;
               *)
@@ -231,8 +238,14 @@ jobs:
           node-version: 22
       - name: Check KURO MARKET Worker syntax
         run: |
+          node --check worker.js
           node --check kuro-market-d1.js
+          node --check kuro-market-realtime.js
+          node --check kuro-market-turso.js
           node --check kuro-market-turso-db.js
+          node --check kuro-market-turso-usage.js
+          node --check kuro-market-turso-usage-admin.js
+          node --check market-turso-migration.js
           node --check market-bots-d1.js
           node --check market-bot-runner.js
           node --check market-trade-aggregation.js
