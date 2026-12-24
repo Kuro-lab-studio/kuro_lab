@@ -1173,6 +1173,7 @@ export class Room {
         this.data.fpsGame = { matchId: nextState.matchId, players: fpsPlayers };
         nextState = {
           ...nextState,
+          startedAt: Date.now(),
           rules: { mode, limit },
           fpsStats: roster.map(item => ({ id: String(item.id), name: String(item.name || "プレイヤー"), k: 0, d: 0 })),
         };
