@@ -1,0 +1,52 @@
+name: Deploy KURO Online Room Worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "online-room-worker.js"
+      - "wrangler-online-room.toml"
+      - "tests/online-room-worker.test.mjs"
+      - ".github/workflows/deploy-online-room.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kuro-online-room-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate Block FPS online server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Worker syntax
+        run: node --check online-room-worker.js
+      - name: Run online room and Block FPS tests
+        run: node --test tests/online-room-worker.test.mjs
+
+  deploy:
+    name: Deploy Durable Object Worker
+    needs: validate
+    if: ${{ vars.DEPLOY_DURABLE_OBJECTS == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy KURO Online Room
+        run: npx --yes wrangler@4 deploy --config wrangler-online-room.toml
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
