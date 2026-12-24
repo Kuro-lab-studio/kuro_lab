@@ -12,7 +12,7 @@ function tursoHttpUrl(value) {
 }
 function hranaText(value) { return { type: "text", value: String(value) }; }
 function hranaInteger(value) { return { type: "integer", value: String(Math.max(1, Math.trunc(Number(value) || 1)) ) }; }
-async function runTursoPipeline(url, token, requests) {
+async function runTursoPipeline(env, url, token, requests) {
   const response = await fetch(url, {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
@@ -81,7 +81,7 @@ export async function readKuroMarketPublicSnapshot(env, options = {}) {
   const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
   const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
   if (!url || !token) throw new Error("Turso private connection is unavailable");
-  const results = await runTursoPipeline(url, token, [{
+  const results = await runTursoPipeline(env, url, token, [{
     type: "execute",
     stmt: {
       sql: "SELECT payload FROM market_public_snapshot WHERE id = 1 LIMIT 1",
@@ -115,7 +115,7 @@ export async function publishKuroMarketPublicSnapshot(env) {
   snapshot.updatedAt = String(snapshot.updatedAt || new Date().toISOString());
   const serialized = JSON.stringify(snapshot);
   if (serialized.length > 5_000_000) throw new Error("Public market snapshot exceeded the size limit");
-  await runTursoPipeline(url, token, [
+  await runTursoPipeline(env, url, token, [
     { type: "execute", stmt: { sql: "CREATE TABLE IF NOT EXISTS market_public_snapshot (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL, updated_at TEXT NOT NULL, payload TEXT NOT NULL)", want_rows: false } },
     { type: "execute", stmt: {
       sql: "INSERT INTO market_public_snapshot (id, version, updated_at, payload) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at, payload=excluded.payload WHERE excluded.updated_at > market_public_snapshot.updated_at OR (excluded.updated_at = market_public_snapshot.updated_at AND excluded.version >= market_public_snapshot.version)",
