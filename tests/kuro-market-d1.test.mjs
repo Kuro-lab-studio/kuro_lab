@@ -1231,6 +1231,62 @@ test("limit sell orders match existing buy limits and persist the seller's remai
   });
 });
 
+test("a user can place a crossing buy order against their own sell order without self execution", async () => {
+  await withAuthFetch(async () => {
+    const owner = {
+      user_id: USER_ID, cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 5, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "own-ask", side: "sell", sym: "KRTC", q: 2, lp: 120, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account: owner, accounts: [owner] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "place_limit_order", side: "buy", symbol: "KRTC", quantity: 2, limitPrice: 125
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.account.ord.map(order => [order.id, order.side, order.q]), [
+      ["own-ask", "sell", 2],
+      [result.account.ord.find(order => order.side === "buy")?.id, "buy", 2]
+    ]);
+    assert.equal(result.account.hold.KRTC.q, 5, "the user's own ask must not transfer shares");
+    assert.equal(result.account.cash, 1000, "the user's own bid must not spend cash");
+    assert.equal(result.account.hist.length, 0, "self-crossing orders must not create trade history");
+    assert.equal(result.state.cos[0].vol, STATE.cos[0].vol, "self-crossing orders must not add volume");
+  });
+});
+
+test("editing a limit order may cross the same user's opposite order without self execution", async () => {
+  await withAuthFetch(async () => {
+    const owner = {
+      user_id: USER_ID, cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 5, a: 100 } }), wallets_json: "{}",
+      orders_json: JSON.stringify([
+        { id: "own-ask-edit", side: "sell", sym: "KRTC", q: 2, lp: 120, createdAtMs: 10 },
+        { id: "own-bid-edit", side: "buy", sym: "KRTC", q: 1, lp: 110, createdAtMs: 20 }
+      ]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account: owner, accounts: [owner] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "edit_order", orderId: "own-bid-edit", quantity: 1, limitPrice: 125
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.ok, true);
+    assert.equal(result.account.ord.length, 2);
+    assert.equal(result.account.ord.find(order => order.id === "own-bid-edit").lp, 125);
+    assert.equal(result.account.ord.find(order => order.id === "own-ask-edit").q, 2);
+    assert.equal(result.account.hold.KRTC.q, 5);
+    assert.equal(result.account.cash, 1000);
+    assert.equal(result.account.hist.length, 0);
+    assert.equal(result.state.cos[0].vol, STATE.cos[0].vol);
+  });
+});
+
 test("market buys transfer already-issued shares from a seller without creating new shares", async () => {
   await withAuthFetch(async () => {
     const limitedState = {
