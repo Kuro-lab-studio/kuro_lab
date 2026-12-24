@@ -1,4 +1,4 @@
-<!doctype html><html><head><script>(function(){const sendError=function(e){try{parent.postMessage({type:"kuro-studio-error",message:e&&e.message||"Script error",filename:e&&e.filename||"",line:e&&e.lineno||0,column:e&&e.colno||0,stack:e&&e.error&&e.error.stack||""},"*")}catch(_){}};window.addEventListener("error",sendError,true);const sendConsole=(level,args)=>{try{parent.postMessage({type:"kuro-studio-console",level:level,values:Array.from(args).map(v=>{try{return typeof v==="string"?v:JSON.stringify(v)}catch(_){return String(v)}})},"*")}catch(_){}};["log","info","warn","error"].forEach(level=>{const base=console[level].bind(console);console[level]=(...args)=>{base(...args);sendConsole(level,args)}});window.addEventListener("unhandledrejection",function(e){const reason=e&&e.reason;try{parent.postMessage({type:"kuro-studio-error",message:"Unhandled promise rejection: "+(reason&&reason.message||String(reason||"unknown error")),filename:location.href,stack:reason&&reason.stack||""},"*")}catch(_){}});})();</script><script>(function(){const isKuroAuthCreation=function(u){try{const parsed=new URL(typeof u==="string"?u:(u&&u.url)||"",location.href);const path=parsed.pathname.toLowerCase();return path==="/auth/v1/signup"||(path==="/auth/v1/token"&&parsed.searchParams.get("grant_type")==="anonymous");}catch(_){return false;}};const notify=function(){try{parent.postMessage({type:"kuro-online-login-required",action:"signup"},"*");}catch(_){}};const nativeFetch=window.fetch.bind(window);window.fetch=function(input,init){const url=typeof input==="string"?input:(input&&input.url)||"";if(isKuroAuthCreation(url)){notify();return Promise.resolve(new Response(JSON.stringify({error:"ゲーム内で匿名KUROアカウントは作成できません。共通アカウント画面からログインしてください。"}),{status:403,headers:{"Content-Type":"application/json"}}));}return nativeFetch(input,init);};})();</script><script>(function(){function unlock(){var tone=window.Tone;if(!tone||typeof tone.start!=="function")return;try{var promise=tone.start();if(promise&&typeof promise.then==="function")promise.then(function(){document.removeEventListener("pointerdown",unlock,true);document.removeEventListener("keydown",unlock,true);}).catch(function(){});else{document.removeEventListener("pointerdown",unlock,true);document.removeEventListener("keydown",unlock,true);}}catch(_){}}document.addEventListener("pointerdown",unlock,true);document.addEventListener("keydown",unlock,true);})();</script><meta name="kuro-game-frame" content="960x540"><meta name="kuro-game-scale" content="100"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
+<!doctype html><html><head><script>(function(){const sendError=function(e){try{parent.postMessage({type:"kuro-studio-error",message:e&&e.message||"Script error",filename:e&&e.filename||"",line:e&&e.lineno||0,column:e&&e.colno||0,stack:e&&e.error&&e.error.stack||""},"*")}catch(_){}};window.addEventListener("error",sendError,true);const sendConsole=(level,args)=>{try{parent.postMessage({type:"kuro-studio-console",level:level,values:Array.from(args).map(v=>{try{return typeof v==="string"?v:JSON.stringify(v)}catch(_){return String(v)}})},"*")}catch(_){}};["log","info","warn","error"].forEach(level=>{const base=console[level].bind(console);console[level]=(...args)=>{base(...args);sendConsole(level,args)}});window.addEventListener("unhandledrejection",function(e){const reason=e&&e.reason;try{parent.postMessage({type:"kuro-studio-error",message:"Unhandled promise rejection: "+(reason&&reason.message||String(reason||"unknown error")),filename:location.href,stack:reason&&reason.stack||""},"*")}catch(_){}});})();</script><script>(function(){const isKuroAuthCreation=function(u){try{const parsed=new URL(typeof u==="string"?u:(u&&u.url)||"",location.href);const path=parsed.pathname.toLowerCase();return path==="/auth/v1/signup"||(path==="/auth/v1/token"&&parsed.searchParams.get("grant_type")==="anonymous");}catch(_){return false;}};const notify=function(){try{parent.postMessage({type:"kuro-online-login-required",action:"signup"},"*");}catch(_){}};const nativeFetch=window.fetch.bind(window);window.fetch=function(input,init){const url=typeof input==="string"?input:(input&&input.url)||"";if(isKuroAuthCreation(url)){notify();return Promise.resolve(new Response(JSON.stringify({error:"ゲーム内で匿名KUROアカウントは作成できません。共通アカウント画面からログインしてください。"}),{status:403,headers:{"Content-Type":"application/json"}}));}return nativeFetch(input,init);};})();</script><script>(function(){function unlock(){var tone=window.Tone;if(!tone||typeof tone.start!=="function")return;try{var promise=tone.start();if(promise&&typeof promise.then==="function")promise.then(function(){document.removeEventListener("pointerdown",unlock,true);document.removeEventListener("keydown",unlock,true);}).catch(function(){});else{document.removeEventListener("pointerdown",unlock,true);document.removeEventListener("keydown",unlock,true);}}catch(_){}}document.addEventListener("pointerdown",unlock,true);document.addEventListener("keydown",unlock,true);})();</script><meta name="kuro-game-frame" content="960x540"><meta name="kuro-game-scale" content="100"><script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
 
 /* Layout: full-bleed 3D view; blocky HUD panels pinned to the corners; weapon bar bottom-center; modal card for menu / pause / game over.
    Look: committed single theme (daylight yard, ink-dark panels, hard offset shadows, square corners). */
@@ -78,7 +78,7 @@ body {
 #cross i:nth-child(3) { width: 9px; height: 2px; left: -16px; top: -1px; }
 #cross i:nth-child(4) { width: 9px; height: 2px; left: 7px; top: -1px; }
 
-#scope { position: absolute; inset: 0; background: radial-gradient(circle at center, rgba(0,0,0,0) 0, rgba(0,0,0,0) 30vmin, #000 30.4vmin); }
+#scope { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at center, rgba(0,0,0,0) 0, rgba(0,0,0,0) 30vmin, #000 30.4vmin); }
 #scope::before, #scope::after { content: ""; position: absolute; left: 50%; top: 50%; background: #000; transform: translate(-50%, -50%); }
 #scope::before { width: 60vmin; height: 2px; }
 #scope::after { width: 2px; height: 60vmin; }
@@ -446,21 +446,96 @@ body.touch #qbar { display: none; }
 #pickHint { position: absolute; left: 50%; bottom: 122px; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; padding: 3px 10px; background: var(--panel); border: 2px solid var(--yellow); font-size: 12px; font-weight: 700; pointer-events: auto; cursor: pointer; white-space: nowrap; touch-action: none; }
 #pickHint[hidden] { display: none; } #pickHint b { background: var(--yellow); color: var(--ink); padding: 0 6px; font-family: var(--display); }
 body.touch #pickHint { bottom: 186px; }
-/* Main menu actions: keep solo and online entry points visible above settings */
-#overlay .menu-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:4px 0 8px}
-#overlay .menu-actions .btn{align-self:stretch;min-width:0;min-height:62px;padding:13px 16px;text-align:center;font-size:clamp(17px,2.7vw,22px)}
-#overlay .menu-actions .menu-online{background:#2f7de1;color:#fff;box-shadow:5px 5px 0 #000}
-#overlay .menu-actions .menu-online:hover{background:#4a91ed}
-#overlay .menu-actions .sub2{font-family:var(--body);font-size:15px}
-@media(max-width:560px){
-  #overlay{padding:8px}
-  #overlay .card{max-height:calc(100% - 8px);padding:16px;gap:12px}
-  #overlay .menu-actions{grid-template-columns:1fr;gap:9px}
-  #overlay .menu-actions .btn{min-height:54px}
+/* Unified Block FPS menu */
+.menu-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0 2px}
+.menu-actions .btn{align-self:stretch;min-height:62px;padding:14px 18px;text-align:center}
+.menu-primary{font-size:clamp(18px,3vw,23px)}
+.menu-online{background:#2f7de1;color:#fff;font-size:clamp(18px,3vw,23px);box-shadow:5px 5px 0 #000}
+.menu-online:hover{background:#4a91ed}
+.menu-settings{border:2px solid rgba(246,244,238,.2);background:rgba(255,255,255,.035);padding:0 14px}
+.menu-settings>summary{padding:12px 0;letter-spacing:.02em}
+.menu-settings[open]{padding-bottom:14px}
+.menu-settings #meta{margin-top:8px}
+.lobby-card{max-width:960px;max-height:min(94%,900px);gap:18px}
+.lobby-card .scr{gap:16px}
+.lobby-header,.lobby-section-head,.lobby-create-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.lobby-header h2,.room-screen h2{margin:3px 0 5px;font-family:var(--display);font-size:clamp(26px,4vw,38px);font-weight:400}
+.lobby-player{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:700;opacity:.9}
+.lobby-back{align-self:center;white-space:nowrap}
+.lobby-connect,.lobby-section,.lobby-create,.room-code-panel{border:2px solid rgba(246,244,238,.2);background:rgba(255,255,255,.035);padding:14px}
+.lobby-connect{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.lobby-connect-copy{display:flex;flex-direction:column;gap:4px}
+.lobby-connect-copy span{font-size:12px;opacity:.75}
+.lobby-connect .lrow{align-items:center}
+#onlineActions[hidden],#crPanel[hidden]{display:none!important}
+.quick-match{align-self:stretch;width:100%;display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:#2f7de1;color:#fff;box-shadow:5px 5px 0 #000;padding:16px 20px}
+.quick-match:hover{background:#4a91ed}
+.quick-match span{font-family:var(--display);font-size:clamp(19px,3vw,26px)}
+.quick-match small{font-family:var(--body);font-size:12px;font-weight:600;opacity:.85}
+.lobby-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(280px,.9fr);gap:14px}
+.lobby-section{min-width:0;display:flex;flex-direction:column;gap:10px}
+.lobby-section h3{margin:3px 0 0;font-family:var(--display);font-size:20px;font-weight:400}
+.lobby-section-head .btn{align-self:center}
+.lobby-code-row{display:flex;align-items:flex-end;gap:10px}
+.lobby-code-row .fld{min-width:0}
+.lobby-code-row .btn{align-self:flex-end}
+.lobby-create{display:flex;flex-direction:column;gap:12px;padding:12px}
+.lobby-create-head b{font-size:14px}
+#crPanel{display:flex;flex-direction:column;gap:10px}
+#crPanel .fld{max-width:220px}
+#mainMsg{min-height:18px}
+#roomList{max-height:270px}
+#roomList .rm{min-width:0;flex-wrap:wrap}
+#roomList .rm b{white-space:normal}
+.room-screen{min-height:300px}
+.room-code-panel{text-align:center}
+.room-code-panel .code{margin:8px 0}
+.room-status{text-align:center;min-height:22px}
+.room-actions{justify-content:flex-start}
+@media(max-width:720px){
+  .menu-actions{grid-template-columns:1fr}
+  .menu-actions .btn{min-height:54px}
+  .lobby-card{max-height:96%;padding:16px}
+  .lobby-grid{grid-template-columns:1fr}
+  .lobby-connect{align-items:stretch}
+  .lobby-connect .lrow{width:100%}
+  .lobby-connect .lrow .btn{flex:1}
+  .lobby-back{font-size:13px!important;padding:8px 10px!important}
+  .lobby-code-row .btn{padding:10px 14px}
+  .room-actions .btn{flex:1}
 }
-@media(max-height:520px){
-  #overlay .card{max-height:calc(100% - 8px);padding:12px;gap:9px}
-  #overlay .menu-actions .btn{min-height:48px;padding:8px 12px}
+@media(max-height:560px){
+  .lobby-card{max-height:98%;padding:12px;gap:10px}
+  .lobby-card .scr{gap:10px}
+  #roomList{max-height:130px}
+}
+
+/* Main menu / pause menu alignment */
+#overlay{z-index:6}
+.menu-card{max-width:680px;gap:14px;background:linear-gradient(145deg,rgba(28,34,44,.98),rgba(15,19,26,.98));}
+.menu-card .head{gap:14px}
+.menu-eyebrow{font-size:10px;font-weight:800;letter-spacing:.2em;color:var(--yellow);opacity:.9}
+.menu-mode{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,.72fr);align-items:center;gap:16px;padding:14px;border:2px solid rgba(246,244,238,.24);border-left:5px solid var(--yellow);background:rgba(255,255,255,.045)}
+.menu-mode-copy{min-width:0}
+.menu-mode-copy strong{display:block;font-family:var(--display);font-size:18px;font-weight:400;margin-top:3px}
+.menu-mode-copy p{font-size:12px;opacity:.78;margin-top:5px;line-height:1.5}
+.menu-mode .mode-picker{min-width:0;letter-spacing:.03em}
+.menu-mode select{width:100%;min-height:44px;padding:8px 10px;border:2px solid rgba(246,244,238,.55);background:#202733;color:var(--paper);font:700 14px var(--body);border-radius:0}
+.menu-mode select:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+.menu-actions .btn{min-width:0;min-height:58px}
+.menu-actions .sub2{font-family:var(--body);font-size:15px}
+#returnTitle{background:#262c37;color:var(--paper)}
+#returnTitle:hover{background:#333b49}
+@media(max-width:720px){
+  .menu-card{padding:18px;gap:12px}
+  .menu-mode{grid-template-columns:1fr;gap:10px;padding:12px}
+  .menu-actions{grid-template-columns:1fr}
+  .menu-actions .btn{min-height:52px}
+}
+@media(max-height:560px){
+  .menu-card{max-height:98%;gap:10px;padding:14px}
+  .menu-card .head .noob{transform:scale(.8);transform-origin:left center;margin-right:-8px}
+  .menu-mode{padding:9px 12px}
 }
 
 </style><script>window.KURO_GAMES_PLATFORM="pc";</script><!-- JavaScriptをgame.jsへ分離 --><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><!-- CSSをstyle.cssへ分離 --><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><!-- CSSをstyle.cssへ分離 --></head><body>
@@ -507,18 +582,23 @@ body.touch #pickHint { bottom: 186px; }
         <div class="noob" aria-hidden="true"><i class="h"></i><i class="al"></i><i class="t"></i><i class="ar"></i><i class="gl"></i><i class="gr"></i></div>
         <h1 id="ovTitle">ブロックFPS</h1>
       </div>
-      <p id="ovText">ヘリからパラシュートで降下し、落ちている銃・パーツ・防具・回復薬を重量制のバックパックに詰めてカスタムしながら、ウェーブを生き残れ。突撃兵・重装兵・狙撃兵、そして5ウェーブごとのボスが襲ってくる。ウェーブを越えるたびに自分を強化しよう。</p>
-      <div class="menu-actions" aria-label="プレイモード">
+      <p id="ovText">ブロックの戦場で戦おう。ソロでウェーブを突破するか、オンラインでほかのプレイヤーと対戦できます。</p>
+      <section class="menu-mode" id="soloModePanel" aria-label="ソロゲームモード">
+        <div class="menu-mode-copy"><div class="lab">SOLO PLAY</div><strong>ゲームモード</strong><p id="modeDesc">ヘリから降下し、装備を集めながら生き残る。</p></div>
+        <label class="fld mode-picker">モードを選択<select id="mode"><option value="drop">降下作戦</option><option value="survival">サバイバル</option><option value="time">タイムアタック（3分）</option><option value="rush">ボスラッシュ</option></select></label>
+      </section>
+      <div class="menu-actions">
         <button class="btn menu-primary" id="go" type="button">ソロで遊ぶ</button>
-        <button class="btn menu-online" id="goNet" type="button">オンライン対戦</button>
+        <button class="btn menu-online" id="goNet" type="button">オンラインで遊ぶ</button>
         <button class="btn sub2" id="leaveNet" type="button" hidden>ロビーへ戻る</button>
+        <button class="btn sub2" id="returnTitle" type="button" hidden>タイトルへ戻る</button>
       </div>
       <div class="stats" id="ovStats"></div>
+      <details id="soloSettings" class="menu-settings">
+        <summary>プロフィール・追加設定・操作方法</summary>
       <div id="meta">
         <div class="stats" id="lvText"></div><div class="bar"><i id="xpFill"></i></div>
         <div class="lrow">
-          <label class="fld">モード(ソロ)<select id="mode"><option value="drop">降下作戦(PUBG風・ヘリから降下)</option><option value="survival">サバイバル</option><option value="time">タイムアタック(3分)</option><option value="rush">ボスラッシュ</option></select></label>
-          
           <label class="fld">武器スキン<select id="skin"></select></label>
         </div>
         <details><summary id="achSum">実績</summary><div id="achList"></div></details>
@@ -566,6 +646,7 @@ body.touch #pickHint { bottom: 186px; }
         <div><dt><kbd title="一時停止"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 5v14M15.500 5v14"/></svg></kbd></dt><dd>一時停止</dd></div>
       </dl>
       <div class="note">赤いレーザーは狙撃の合図。遮蔽物に隠れれば中断できます。しばらく被弾しないと体力が少し回復します。連続キルでスコア倍率アップ。敵を倒すと体力回復と弾薬が落ちます。ロケットは爆風で自分もダメージを受けるので距離に注意。Escで一時停止。ゲーム中はマウスが画面に完全固定され、動かした分だけ視点が回ります(Escで解除・一時停止)。固定が外れたときは画面をクリックしてください(矢印キーでも視点操作できます)。Fキーでも撃てます。Eキー長押しで立体機動装置のフックを撃ち、狙った場所へ高速で巻き取られます(ガスを消費)。Spaceで離脱ジャンプ。PCのキーボードとマウス向けです。</div></details>
+      </details>
 
     </div>
   </div>
@@ -599,38 +680,83 @@ body.touch #pickHint { bottom: 186px; }
   <div id="lockGate" hidden><span id="lockGateText">クリックしてマウスを固定</span></div>
 
   <div id="lobby" hidden>
-    <div class="card">
-      <div class="scr" id="scrConnect">
-        <h2>オンライン対戦</h2>
-        <p class="note">サーバー(server.js)を起動して、そのURLに接続します。</p>
-        <div class="lrow"><label class="fld">なまえ<input id="lbName" maxlength="12" value="player"></label></div>
-        <div class="lrow"><label class="fld">サーバーURL<input id="lbUrl" value="ws://localhost:8080"></label></div>
-        <div class="msg" id="lbMsg"></div>
-        <div class="lrow"><button class="btn" id="lbConnect" type="button">接続</button><button class="btn sub2" id="lbDemo" type="button">デモ(サーバーなし)</button><button class="btn sub2" id="lbBack" type="button">メニューへ戻る</button></div>
+    <div class="card lobby-card">
+      <div class="scr" id="scrMain">
+        <div class="lobby-header">
+          <div>
+            <div class="lab">KUROGAME / MULTIPLAYER</div>
+            <h2>オンラインロビー</h2>
+            <div class="lobby-player"><span class="tag play" id="connectBadge">未接続</span><span id="mainName">KUROアカウント未接続</span></div>
+          </div>
+          <button class="btn sub2 lobby-back" id="btnDisc" type="button">メニューへ戻る</button>
+        </div>
+        <section class="lobby-connect">
+          <div class="lobby-connect-copy">
+            <b>KUROアカウント</b>
+            <span id="connectText">ログインしてオンライン対戦に参加します。</span>
+          </div>
+          <div class="lrow">
+            <button class="btn" id="lbConnect" type="button">アカウントを接続</button>
+          </div>
+          <div class="msg" id="lbMsg" aria-live="polite"></div>
+        </section>
+        <section id="onlineActions" hidden>
+          <button class="btn quick-match" id="btnQuick" type="button">
+            <span>クイックマッチ</span>
+            <small>参加できる対戦ルームを自動で探します</small>
+          </button>
+          <div class="lobby-grid">
+            <section class="lobby-section">
+              <div class="lobby-section-head">
+                <div><div class="lab">MATCH ROOMS</div><h3>ルーム一覧</h3></div>
+                <button class="btn sub2" id="btnRefresh" type="button">更新</button>
+              </div>
+              <div class="rooms" id="roomList"></div>
+            </section>
+            <section class="lobby-section">
+              <div class="lab">JOIN A ROOM</div>
+              <h3>コードで参加</h3>
+              <div class="lobby-code-row">
+                <label class="fld">ルームコード<input id="jcCode" maxlength="6" placeholder="ABC123" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase"></label>
+                <button class="btn" id="btnJoin" type="button">参加</button>
+              </div>
+              <div class="lobby-create">
+                <div class="lobby-create-head">
+                  <div><div class="lab">HOST A ROOM</div><b>自分でルームを作る</b></div>
+                  <button class="btn sub2" id="btnCreate" type="button" aria-expanded="false" aria-controls="crPanel">＋ 作成</button>
+                </div>
+                <div id="crPanel" hidden>
+                  <label class="fld">最大参加人数
+                    <select id="crMax"><option>2</option><option>4</option><option selected>8</option><option>12</option><option>16</option></select>
+                  </label>
+                  <div class="lrow">
+                    <button class="btn" id="crOk" type="button">ルームを作成</button>
+                    <button class="btn sub2" id="crBack" type="button">閉じる</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+          <div class="msg" id="mainMsg" aria-live="polite"></div>
+        </section>
       </div>
-      <div class="scr" id="scrMain" hidden>
-        <h2>ロビー</h2>
-        <div class="note">ようこそ、<b id="mainName"></b> さん</div>
-        <div class="lrow"><button class="btn" id="btnQuick" type="button">クイックマッチ</button><button class="btn sub2" id="btnCreate" type="button">部屋を作る</button></div>
-        <div class="lrow"><label class="fld">部屋コードで参加<input id="jcCode" maxlength="4" placeholder="ABCD" style="text-transform:uppercase"></label><button class="btn sub2" id="btnJoin" type="button">参加</button></div>
-        <div class="lrow" style="justify-content:space-between;align-items:center"><div class="big2">部屋一覧</div><button class="btn sub2" id="btnRefresh" type="button">更新</button></div>
-        <div class="rooms" id="roomList"></div>
-        <div class="msg" id="mainMsg"></div>
-        <div class="lrow"><button class="btn sub2" id="btnDisc" type="button">切断してメニューへ</button></div>
-      </div>
-      <div class="scr" id="scrCreate" hidden>
-        <h2>部屋を作る</h2>
-        <div class="lrow"><label class="fld">部屋の名前<input id="crName" maxlength="16" placeholder="例: みんなでバトル"></label></div>
-        <div class="lrow"><label class="fld">最大人数<select id="crMax"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
-          <label class="chk"><input type="checkbox" id="crPriv"> 非公開(コードを知る人だけ)</label></div>
-        <div class="lrow"><button class="btn" id="crOk" type="button">作成</button><button class="btn sub2" id="crBack" type="button">戻る</button></div>
-      </div>
-      <div class="scr" id="scrRoom" hidden>
-        <div class="lrow" style="justify-content:space-between;align-items:center"><h2 id="rmName">部屋</h2><span class="tag" id="rmCount"></span></div>
-        <div><div class="lab">部屋コード</div><div class="code" id="rmCode">----</div></div>
-        <div class="msg" id="rmStatus"></div>
+      <div class="scr room-screen" id="scrRoom" hidden>
+        <div class="lobby-section-head">
+          <div><div class="lab">ROOM / WAITING</div><h2 id="rmName">ルーム</h2></div>
+          <span class="tag" id="rmCount"></span>
+        </div>
+        <section class="room-code-panel">
+          <div class="lab">招待コード</div>
+          <div class="code" id="rmCode">------</div>
+          <p class="note">このコードを友達に共有すると、同じルームに参加できます。</p>
+        </section>
+        <div class="room-status msg" id="rmStatus" aria-live="polite"></div>
+        <div class="lab">参加プレイヤー</div>
         <ul class="plist" id="rmPlayers"></ul>
-        <div class="lrow"><button class="btn" id="rmStart" type="button">ゲーム開始</button><button class="btn sub2" id="rmLeave" type="button">退出</button></div>
+        <div class="lrow room-actions">
+          <button class="btn" id="rmStart" type="button">ゲーム開始</button>
+          <button class="btn sub2" id="rmLeave" type="button">ルームを退出</button>
+        </div>
       </div>
     </div>
   </div>
