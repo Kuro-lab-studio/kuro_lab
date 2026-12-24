@@ -114,7 +114,7 @@ test("company owner can register as an employee even when other staff already ex
 test("Worker exposes the employee API and runs automatic salary payments", () => {
   assert.match(entry, /handleKuroMarketWorkRequest/);
   assert.match(entry, /url\.pathname === "\/api\/kuro-market\/work"/);
-  assert.match(entry, /handleKuroMarketScheduledPayroll\(env, scheduledAt\)/);
+  assert.match(entry, /handleKuroMarketScheduledPayroll\(scopedEnv, scheduledAt\)/);
   assert.match(entry, /marketPayroll,/);
 });
 
