@@ -8,6 +8,8 @@ import {
   handleKuroMarketBotsRequest,
   handleKuroMarketScheduledBots,
   normalizeMarketBotInstructionPlan,
+  normalizeMarketBotAutopilotPlan,
+  mergeMarketBotAutopilotPlan,
   resolveMarketBotInstructionSettings,
   rankAggregateCompanies,
   splitAggregateTraderOrders
@@ -749,6 +751,70 @@ test("market BOT AI instructions are normalized to bounded strategy controls", (
     () => normalizeMarketBotInstructionPlan({ allowed: true, strategyMode: "unknown" }),
     error => error.status === 502
   );
+});
+
+
+test("market BOT autopilot normalizes every supported control inside hard bounds", () => {
+  const plan = normalizeMarketBotAutopilotPlan({
+    summary: "取引活動と流動性を確認して調整",
+    strategyMode: "active",
+    strategyLevel: 1200,
+    activityPercent: 1500,
+    minIntervalMinutes: 0,
+    maxSymbolsPerTick: 40,
+    maxOrderValueKco: 80000000,
+    timingMode: "random",
+    adaptiveFrequency: false,
+    tradingStartTime: "09:00",
+    tradingEndTime: "23:59",
+    makerSpreadBps: 900,
+    makerQuoteSizePercent: 250,
+    traderOrderSizePercent: 5
+  });
+  assert.equal(plan.strategyLevel, 1000);
+  assert.equal(plan.activityPercent, 1000);
+  assert.equal(plan.minIntervalMinutes, 1);
+  assert.equal(plan.maxSymbolsPerTick, 30);
+  assert.equal(plan.maxOrderValueKco, 50000000);
+  assert.equal(plan.makerSpreadBps, 500);
+  assert.equal(plan.makerQuoteSizePercent, 200);
+  assert.equal(plan.traderOrderSizePercent, 10);
+  assert.equal(plan.tradingStartTime, "09:00");
+  assert.throws(() => normalizeMarketBotAutopilotPlan({ summary: "no setting" }), error => error.status === 422);
+  assert.throws(() => normalizeMarketBotAutopilotPlan({ timingMode: "instant", activityPercent: 100 }), error => error.status === 502);
+  assert.throws(() => normalizeMarketBotAutopilotPlan({ tradingStartTime: "9:00", activityPercent: 100 }), error => error.status === 502);
+});
+
+test("hybrid AI autopilot respects per-setting manual locks and records changes", () => {
+  const settings = {
+    strategy_mode: "balanced",
+    strategy_levels_json: JSON.stringify({ balanced: 50, active: 500, trend: 50 }),
+    level: 50, activity_percent: 100, min_interval_seconds: 300,
+    max_symbols_per_tick: 3, max_order_value_kco: 625000, timing_mode: "interval",
+    adaptive_frequency: 1, trading_start_minute: 0, trading_end_minute: 1439,
+    maker_spread_bps: 80, maker_quote_size_percent: 100, trader_order_size_percent: 100
+  };
+  const plan = normalizeMarketBotAutopilotPlan({
+    strategyMode: "active", strategyLevel: 900, activityPercent: 800,
+    maxSymbolsPerTick: 20, makerSpreadBps: 120, traderOrderSizePercent: 150
+  });
+  const hybrid = mergeMarketBotAutopilotPlan(settings, plan, "hybrid", ["activityPercent", "maxSymbolsPerTick"]);
+  assert.equal(hybrid.strategyMode, "active");
+  assert.equal(hybrid.strategyLevel, 900);
+  assert.equal(hybrid.activityPercent, 100);
+  assert.equal(hybrid.maxSymbolsPerTick, 3);
+  assert.equal(hybrid.makerSpreadBps, 120);
+  assert.equal(hybrid.traderOrderSizePercent, 150);
+  assert.deepEqual(hybrid.changes.map(item => item.key).sort(), ["makerSpreadBps", "strategyLevel", "strategyMode", "traderOrderSizePercent"].sort());
+  const automatic = mergeMarketBotAutopilotPlan(settings, plan, "auto", ["activityPercent"]);
+  assert.equal(automatic.activityPercent, 800, "full auto mode ignores per-setting locks");
+});
+
+test("scheduled BOT runner loads and invokes AI autopilot outside micro-round continuations", () => {
+  assert.match(botSource, /ai_control_mode,ai_control_locks_json,ai_control_goal,ai_control_interval_minutes/);
+  assert.match(botSource, /if\(!isContinuation\)await runMarketBotAutopilot\(db,env,setting,state,botRows,scheduledAt\)/);
+  assert.match(botSource, /ai_control_last_changed_json/);
+  assert.match(botSource, /ai_control_lock_until/);
 });
 
 test("market BOT AI instruction overrides only supported controls and preserves base limits", () => {
