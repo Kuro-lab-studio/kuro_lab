@@ -428,7 +428,8 @@ function defaultMarketState() {
     priceBars: {}
   };
 }
-function normalizeMarketState(value) {
+function normalizeMarketState(value, options = {}) {
+  const skipChartHistory = options?.skipChartHistory === true;
   const fallback = defaultMarketState();
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const cos = (Array.isArray(source.cos) ? source.cos.slice(0, 500).map(c => initCompany(c)) : fallback.cos).filter(c => !REMOVED_COMPANY_SYMBOLS.has(String(c?.s || "").toUpperCase()));
@@ -503,17 +504,24 @@ function normalizeMarketState(value) {
     imageEnabled: rawSettings.imageEnabled === true,
     imageProvider: ["cloudflare", "openai"].includes(rawSettings.imageProvider) ? rawSettings.imageProvider : "cloudflare"
   };
-  const priceHistory = source.priceHistory && typeof source.priceHistory === "object"
-    ? Object.fromEntries(Object.entries(source.priceHistory)
-      .filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))
-      .slice(0, 500)
-      .map(([sym, rows]) => [String(sym).slice(0, 6), Array.isArray(rows)
-        ? rows.slice(-500).filter(point => Array.isArray(point) &&
-          Number.isFinite(Number(point[0])) && Number(point[1]) > 0)
-          .map(point => [Number(point[0]), Number(point[1]), Math.max(0, Number(point[2]) || 0)])
-        : []]))
-    : {};
-  const priceBars = normalizeMarketPriceBars(source.priceBars, priceHistory);
+  // Order-book-only writes do not need to normalize thousands of retained
+  // OHLCV rows. Preserve the stored chart objects verbatim in this path; a fill
+  // can still append one execution with recordStockExecution().
+  const priceHistory = skipChartHistory
+    ? (source.priceHistory && typeof source.priceHistory === "object" && !Array.isArray(source.priceHistory) ? source.priceHistory : {})
+    : source.priceHistory && typeof source.priceHistory === "object"
+      ? Object.fromEntries(Object.entries(source.priceHistory)
+        .filter(([sym]) => !REMOVED_COMPANY_SYMBOLS.has(String(sym).toUpperCase()))
+        .slice(0, 500)
+        .map(([sym, rows]) => [String(sym).slice(0, 6), Array.isArray(rows)
+          ? rows.slice(-500).filter(point => Array.isArray(point) &&
+            Number.isFinite(Number(point[0])) && Number(point[1]) > 0)
+            .map(point => [Number(point[0]), Number(point[1]), Math.max(0, Number(point[2]) || 0)])
+          : []]))
+      : {};
+  const priceBars = skipChartHistory
+    ? (source.priceBars && typeof source.priceBars === "object" && !Array.isArray(source.priceBars) ? source.priceBars : {})
+    : normalizeMarketPriceBars(source.priceBars, priceHistory);
   const normalized = {
     companyIdentityVersion: Number(source.companyIdentityVersion) || 0,
     companyIdentitySeq: Math.max(0, Math.floor(Number(source.companyIdentitySeq) || 0)),
@@ -676,10 +684,11 @@ function trimSellOrdersToHoldings(account, symbol) {
 /** One-time repair: keep the oldest order per user/symbol/side and cap sell orders to owned shares. */
 async function repairLegacyMarketOrders(db, sharedRow) {
   if (!sharedRow) return { sharedRow, changed: false, removedDuplicates: 0, trimmedSellOrders: 0 };
-  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
-  if (state.orderPolicyVersion >= 1) {
+  const storedState = parseJson(sharedRow.state_json, {});
+  if (Number(storedState?.orderPolicyVersion) >= 1) {
     return { sharedRow, changed: false, removedDuplicates: 0, trimmedSellOrders: 0 };
   }
+  const state = normalizeMarketState(storedState);
   const rows = await marketAccountAll(db);
   const updates = [];
   const now = new Date().toISOString();
@@ -755,10 +764,11 @@ async function repairLegacyMarketOrders(db, sharedRow) {
  */
 async function repairConfirmedStaleCoatOrder(db, sharedRow) {
   if (!sharedRow) return { sharedRow, changed: false, removed: false, ambiguous: false };
-  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
-  if (state.legacyOrderCleanupVersion >= 1) {
+  const storedState = parseJson(sharedRow.state_json, {});
+  if (Number(storedState?.legacyOrderCleanupVersion) >= 1) {
     return { sharedRow, changed: false, removed: false, ambiguous: false };
   }
+  const state = normalizeMarketState(storedState);
   const rows = await marketAccountAll(db);
   const matches = [];
   for (const row of rows) {
@@ -983,7 +993,7 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
   if (!company || !(Number(company.p) > 0) || !(Number(company.o) > 0)) {
     throw Object.assign(new Error("初値が未成立のため成行注文は利用できません。指値注文を利用してください。"), { status: 409 });
   }
-  const rows = await marketAccountAll(db);
+  const rows = await marketAccountWithOpenOrders(db);
   const botRows = await marketBotPortfolioWithOpenOrders(db);
   const participantRows = [...rows, ...botRows];
   const participants = new Map();
@@ -1140,7 +1150,7 @@ async function executePendingOrders(db, sharedRow, targetSymbol = "") {
   if (!sharedRow) return sharedRow;
   const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, sharedRow);
   sharedRow = staleOrderRepair.sharedRow || sharedRow;
-  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}), { skipChartHistory: Boolean(target) });
   if (state.halt) return sharedRow;
 
   // An order mutation only needs to match the changed symbol. Keep the full-book
@@ -6443,6 +6453,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       if (requestId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
         throw Object.assign(new Error("注文リクエストIDが正しくありません。"), { status: 400 });
       }
+      const action = String(body.action || "");
       if (requestId) {
         const previousRequest = await findMarketTradeRequest(db, auth.user.id, requestId);
         if (previousRequest) {
@@ -6456,10 +6467,12 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       sharedRow = orderRepair.sharedRow || sharedRow;
       const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, sharedRow);
       sharedRow = staleOrderRepair.sharedRow || sharedRow;
-      const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
+      const orderBookOnlyAction = ["place_limit_order", "cancel_order", "edit_order"].includes(action);
+      const state = normalizeMarketState(parseJson(sharedRow.state_json, {}), {
+        skipChartHistory: orderBookOnlyAction
+      });
       const userRow = await ensureUserAccount(db, auth.user.id);
       const account = accountFromRow(userRow);
-      const action = String(body.action || "");
       let sharedMarketChanged = false;
       let orderBookNeedsMatching = false;
       let orderAlreadyClosed = false;
@@ -6669,13 +6682,19 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
         throw Object.assign(new Error("未対応の操作です。"), { status: 400 });
       }
       const now = new Date().toISOString();
-      const marketVersionOperation = (sharedMarketChanged || orderBookNeedsMatching)
+      const marketVersionOperation = sharedMarketChanged
         ? db.prepare(
             "UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=?"
           ).bind(JSON.stringify(state), now, auth.user.id, Number(sharedRow.version))
-        : db.prepare(
-            "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN (SELECT version FROM market_shared_state WHERE id=1)=? THEN 1 ELSE 0 END"
-          ).bind(Number(sharedRow.version));
+        : orderBookNeedsMatching
+          ? db.prepare(
+              // A pending-order change advances the public book revision but
+              // does not rewrite large chart/news JSON in market_shared_state.
+              "UPDATE market_shared_state SET version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=?"
+            ).bind(now, auth.user.id, Number(sharedRow.version))
+          : db.prepare(
+              "INSERT INTO market_tx_guard(ok) SELECT CASE WHEN (SELECT version FROM market_shared_state WHERE id=1)=? THEN 1 ELSE 0 END"
+            ).bind(Number(sharedRow.version));
       const nextAccountRow = marketAccountRowFromModel(userRow, auth.user.id, account, now);
       const accountUpdate = await marketAccountPrepareUpdate(db, nextAccountRow, Number(userRow.version));
       const companyCashUpdates = Array.from(companyProceedsBySymbol, ([symbol, amount]) =>
