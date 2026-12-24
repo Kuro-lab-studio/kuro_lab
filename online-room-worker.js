@@ -1476,25 +1476,56 @@ export class Room {
       }
       let nextState = message.state;
       const currentState = this.data.state;
-      if (this.gameId === FPS_GAME_ID && currentState && currentState.phase === "playing" &&
-          this.data.fpsGame && this.data.fpsGame.matchId === currentState.matchId) {
+      if (this.gameId === FPS_GAME_ID && currentState && currentState.phase === "playing") {
         this.send(ws, { type: "state-result", requestId,
           result: { state: currentState, updatedAt: this.data.updatedAt, conflict: false, forbidden: true } });
         return;
       }
-      if (this.gameId === FPS_GAME_ID && nextState.phase === "playing" &&
-          typeof nextState.matchId === "string" && nextState.matchId.length <= 100 &&
-          (!this.data.fpsGame || this.data.fpsGame.matchId !== nextState.matchId)) {
-        const roster = Array.isArray(nextState.players) ? nextState.players : [];
+      if (this.gameId === FPS_GAME_ID && nextState.phase === "playing") {
+        const matchId = typeof nextState.matchId === "string" ? nextState.matchId.trim() : "";
+        const suppliedRoster = Array.isArray(nextState.players) ? nextState.players : [];
+        const connectedById = new Map();
+        for (const connectedPlayer of this.sockets.values()) {
+          const connectedId = connectedPlayer && typeof connectedPlayer.id === "string"
+            ? connectedPlayer.id
+            : "";
+          if (connectedId && connectedId.length <= 128 && !connectedById.has(connectedId)) {
+            connectedById.set(connectedId, connectedPlayer);
+          }
+        }
+        const suppliedById = new Map();
+        let rosterValid = suppliedRoster.length >= 2;
+        for (const item of suppliedRoster) {
+          if (!item || typeof item.id !== "string" || !item.id || item.id.length > 128 ||
+              suppliedById.has(item.id) || !connectedById.has(item.id)) {
+            rosterValid = false;
+            break;
+          }
+          suppliedById.set(item.id, item);
+        }
+        if (!matchId || matchId.length > 100 || !rosterValid || connectedById.size < 2 ||
+            suppliedById.size !== connectedById.size ||
+            Array.from(connectedById.keys()).some(id => !suppliedById.has(id)) ||
+            !connectedById.has(player.id)) {
+          this.send(ws, { type: "state-result", requestId, result: {
+            state: currentState, updatedAt: this.data.updatedAt, conflict: false,
+            invalid: true, error: "fps_start_requires_two_connected_players",
+          } });
+          return;
+        }
+        const roster = Array.from(connectedById.entries()).map(([id, member]) => {
+          const supplied = suppliedById.get(id);
+          const name = String(supplied && supplied.name || member.name || member.displayName || "プレイヤー")
+            .trim().slice(0, 24) || "プレイヤー";
+          return { id, name };
+        });
         const fpsPlayers = Object.create(null);
         roster.forEach(item => {
-          if (item && typeof item.id === "string" && item.id.length <= 128) {
-            fpsPlayers[item.id] = {
-              x: null, y: null, z: null, yaw: 0, pitch: 0, stateAt: 0,
-              hp: 100, kills: 0, deaths: 0, awaitingRespawn: false,
-              lastShotAt: 0, lastShotId: "", lastShotTargets: [],
-            };
-          }
+          fpsPlayers[item.id] = {
+            x: null, y: null, z: null, yaw: 0, pitch: 0, stateAt: 0,
+            hp: 100, kills: 0, deaths: 0, awaitingRespawn: false,
+            lastShotAt: 0, lastShotId: "", lastShotTargets: [],
+          };
         });
         const suppliedRules = nextState.rules && typeof nextState.rules === "object" ? nextState.rules : {};
         const mode = ["free", "frag", "time"].includes(suppliedRules.mode) ? suppliedRules.mode : "free";
@@ -1503,14 +1534,16 @@ export class Room {
           : mode === "time"
             ? Math.max(60, Math.min(1800, Math.floor(Number(suppliedRules.limit) || 300)))
             : 0;
-        this.data.fpsGame = { matchId: nextState.matchId, players: fpsPlayers };
+        this.data.fpsGame = { matchId, players: fpsPlayers };
         const startedAt = Date.now();
         this.data.fpsDeadline = mode === "time" ? startedAt + limit * 1000 : null;
         nextState = {
           ...nextState,
+          matchId,
           startedAt,
           rules: { mode, limit },
-          fpsStats: roster.map(item => ({ id: String(item.id), name: String(item.name || "プレイヤー"), k: 0, d: 0 })),
+          players: roster,
+          fpsStats: roster.map(item => ({ id: item.id, name: item.name, k: 0, d: 0 })),
         };
       }
       // A host roster refresh must not erase votes already accepted by the server.

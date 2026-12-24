@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { webcrypto } from "node:crypto";
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 import { Room, UNON_RULES, buildFpsMapSolids } from "../online-room-worker.js";
@@ -1345,17 +1346,89 @@ async function createFpsMatch() {
   return { ...fixture, host, guest, hostSocket, guestSocket, hostMessages, guestMessages };
 }
 
-test("Block FPS initializes a normalized server-owned match and scoreboard", async () => {
+test("Block FPS initializes a normalized server-owned match and broadcasts the start snapshot", async () => {
   const fixture = await createFpsMatch();
   assert.equal(fixture.room.data.state.phase, "playing");
   assert.deepEqual(fixture.room.data.state.rules, { mode: "frag", limit: 5 });
   assert.equal(fixture.room.data.fpsGame.matchId, "fps-match-001");
   assert.equal(fixture.room.data.fpsGame.players[fixture.host.id].hp, 100);
   assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 100);
+  assert.deepEqual(fixture.room.data.state.players.map(row => row.id), [fixture.host.id, fixture.guest.id]);
   assert.deepEqual(fixture.room.data.state.fpsStats.map(row => [row.id, row.k, row.d]), [
     [fixture.host.id, 0, 0],
     [fixture.guest.id, 0, 0],
   ]);
+  assert.ok(fixture.guestMessages.some(item =>
+    item.type === "state" && item.state?.phase === "playing" &&
+    item.state?.matchId === "fps-match-001" && item.from === fixture.host.id
+  ), "the guest must receive the authoritative start snapshot");
+});
+
+test("Block FPS refuses starts without two connected members or with a forged roster", async () => {
+  const fixture = createRoom();
+  fixture.room.loaded = true;
+  fixture.room.gameId = FPS_GAME_ID;
+  const messages = [];
+  const hostSocket = { send(payload) { messages.push(JSON.parse(payload)); } };
+  const host = { id: "fps-host-only", name: "Host", isHost: true, gameId: FPS_GAME_ID, roomId: "test-room" };
+  fixture.room.sockets.set(hostSocket, host);
+  fixture.room.data.state = { phase: "lobby", players: [{ id: host.id, name: host.name }] };
+  fixture.room.data.updatedAt = null;
+
+  await fixture.room.onMessage(hostSocket, host, JSON.stringify({
+    type: "host-state-update",
+    requestId: "fps-start-underpopulated",
+    expectedUpdatedAt: null,
+    state: {
+      phase: "playing",
+      matchId: "fps-forged-start",
+      rules: { mode: "free", limit: 0 },
+      players: [
+        { id: host.id, name: host.name },
+        { id: "not-connected-player", name: "Fake Player" },
+      ],
+    },
+  }));
+
+  const result = messages.find(item => item.type === "state-result")?.result;
+  assert.equal(result.invalid, true);
+  assert.equal(result.error, "fps_start_requires_two_connected_players");
+  assert.equal(fixture.room.data.state.phase, "lobby");
+  assert.equal(fixture.room.data.fpsGame, null);
+});
+
+test("Block FPS cannot replace an active match with a second start request", async () => {
+  const fixture = await createFpsMatch();
+  const currentMatchId = fixture.room.data.fpsGame.matchId;
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "host-state-update",
+    requestId: "fps-duplicate-start",
+    expectedUpdatedAt: fixture.room.data.updatedAt,
+    state: {
+      phase: "playing",
+      matchId: "fps-match-duplicate",
+      rules: { mode: "free", limit: 0 },
+      players: [
+        { id: fixture.host.id, name: fixture.host.name },
+        { id: fixture.guest.id, name: fixture.guest.name },
+      ],
+    },
+  }));
+  const result = fixture.hostMessages.filter(item => item.type === "state-result").at(-1)?.result;
+  assert.equal(result.forbidden, true);
+  assert.equal(fixture.room.data.fpsGame.matchId, currentMatchId);
+  assert.equal(fixture.room.data.state.phase, "playing");
+});
+
+test("Block FPS SDK and client bridge server start broadcasts and reconnect snapshots", () => {
+  const sdkSource = fs.readFileSync(new URL("../game-studio/kurog-online.js", import.meta.url), "utf8");
+  const gameSource = fs.readFileSync(new URL(
+    "../game-source/published/fps-v23--804a2b62-28e5-4e4a-a60e-f6c0386e819b/shared.js",
+    import.meta.url
+  ), "utf8");
+  assert.match(sdkSource, /else if \(message\.type === "state"\)[\s\S]*?type: "room-state-updated"/);
+  assert.match(gameSource, /if \(message\.type === 'room-state-updated'\)[\s\S]*?netStart\(nextState\)/);
+  assert.match(gameSource, /if \(connection\.getDurableState\)[\s\S]*?snapshot\.state\.phase === 'playing'[\s\S]*?netStart\(snapshot\.state\)/);
 });
 
 test("Block FPS server collision map mirrors the fixed spawn-yard barrier", () => {
