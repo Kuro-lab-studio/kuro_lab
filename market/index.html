@@ -481,7 +481,10 @@ async function marketTradeAction(payload){
    }
    marketTradeRequestIds.delete(signature);
    const marketVersion=Number(data.marketVersion);
-   if(Number.isSafeInteger(marketVersion)&&marketVersion>0)S.marketVersion=marketVersion;
+   if(Number.isSafeInteger(marketVersion)&&marketVersion>0){
+    marketOrderBookPendingVersion=Math.max(marketOrderBookPendingVersion,marketVersion);
+    scheduleMarketOrderBookRefresh(marketVersion,5500);
+   }
    marketAccountMutationSequence++;
    applyMarketAccount(data.account);
    if(data.shareInventory&&typeof data.shareInventory==="object")S.shareInventory=data.shareInventory;
@@ -840,11 +843,14 @@ async function refreshMarketOrderBook(force=false){
   if(snapshotVersion>0&&snapshotVersion<minimumVersion)return;
   const previous=S.orderBook&&typeof S.orderBook==='object'?S.orderBook[symbol]||null:null;
   const next=snapshot.orderBook[symbol]||null;
+  const previousInventory=S.shareInventory&&typeof S.shareInventory==='object'?S.shareInventory[symbol]||null:null;
+  const nextInventory=snapshot.shareInventory&&typeof snapshot.shareInventory==='object'?snapshot.shareInventory[symbol]||null:null;
   S.orderBook=snapshot.orderBook;
+  if(snapshot.shareInventory&&typeof snapshot.shareInventory==='object')S.shareInventory=snapshot.shareInventory;
   if(snapshotVersion>0)S.marketVersion=snapshotVersion;
   if(snapshotVersion>=marketOrderBookPendingVersion)marketOrderBookPendingVersion=0;
   if(force)marketOrderBookLastPushRefreshAt=Date.now();
-  if(JSON.stringify(previous)!==JSON.stringify(next)){
+  if(JSON.stringify(previous)!==JSON.stringify(next)||JSON.stringify(previousInventory)!==JSON.stringify(nextInventory)){
    const company=S.cos.find(item=>String(item.s).toUpperCase()===symbol),target=$('bd');
    if(company&&target)target.innerHTML=mBoard(company);
   }
