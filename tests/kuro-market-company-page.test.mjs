@@ -891,7 +891,7 @@ test("public market snapshots use a short browser cache and stale fallback inste
   assert.match(marketTursoSource, /PUBLIC_SNAPSHOT_CACHE_MS = 5000/);
   assert.match(marketTursoSource, /PUBLIC_SNAPSHOT_STALE_MAX_MS = 5 \* 60 \* 1000/);
   assert.match(marketTursoSource, /cacheAge < PUBLIC_SNAPSHOT_CACHE_MS/);
-  assert.match(marketTursoSource, /cachedPublicSnapshot && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS/);
+  assert.match(marketTursoSource, /cachedPublicSnapshotJson && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS/);
   assert.match(workerEntrySource, /Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0"/);
 });
 
