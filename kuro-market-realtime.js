@@ -1,9 +1,6 @@
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 import { publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import {
-  createKuroMarketTursoUsageScope,
-  createKuroMarketTursoUsageEnv,
-  snapshotKuroMarketTursoUsageScope,
   storeKuroMarketTursoUsage,
   readKuroMarketTursoUsage
 } from "./kuro-market-turso-usage.js";
@@ -99,9 +96,7 @@ export class KuroMarketRealtime {
       return Response.json({ ok: true, service: "kuro-market-realtime", mode: "event-driven" });
     }
 
-    const usageScope = createKuroMarketTursoUsageScope("WEBSOCKET /api/kuro-market/realtime");
-    const usageEnv = createKuroMarketTursoUsageEnv(this.env, usageScope);
-    const db = await getKuroMarketDb(usageEnv);
+    const db = await getKuroMarketDb(this.env);
     if (!db) return Response.json({ error: "market_database_unavailable" }, { status: 503 });
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
@@ -118,14 +113,6 @@ export class KuroMarketRealtime {
     } catch (error) {
       server.close(1011, "market snapshot unavailable");
       return Response.json({ error: "market_snapshot_unavailable" }, { status: 503 });
-    } finally {
-      const report = snapshotKuroMarketTursoUsageScope(usageScope);
-      if (report) {
-        try { await storeKuroMarketTursoUsage(this.state, report); }
-        catch (usageError) {
-          console.error("[KURO MARKET TURSO USAGE] realtime record failed", String(usageError?.message || usageError).slice(0, 160));
-        }
-      }
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -149,12 +136,10 @@ export class KuroMarketRealtime {
       if (!sockets.length) return;
     }
 
-    const usageScope = createKuroMarketTursoUsageScope("INTERNAL realtime alarm");
-    const usageEnv = createKuroMarketTursoUsageEnv(this.env, usageScope);
     try {
       if (snapshotDue) {
         const sequence = Number(snapshotRequest.sequence) || 0;
-        await publishKuroMarketPublicSnapshot(usageEnv);
+        await publishKuroMarketPublicSnapshot(this.env);
         const latestRequest = await this.state.storage.get(SNAPSHOT_REFRESH_KEY);
         if (Number(latestRequest?.sequence) === sequence) {
           await this.state.storage.delete(SNAPSHOT_REFRESH_KEY);
@@ -170,7 +155,7 @@ export class KuroMarketRealtime {
       }
 
       if (!sockets.length) return;
-      const db = await getKuroMarketDb(usageEnv);
+      const db = await getKuroMarketDb(this.env);
       if (!db) throw new Error("market database unavailable");
       const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
       const lastPublishedAt = Number(await this.state.storage.get("lastPublishedAt")) || 0;
@@ -187,14 +172,6 @@ export class KuroMarketRealtime {
       // The pending snapshot key remains set so Cloudflare's alarm retry can
       // finish the publication; no periodic polling loop is created.
       throw error;
-    } finally {
-      const report = snapshotKuroMarketTursoUsageScope(usageScope);
-      if (report) {
-        try { await storeKuroMarketTursoUsage(this.state, report); }
-        catch (usageError) {
-          console.error("[KURO MARKET TURSO USAGE] alarm record failed", String(usageError?.message || usageError).slice(0, 160));
-        }
-      }
     }
   }
 
