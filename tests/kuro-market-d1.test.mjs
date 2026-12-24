@@ -14,7 +14,7 @@ function tokenFor(userId = USER_ID) {
   const encode = value => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   return encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ sub: userId, session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", iat: Math.floor(Date.now() / 1000) }) + ".test-signature";
 }
-function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], botPortfolio = null, botPortfolios = null, state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false } = {}) {
+function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], botPortfolio = null, botPortfolios = null, state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false, marketTickConflictOnce = false } = {}) {
   const accountProvided = Boolean(account);
   let accountExists = accountProvided;
   const createdAt = new Date().toISOString();
@@ -53,6 +53,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
       })));
   const botTradeRows=[];
   let runtimeValue = null;
+  let simulateMarketTickConflict = Boolean(marketTickConflictOnce);
   return {
     calls,botPortfolioRows,botTradeRows,
     prepare(sql) {
@@ -234,8 +235,21 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           }
           if (/INSERT INTO market_news_runtime/.test(sql)) runtimeValue = values[1];
           if (/UPDATE market_shared_state SET state_json=/.test(sql)) {
+            if (simulateMarketTickConflict && /AND version=\\? AND config_version=\\?/.test(sql)) {
+              simulateMarketTickConflict = false;
+              const tickedState = JSON.parse(sharedRow.state_json);
+              if (Array.isArray(tickedState.cos) && tickedState.cos[0]) {
+                tickedState.cos[0].p = 123.75;
+                tickedState.cos[0].h = Math.max(Number(tickedState.cos[0].h) || 0, 123.75);
+              }
+              sharedRow.state_json = JSON.stringify(tickedState);
+              sharedRow.version += 1;
+              sharedRow.updated_at = new Date().toISOString();
+              return { meta: { changes: 0 } };
+            }
             sharedRow.state_json = values[0];
             sharedRow.version += 1;
+            if (/config_version=config_version\\+1/.test(sql)) sharedRow.config_version += 1;
             sharedRow.updated_at = new Date().toISOString();
           }
           return { meta: { changes: 1 } };
@@ -432,6 +446,45 @@ test("company POST endpoint accepts cancel_primary_issue and preserves all other
     call.sql?.includes("INSERT INTO market_admin_audit") &&
     call.values?.[2] === "company_primary_issue_cancelled"
   ), "the cancellation is recorded in the server audit log");
+});
+
+test("company share issuance retries a market tick conflict and preserves the latest quote", async () => {
+  const companySessionToken = "kuro-company-session-token-for-share-issue-race-test";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const state = structuredClone(STATE);
+  state.cos[0].sh = 1000;
+  state.corp = { KRTC: {
+    cash: 0, treasury: 0, auth: 5000,
+    primaryAvailableShares: 0, secondaryAvailableShares: 0,
+    primaryIssueLots: [], log: []
+  } };
+  const db = fakeDb({ state, companySessionHash, marketTickConflictOnce: true });
+
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "issue", symbol: "KRTC", quantity: 100, price: 125,
+      configVersion: 1, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.issue.previousShares, 1000);
+    assert.equal(result.issue.issuedShares, 1100);
+    assert.equal(result.state.cos[0].p, 123.75, "the concurrent market tick is retained");
+    assert.equal(result.state.cos[0].h, 123.75);
+  });
+
+  const shared = await db.prepare("SELECT state_json,version,config_version FROM market_shared_state").first();
+  const saved = JSON.parse(shared.state_json);
+  assert.equal(saved.cos[0].sh, 1100);
+  assert.equal(saved.cos[0].p, 123.75);
+  assert.equal(saved.corp.KRTC.primaryAvailableShares, 100);
+  assert.equal(shared.version, 3, "one market tick and one successful share issue are committed");
+  assert.equal(shared.config_version, 2, "only the successful share issue changes the config version");
+  assert.equal(db.calls.filter(call => /UPDATE market_shared_state SET state_json=.*AND version=/.test(call.sql || "")).length, 2,
+    "the first compare-and-swap fails and the request retries against the refreshed row");
+  assert.ok(db.calls.some(call =>
+    call.sql?.includes("INSERT INTO market_admin_audit") && call.values?.[2] === "company_share_issue"
+  ), "the successful issuance is recorded once in the audit log");
 });
 
 test("company cannot cancel primary shares that have already been purchased", async () => {
