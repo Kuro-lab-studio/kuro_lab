@@ -894,7 +894,7 @@ bots(){
   '</div><div class="tabs"><button class="btn" onclick="applyMarketBotInstruction()">AIに解釈させて適用</button>'+
   (aiInstruction?'<button class="btn o" onclick="setMarketBotInstructionActive('+(aiInstructionActive?'false':'true')+')">'+(aiInstructionActive?'一時停止':'指令を再開')+'</button><button class="btn r" onclick="clearMarketBotInstruction()">指令を解除</button>':'')+
   '</div></div>'+
-  '<p class="note">安全制約：AI指令では個別銘柄の価格操作、買い占め、売り崩しは指定できません。BOTの現金・保有株・注文上限・市場停止・取引時間・約定ルールは常に優先されます。指令の停止・解除後は通常設定に戻ります。</p></div></div>'+
+  '<p class="note">安全制約：AI指令では個別銘柄の価格操作、買い占め、売り崩しは指定できません。BOTの現金・保有株・注文上限・市場停止・取引時間・約定ルールは常に優先されます。旧形式のAI指令は手動運転時のみ適用され、AI自動／併用運転では上のAI運転目標が優先されます。</p></div></div>'+
   '<div class="card mt"><h2>2体の市場BOT設定</h2><div class="body">'+
   '<p class="note">BOT Aは保有株・資金の範囲で買い注文と売り注文を提示します。BOT Bは価格変動・保有損益・ニュースを判断して方向性注文を出します。両者は独立した資金・保有株を持ち、同じ注文板・約定エンジンを利用します。BOT間取引は利用者との取引と区別して記録します。</p>'+
   '<div class="frm mt" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
