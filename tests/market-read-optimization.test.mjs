@@ -27,6 +27,22 @@ test("account-only market bootstrap does not load or calculate public market dat
   ]) assert.equal(fastPath.includes(expensive), false, "fast account path must not call " + expensive);
 });
 
+test("market bootstrap loads private assets independently and previews holdings before quotes arrive", () => {
+  const start = marketPage.indexOf("async function syncServerMarketState(");
+  const end = marketPage.indexOf("\nconst marketTradeRequestIds", start);
+  assert.ok(start >= 0 && end > start);
+  const bootstrap = marketPage.slice(start, end);
+  assert.match(bootstrap, /const publicSnapshotPromise=/);
+  assert.match(bootstrap, /const tokenPromise=/);
+  assert.match(bootstrap, /const accountPromise=/);
+  assert.match(bootstrap, /publicSnapshotReady=true/);
+  assert.match(bootstrap, /applyMarketAccount\(result\.ok\?result\.data\?\.account\|\|null:null\)/);
+  assert.match(marketPage, /function refreshMarketAccountPreview\(/);
+  assert.match(marketPage, /marketPublicStateReady\?sg\(d\):'取得中'/);
+  assert.match(marketPage, /株価データ取得中/);
+  assert.match(marketPage, /株価データ取得中[\s\S]*平均/);
+});
+
 test("market order submission is single-flight and uses a stable idempotency key after network failure", () => {
   assert.match(marketPage, /const marketTradeRequestIds=new Map\(\)/);
   assert.match(marketPage, /marketTradeInFlight\.get\(requestId\)/);
