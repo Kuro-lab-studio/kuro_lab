@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
-import { Room, UNON_RULES } from "../online-room-worker.js";
+import { Room, UNON_RULES, buildFpsMapSolids } from "../online-room-worker.js";
 import { KURO_AI_PLAYER_ID } from "../kuro-ai/d1-runner.mjs";
 
 const ROOM_IDLE_TTL_MS = 15 * 60 * 1000;
@@ -1335,11 +1335,11 @@ async function createFpsMatch() {
       ],
     },
   }));
-  for (const [socket, player, x, z] of [[hostSocket, host, 0, 0], [guestSocket, guest, 0, -10]]) {
+  for (const [socket, player, x, z, yaw] of [[hostSocket, host, -42, -42, Math.PI], [guestSocket, guest, -42, -32, 0]]) {
     await fixture.room.onMessage(socket, player, JSON.stringify({
       type: "message",
       messageType: "fps-state",
-      data: { x, y: 0, z, yaw: 0, pitch: 0 },
+      data: { x, y: 0, z, yaw, pitch: 0 },
     }));
   }
   return { ...fixture, host, guest, hostSocket, guestSocket, hostMessages, guestMessages };
@@ -1358,12 +1358,47 @@ test("Block FPS initializes a normalized server-owned match and scoreboard", asy
   ]);
 });
 
+test("Block FPS server collision map mirrors the fixed spawn-yard barrier", () => {
+  const solids = buildFpsMapSolids();
+  assert.ok(solids.length > 200, "the full deterministic map collision set should be generated");
+  assert.ok(solids.some(box =>
+    Math.abs(box.minx + 1.5) < 1e-9 &&
+    Math.abs(box.maxx - 1.5) < 1e-9 &&
+    Math.abs(box.minz + 6.4) < 1e-9 &&
+    Math.abs(box.maxz + 5.6) < 1e-9 &&
+    box.miny === 0 && box.maxy === 1
+  ), "the client-visible spawn barrier must also exist in the server collision map");
+});
+
+test("Block FPS rejects a player hit when a fixed map barrier blocks the ray", async () => {
+  const fixture = await createFpsMatch();
+  const now = Date.now();
+  Object.assign(fixture.room.data.fpsGame.players[fixture.host.id], {
+    x: 0, y: 0, z: 0, yaw: 0, pitch: 0, stateAt: now,
+  });
+  Object.assign(fixture.room.data.fpsGame.players[fixture.guest.id], {
+    x: 0, y: 0, z: -10, yaw: 0, pitch: 0, stateAt: now,
+  });
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message",
+    messageType: "fps-hit",
+    data: {
+      targetId: fixture.guest.id, weapon: 0, shotId: "fps-map-wall",
+      origin: [0, 0.9, 0], rays: [[0, 0, -1]],
+    },
+  }));
+  assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 100);
+  assert.ok(fixture.hostMessages.some(item =>
+    item.type === "error" && item.error === "fps_hit_blocked_by_map"
+  ));
+});
+
 test("Block FPS applies bounded damage and records death on the server", async () => {
   const fixture = await createFpsMatch();
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-hit",
-    data: { targetId: fixture.guest.id, damage: 102, weapon: 0, shotId: "fps-valid-shot-1", origin: [0, 1.7, 0], rays: [[0, 0, -1]] },
+    data: { targetId: fixture.guest.id, damage: 102, weapon: 0, shotId: "fps-valid-shot-1", origin: [-42, 1.7, -42], rays: [[0, 0, 1]] },
   }));
 
   const attacker = fixture.room.data.fpsGame.players[fixture.host.id];
@@ -1395,7 +1430,7 @@ test("Block FPS ignores forged client damage and rejects forged death events", a
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-hit",
-    data: { targetId: fixture.guest.id, damage: 10000, weapon: 0, shotId: "fps-invalid-shot", origin: [0, 1.2, 0], rays: [[0, 0, -1]] },
+    data: { targetId: fixture.guest.id, damage: 10000, weapon: 0, shotId: "fps-invalid-shot", origin: [-42, 1.2, -42], rays: [[0, 0, 1]] },
   }));
   assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 66,
     "server-computed body damage must ignore the forged 10,000 client value");
@@ -1418,18 +1453,18 @@ test("Block FPS rejects impossible movement and weapon fire rates", async () => 
     messageType: "fps-state",
     data: { x: 45, y: 0, z: 0, yaw: 0, pitch: 0 },
   }));
-  assert.equal(fixture.room.data.fpsGame.players[fixture.host.id].x, 0);
+  assert.equal(fixture.room.data.fpsGame.players[fixture.host.id].x, -42);
   assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_movement_rejected"));
 
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-hit",
-    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-shot-a", origin: [0, 1.2, 0], rays: [[0, 0, -1]] },
+    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-shot-a", origin: [-42, 1.2, -42], rays: [[0, 0, 1]] },
   }));
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-hit",
-    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-shot-b", origin: [0, 1.2, 0], rays: [[0, 0, -1]] },
+    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-shot-b", origin: [-42, 1.2, -42], rays: [[0, 0, 1]] },
   }));
   assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 66);
   assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_fire_rate_rejected"));
@@ -1449,14 +1484,14 @@ test("Block FPS rejects hits without independently checkable ray data", async ()
 test("Block FPS refuses a ray that intersects a nearer player instead of its claimed target", async () => {
   const fixture = await createFpsMatch();
   fixture.room.data.fpsGame.players["fps-blocker"] = {
-    hp: 100, kills: 0, deaths: 0, x: 0, y: 0, z: -5,
+    hp: 100, kills: 0, deaths: 0, x: -42, y: 0, z: -37,
     yaw: 0, pitch: 0, stateAt: Date.now(), awaitingRespawn: false,
   };
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-hit",
     data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-behind-player",
-      origin: [0, 1.2, 0], rays: [[0, 0, -1]] },
+      origin: [-42, 1.2, -42], rays: [[0, 0, 1]] },
   }));
   assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 100);
   assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_hit_occluded_by_player"));
@@ -1488,12 +1523,12 @@ test("Block FPS refuses hits outside the player's current aim direction", async 
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-state",
-    data: { x: 0, y: 0, z: 0, yaw: Math.PI / 2, pitch: 0 },
+    data: { x: -42, y: 0, z: -42, yaw: 0, pitch: 0 },
   }));
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-hit",
-    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-wrong-direction", origin: [0, 1.2, 0], rays: [[0, 0, -1]] },
+    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-wrong-direction", origin: [-42, 1.2, -42], rays: [[0, 0, 1]] },
   }));
   assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 100);
   assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_hit_outside_aim_cone"));
