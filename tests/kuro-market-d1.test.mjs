@@ -2180,7 +2180,9 @@ test("canceling a limit order advances the public book revision and returns the 
     );
     const result = await response.json();
     assert.equal(response.status, 200, JSON.stringify(result));
-    assert.deepEqual(result.orderBook.KRTC.asks, []);
+    assert.deepEqual(result.account.ord, []);
+    assert.equal(Object.hasOwn(result, "orderBook"), false,
+      "trade responses defer public book aggregation to the coalesced snapshot");
     assert.ok(Number(result.marketVersion) > 1);
   });
   assert.deepEqual(JSON.parse(account.orders_json), []);
@@ -2400,7 +2402,14 @@ test("personal sell orders remain available alongside company treasury-sale orde
       placedResult.account.ord.map(order => order.id).sort(),
       ["treasury-ask", placedResult.account.ord.find(order => !order.treasurySale).id].sort()
     );
-    assert.deepEqual(placedResult.orderBook.KRTC.asks, [
+    assert.equal(Object.hasOwn(placedResult, "orderBook"), false);
+    const snapshotResponse = await handleKuroMarketRequest(
+      request("/api/kuro-market/state", "GET", null, false),
+      { KURO_BACKEND_DB: db }
+    );
+    const snapshotResult = await snapshotResponse.json();
+    assert.equal(snapshotResponse.status, 200);
+    assert.deepEqual(snapshotResult.orderBook.KRTC.asks, [
       { price: 120, quantity: 100, orderCount: 1 },
       { price: 130, quantity: 10, orderCount: 1 }
     ]);
