@@ -615,14 +615,14 @@ function runMarketAiCompany(symbol){
 
 /* ===== 画面 ===== */
 const views={
-dash(){const s=S,cap=capOf(s),hv=holdVal(s),fv=fxVal(s),secs={};
+dash(){const s=S,cap=capOf(s),secs={};
  s.cos.forEach(c=>{const g=secs[c.sec]||(secs[c.sec]={n:0,quoted:0,cap:0,w:0});g.n++;if(Number(c.p)>0&&Number(c.o)>0&&Number(c.sh)>0){g.quoted++;g.cap+=Number(c.p)*Number(c.sh);g.w+=pct(c)}});
  const L=s.cos.filter(c=>pct(c)!==null).sort((a,b)=>pct(b)-pct(a)),mv=c=>`<tr><td>${esc(c.n)}<span class="sec">${esc(c.s)}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td></tr>`;
  const k=(t,v,u,sub)=>`<div class="card kpi body"><small>${t}</small><div class="big num">${v}<span class="unit">${u}</span></div><small>${sub}</small></div>`;
  const quoted=s.cos.filter(c=>Number(c.p)>0&&Number(c.o)>0),traded=quoted.filter(c=>Array.isArray(s.priceHistory?.[c.s])&&s.priceHistory[c.s].length>0),average=traded.length?traded.reduce((t,c)=>t+Number(c.p),0)/traded.length:null;
  return`<div class="grid g4">${k('上場企業数',s.cos.length,'社','初値設定済み '+quoted.length+'社 ／ 約定済み '+traded.length+'社 ／ 平均株価 '+f(average))}
  ${k('時価総額合計',cap===null?'—':f(cap/1e6,1),'百万KCO','株価・発行済株式数が設定された企業のみ')}
- ${k('ユーザー総資産',f(s.cash+hv+fv,0),'KCO','現金 '+f(s.cash,0)+' ／ 株式 '+f(hv,0)+' ／ 通貨 '+f(fv,0))}
+ ${k('ユーザー現金残高合計',f(s.cash,0),'KCO','取引原資として数える現金のみ。保有株式・外貨は含みません。')}
  ${k('取引件数',s.hist.length+s.fxh.length,'件','株式 '+s.hist.length+' ／ 為替 '+s.fxh.length+' ／ 注文中 '+s.ord.length)}</div>
  <div class="grid g2 mt"><div class="card"><h2>市場ステータス</h2><div class="body"><div class="sw"><div>取引：<span class="pill ${s.halt?'off':'on'}">${s.halt?'停止中':'稼働中'}</span><p class="note" style="margin-top:6px">${s.halt?'売買・指値の約定が停止しています。':'株価は自動生成されず、実際に成立した売買でのみ変動します。'}</p></div>
  <button class="btn ${s.halt?'g':'r'}" onclick="toggleHalt()">${s.halt?'取引を再開する':'取引を停止する'}</button></div></div>
