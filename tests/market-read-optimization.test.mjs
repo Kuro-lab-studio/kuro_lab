@@ -39,7 +39,7 @@ test("market writes debounce expensive public snapshot rebuilding through one Du
   assert.match(realtime, /SNAPSHOT_DEBOUNCE_MS = 5000/);
   assert.match(realtime, /SNAPSHOT_REFRESH_KEY/);
   assert.match(realtime, /url\.pathname === "\/snapshot-refresh"/);
-  assert.match(realtime, /publishKuroMarketPublicSnapshot\(this\.env\)/);
+  assert.match(realtime, /publishKuroMarketPublicSnapshot\(usageEnv\)/);
   assert.match(worker, /kuro-market-realtime\.internal\/snapshot-refresh/);
   assert.doesNotMatch(worker, /await publishKuroMarketPublicSnapshot\(env\);\s*\/\/ The Durable Object/);
 });
