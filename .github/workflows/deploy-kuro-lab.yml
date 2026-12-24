@@ -11,6 +11,8 @@ on:
       - ".github/workflows/sync-published-games-source.yml"
       - ".github/workflows/deploy-online-room.yml"
       - ".github/deploy-flags/**"
+      - "RELEASE_POLICY.md"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -59,6 +61,25 @@ jobs:
             event_base="$(git rev-parse HEAD^)"
           fi
           mapfile -t push_changed < <(git diff --name-only "$event_base" "$GITHUB_SHA")
+
+          # Release-management-only changes must never deploy production Worker assets.
+          release_management_only=true
+          has_release_workflow=false
+          for file in "${push_changed[@]}"; do
+            case "$file" in
+              .github/workflows/deploy-kuro-lab.yml|.github/workflows/release.yml|RELEASE_POLICY.md)
+                ;;
+              *)
+                release_management_only=false
+                ;;
+            esac
+            if [[ "$file" == ".github/workflows/release.yml" ]]; then
+              has_release_workflow=true
+            fi
+          done
+          if [[ "$has_release_workflow" != "true" ]]; then release_management_only=false; fi
+          echo "release_management_only=$release_management_only" >> "$GITHUB_OUTPUT"
+          echo "Release-management-only change: $release_management_only"
 
           # A release marker allows a narrowly validated maintenance deploy.
           config_cleanup_only=true
@@ -180,7 +201,7 @@ jobs:
           if (("${#changed[@]}" == 0)); then content_only=false; fi
           for file in "${changed[@]}"; do
             case "$file" in
-              *.html|*.css|*.xml|*.md|*.txt|*.svg|*.png|*.jpg|*.jpeg|*.webp|*.avif|*.gif|*.ico|*.webmanifest|robots.txt|CNAME|_headers|_redirects|.github/workflows/deploy-kuro-lab.yml)
+              *.html|*.css|*.xml|*.md|*.txt|*.svg|*.png|*.jpg|*.jpeg|*.webp|*.avif|*.gif|*.ico|*.webmanifest|robots.txt|CNAME|_headers|_redirects|.github/workflows/deploy-kuro-lab.yml|.github/workflows/release.yml)
                 ;;
               *)
                 content_only=false
@@ -195,8 +216,23 @@ jobs:
   test:
     name: Complete test suite (required before production code changes)
     needs: scope
-    if: needs.scope.outputs.content_only != 'true' && needs.scope.outputs.market_only != 'true' && needs.scope.outputs.error_page_only != 'true' && needs.scope.outputs.config_cleanup_only != 'true' && needs.scope.outputs.online_sdk_only != 'true'
+    if: needs.scope.outputs.content_only != 'true' && needs.scope.outputs.market_only != 'true' && needs.scope.outputs.error_page_only != 'true' && needs.scope.outputs.config_cleanup_only != 'true' && needs.scope.outputs.online_sdk_only != 'true' && needs.scope.outputs.release_management_only != 'true'
     uses: ./.github/workflows/test-suite.yml
+
+
+  release_metadata_test:
+    name: Validate release-management workflow files
+    needs: scope
+    if: needs.scope.outputs.release_management_only == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Validate YAML syntax and whitespace
+        run: |
+          set -euo pipefail
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path); puts "Validated #{path}" }' .github/workflows/release.yml .github/workflows/deploy-kuro-lab.yml
+          git diff --check
 
   online_sdk_test:
     name: Validate shared KUROGAMES multiplayer SDK
@@ -347,8 +383,8 @@ jobs:
 
   deploy:
     name: Deploy site and Worker assets
-    needs: [scope, test, market_test, error_page_test, static_validate, config_cleanup_test, online_sdk_test]
-    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.market_test.result == 'success' || needs.market_test.result == 'skipped') && (needs.error_page_test.result == 'success' || needs.error_page_test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') && (needs.config_cleanup_test.result == 'success' || needs.config_cleanup_test.result == 'skipped') && (needs.online_sdk_test.result == 'success' || needs.online_sdk_test.result == 'skipped') }}
+    needs: [scope, test, market_test, error_page_test, static_validate, config_cleanup_test, online_sdk_test, release_metadata_test]
+    if: ${{ always() && needs.scope.result == 'success' && needs.scope.outputs.release_management_only != 'true' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.market_test.result == 'success' || needs.market_test.result == 'skipped') && (needs.error_page_test.result == 'success' || needs.error_page_test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') && (needs.config_cleanup_test.result == 'success' || needs.config_cleanup_test.result == 'skipped') && (needs.online_sdk_test.result == 'success' || needs.online_sdk_test.result == 'skipped') && (needs.release_metadata_test.result == 'success' || needs.release_metadata_test.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository

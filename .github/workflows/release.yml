@@ -1,0 +1,102 @@
+name: Create GitHub Release
+run-name: "Create ${{ inputs.version }} (${{ inputs.channel }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag, for example v1.2.3 or v1.2.3-beta.1"
+        required: true
+        type: string
+      channel:
+        description: "Stable release or pre-release channel"
+        required: true
+        type: choice
+        options:
+          - stable
+          - beta
+          - rc
+      target_branch:
+        description: "Branch whose commit will be tagged"
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.repository }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Validate and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate version, channel, target branch, and tag uniqueness
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        run: |
+          set -euo pipefail
+
+          case "$CHANNEL" in
+            stable)
+              [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+                echo "::error::Stable releases must use vMAJOR.MINOR.PATCH (example: v1.2.3)."
+                exit 1
+              }
+              ;;
+            beta)
+              [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)$ ]] || {
+                echo "::error::Beta releases must use vMAJOR.MINOR.PATCH-beta.N (example: v1.2.3-beta.1)."
+                exit 1
+              }
+              ;;
+            rc)
+              [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.(0|[1-9][0-9]*)$ ]] || {
+                echo "::error::Release candidates must use vMAJOR.MINOR.PATCH-rc.N (example: v1.2.3-rc.1)."
+                exit 1
+              }
+              ;;
+            *)
+              echo "::error::Unsupported release channel."
+              exit 1
+              ;;
+          esac
+
+          git check-ref-format --branch "$TARGET_BRANCH" >/dev/null
+          git ls-remote --exit-code --heads origin "refs/heads/$TARGET_BRANCH" >/dev/null || {
+            echo "::error::Target branch does not exist on origin: $TARGET_BRANCH"
+            exit 1
+          }
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::Tag already exists. Releases are immutable; choose a new version."
+            exit 1
+          fi
+
+      - name: Create stable release with generated notes
+        if: inputs.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$TARGET_BRANCH" --title "$VERSION" --generate-notes --latest
+
+      - name: Create pre-release with generated notes
+        if: inputs.channel != 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$TARGET_BRANCH" --title "$VERSION" --generate-notes --prerelease
