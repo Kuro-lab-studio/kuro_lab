@@ -103,11 +103,13 @@ test("snapshot ordering accepts a fresh post-reset revision and rejects delayed 
     "the isolate cache uses the same reset-aware freshness rule");
   assert.ok(source.includes("cachedPublicSnapshot = snapshot"),
     "the publisher refreshes the current Worker isolate cache after the database commit");
+  assert.match(source, /PUBLIC_SNAPSHOT_FORCE_MIN_INTERVAL_MS = 5000/);
+  assert.match(source, /PUBLIC_SNAPSHOT_STALE_MAX_MS = 5 \\* 60 \\* 1000/);
   assert.ok(worker.includes('const forceSnapshot = url.searchParams.get("force") === "1"'));
   assert.ok(worker.includes('readKuroMarketPublicSnapshot(scopedEnv, { force: forceSnapshot })'));
   assert.ok(worker.includes('forceSnapshot ? "no-store"'));
   assert.ok(reader.includes('const SNAPSHOT_PATH = "/api/kuro-market/public-snapshot"'));
-  assert.doesNotMatch(reader, /\\?force=1/);
+  assert.doesNotMatch(reader, /\?force=1/);
   assert.match(reader, /cachedSnapshot && cacheAge <= STALE_CACHE_MS/);
 });
 
