@@ -294,13 +294,14 @@ async function runMarketBotAutopilot(db, env, setting, state, botRows, scheduled
       traderOrderSizePercent:merged.traderOrderSizePercent
     };
     const updated=await db.prepare(
-      "UPDATE market_bot_settings SET strategy_mode=?,strategy_levels_json=?,level=?,activity_percent=?,"+
+      "UPDATE market_bot_settings SET strategy_mode=?,strategy_levels_json=?,level=?,activity_percent=?,max_trades_per_tick=?,cooldown_seconds=?,"+
       "min_interval_seconds=?,max_symbols_per_tick=?,max_order_value_kco=?,timing_mode=?,adaptive_frequency=?,"+
       "trading_start_minute=?,trading_end_minute=?,maker_spread_bps=?,maker_quote_size_percent=?,trader_order_size_percent=?,"+
       "ai_control_last_run_at=?,ai_control_next_review_at=?,ai_control_last_summary=?,ai_control_last_error='',ai_control_last_config_json=?,"+
       "ai_control_last_changed_json=?,ai_control_lock_until=0,updated_at=?,updated_by=NULL WHERE id=1 AND ai_control_lock_until=? AND ai_control_mode=?"
     ).bind(
       merged.strategyMode,JSON.stringify(merged.strategyLevels),merged.strategyLevel,merged.activityPercent,
+      Math.min(6,merged.maxSymbolsPerTick),Math.max(120,Math.min(3600,merged.minIntervalMinutes*60)),
       merged.minIntervalMinutes*60,merged.maxSymbolsPerTick,merged.maxOrderValueKco,merged.timingMode,
       merged.adaptiveFrequency?1:0,startMinute,endMinute,merged.makerSpreadBps,merged.makerQuoteSizePercent,
       merged.traderOrderSizePercent,now,nextReview,plan.summary,JSON.stringify(config),JSON.stringify(merged.changes),
@@ -309,8 +310,10 @@ async function runMarketBotAutopilot(db, env, setting, state, botRows, scheduled
     if(Number(updated?.meta?.changes||0)!==1)return setting;
     Object.assign(setting,{
       strategy_mode:merged.strategyMode,strategy_levels_json:JSON.stringify(merged.strategyLevels),
-      level:merged.strategyLevel,activity_percent:merged.activityPercent,min_interval_seconds:merged.minIntervalMinutes*60,
-      max_symbols_per_tick:merged.maxSymbolsPerTick,max_order_value_kco:merged.maxOrderValueKco,timing_mode:merged.timingMode,
+      level:merged.strategyLevel,activity_percent:merged.activityPercent,
+      max_trades_per_tick:Math.min(6,merged.maxSymbolsPerTick),cooldown_seconds:Math.max(120,Math.min(3600,merged.minIntervalMinutes*60)),
+      min_interval_seconds:merged.minIntervalMinutes*60,max_symbols_per_tick:merged.maxSymbolsPerTick,
+      max_order_value_kco:merged.maxOrderValueKco,timing_mode:merged.timingMode,
       adaptive_frequency:merged.adaptiveFrequency?1:0,trading_start_minute:startMinute,trading_end_minute:endMinute,
       maker_spread_bps:merged.makerSpreadBps,maker_quote_size_percent:merged.makerQuoteSizePercent,
       trader_order_size_percent:merged.traderOrderSizePercent,ai_control_last_run_at:now,
