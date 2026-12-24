@@ -213,7 +213,7 @@ async function runMarketBotAutopilot(db, env, setting, state, botRows, scheduled
   if (Number.isFinite(lastRunMs) && nowMs - lastRunMs < intervalMinutes * 60000) return setting;
   if (Number(setting.ai_control_lock_until) > nowMs || state?.halt === true ||
       !env?.AI || typeof env.AI.run !== "function") return setting;
-  const lockUntil = nowMs + 45000;
+  const lockUntil = nowMs + Math.max(120000, Math.min(300000, intervalMinutes * 60000));
   const lease = await db.prepare(
     "UPDATE market_bot_settings SET ai_control_lock_until=? WHERE id=1 AND COALESCE(ai_control_lock_until,0)<=? " +
     "AND (ai_control_last_run_at IS NULL OR ai_control_last_run_at<=?)"
