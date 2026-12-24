@@ -1641,6 +1641,69 @@ test("crossed limit orders execute at the older maker price and update both acco
   });
 });
 
+test("symbol-scoped matching handles multiple same-user orders without touching other symbols", async () => {
+  const now = new Date().toISOString();
+  const state = {
+    ...STATE,
+    cos: [
+      ...STATE.cos,
+      { s: "KALT", n: "KURO ALT", sec: "テスト", p: 100, o: 100, sh: 1000000, op: 100, h: 100, l: 100, vol: 0 }
+    ]
+  };
+  const buyer = {
+    user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([
+      { id: "krtc-bid-1", side: "buy", sym: "KRTC", q: 1, lp: 155, createdAtMs: 10 },
+      { id: "krtc-bid-2", side: "buy", sym: "KRTC", q: 1, lp: 150, createdAtMs: 20 },
+      { id: "kalt-bid", side: "buy", sym: "KALT", q: 1, lp: 155, createdAtMs: 30 }
+    ]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const sellerOne = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 0,
+    holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 }, KALT: { q: 1, a: 100 } }),
+    wallets_json: "{}",
+    orders_json: JSON.stringify([
+      { id: "krtc-ask-1", side: "sell", sym: "KRTC", q: 1, lp: 148, createdAtMs: 11 },
+      { id: "kalt-ask", side: "sell", sym: "KALT", q: 1, lp: 149, createdAtMs: 31 }
+    ]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const sellerTwo = {
+    user_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", cash: 0,
+    holdings_json: JSON.stringify({ KRTC: { q: 1, a: 100 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([
+      { id: "krtc-ask-2", side: "sell", sym: "KRTC", q: 1, lp: 149, createdAtMs: 21 }
+    ]),
+    history_json: "[]", fx_history_json: "[]", version: 1,
+    created_at: now, updated_at: now
+  };
+  const db = fakeDb({
+    account: {
+      user_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", cash: 0,
+      holdings_json: "{}", wallets_json: "{}", orders_json: "[]",
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: now, updated_at: now
+    },
+    accounts: [buyer, sellerOne, sellerTwo],
+    state
+  });
+  const shared = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1").first();
+  await marketExecutePendingOrders(db, shared, "KRTC");
+
+  assert.equal(JSON.parse(buyer.orders_json).filter(order => order.sym === "KRTC").length, 0,
+    "both same-symbol bids from one buyer should be matched");
+  assert.equal(JSON.parse(sellerOne.orders_json).find(order => order.sym === "KRTC"), undefined);
+  assert.equal(JSON.parse(sellerTwo.orders_json).find(order => order.sym === "KRTC"), undefined);
+  assert.equal(JSON.parse(buyer.orders_json).some(order => order.sym === "KALT"), true,
+    "orders for other symbols must remain untouched by a symbol-scoped match");
+  assert.equal(JSON.parse(sellerOne.orders_json).some(order => order.sym === "KALT"), true);
+  assert.equal(JSON.parse(buyer.history_json).filter(item => item.sym === "KRTC").length, 2);
+  assert.equal(JSON.parse(buyer.history_json).some(item => item.sym === "KALT"), false);
+});
+
 test("pending order matching includes crossing orders after the first 200 open-order accounts", async () => {
   const now = new Date().toISOString();
   const earlierNonCrossingBids = Array.from({ length: 200 }, (_, index) => ({
