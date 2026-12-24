@@ -329,15 +329,16 @@ async function refreshMarketAccountFromServer(repaint=true){
  if(repaint&&tab==="hist")render();
  try{
   const token=await marketAccessToken();
-  let data={account:null};
-  if(token){
-   const response=await fetch("/api/kuro-market/state?account=1",{
-    method:"GET",headers:{Accept:"application/json",Authorization:"Bearer "+token},
-    credentials:"same-origin",cache:"no-store"
-   });
-   data=await response.json().catch(()=>null);
-   if(!response.ok||!data)throw new Error(data?.error||"注文一覧を更新できませんでした。");
+  if(!token){
+   if(refreshSequence===marketAccountRefreshSequence&&mutationSequence===marketAccountMutationSequence)applyMarketAccount(null);
+   return false;
   }
+  const response=await fetch("/api/kuro-market/state?account=1",{
+   method:"GET",headers:{Accept:"application/json",Authorization:"Bearer "+token},
+   credentials:"same-origin",cache:"no-store"
+  });
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data)throw new Error(data?.error||"注文一覧を更新できませんでした。");
   if(refreshSequence!==marketAccountRefreshSequence||mutationSequence!==marketAccountMutationSequence)return false;
   applyMarketAccount(data?.account||null);
   refreshMarketAccountPreview(repaint);
