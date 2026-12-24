@@ -41,6 +41,11 @@ test("public market reads use the same-origin Worker cache without exposing data
   assert.doesNotMatch(worker, /TURSO_PUBLIC_READONLY_TOKEN/);
 });
 
+test("KURO MARKET archived trade history is routed through the Worker market API handler", () => {
+  assert.match(worker, /"\/api\/kuro-market\/trade-history"/);
+  assert.match(worker, /handleKuroMarketRequest\(request, scopedEnv\)/);
+});
+
 test("Worker and browser cache public market snapshots for 30 seconds", () => {
   assert.match(reader, /CACHE_MS = 30000/);
   assert.match(worker, /"Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0"/);
