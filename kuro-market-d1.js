@@ -1150,12 +1150,12 @@ async function executePendingOrders(db, sharedRow, targetSymbol = "") {
   if (!sharedRow) return sharedRow;
   const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, sharedRow);
   sharedRow = staleOrderRepair.sharedRow || sharedRow;
-  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}), { skipChartHistory: Boolean(target) });
-  if (state.halt) return sharedRow;
 
   // An order mutation only needs to match the changed symbol. Keep the full-book
   // mode for scheduled/maintenance callers that intentionally reconcile all symbols.
   const target = String(targetSymbol || "").trim().toUpperCase();
+  const state = normalizeMarketState(parseJson(sharedRow.state_json, {}), { skipChartHistory: Boolean(target) });
+  if (state.halt) return sharedRow;
   const rows = target
     ? await marketAccountsWithOpenOrdersForSymbol(db, target)
     : await marketAccountWithOpenOrders(db);
