@@ -1,3 +1,4 @@
+import { recordKuroMarketTursoUsage } from "./kuro-market-turso-usage.js";
 import { buildKuroMarketPublicSnapshot } from "./kuro-market-d1.js";
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 function tursoHttpUrl(value) {
@@ -22,6 +23,7 @@ async function runTursoPipeline(url, token, requests) {
   if (!response.ok || !payload || !Array.isArray(payload.results)) throw new Error("Turso HTTP request failed (" + response.status + ")");
   const failed = payload.results.find(item => item?.type === "error");
   if (failed) throw new Error(String(failed.error?.message || "Turso SQL operation failed").slice(0, 180));
+  recordKuroMarketTursoUsage(env, requests, payload.results);
   return payload.results;
 }
 const PUBLIC_SNAPSHOT_CACHE_MS = 30000;
