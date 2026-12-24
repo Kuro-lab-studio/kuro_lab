@@ -1809,7 +1809,12 @@ function applyStockTrade(account, state, side, symbol, quantity, price, availabl
     if (tradeType !== "matched" && q > availableShares) {
       return { error: "発行済株式数の上限に達しています。売却されるまで追加購入できません。" };
     }
-    if (amount + fee > account.cash) return { error: "KCO残高が不足しています。" };
+    const availableCash = tradeType === "matched"
+      ? Math.max(0, Number(account.cash) || 0)
+      : getAvailableBuyCash(account);
+    if (!Number.isFinite(amount + fee) || amount + fee > availableCash + 1e-8) {
+      return { error: "KCOの利用可能な現金が不足しています。" };
+    }
     if (corp && tradeType !== "matched") {
       const companyCash = Number(corp.cash ?? 0);
       if (!Number.isFinite(companyCash) || companyCash < 0 || companyCash > 1e15) {
@@ -6368,7 +6373,13 @@ export async function handleKuroMarketRequest(request, env) {
         if (side === "buy") {
           rate = buyRate;
           kcoAmount = quantity / rate;
-          if (kcoAmount > account.cash) throw Object.assign(new Error("KCO残高が不足しています。"), { status: 400 });
+          const availableCash = getAvailableBuyCash(account);
+          if (!(kcoAmount > 0) || !Number.isFinite(kcoAmount) ||
+              kcoAmount > availableCash + 1e-8) {
+            throw Object.assign(new Error(
+              "KCOの利用可能な現金が不足しています。未約定の買い注文に予約された現金は使用できません。"
+            ), { status: 400 });
+          }
           account.cash -= kcoAmount;
           wallet.q += quantity;
           wallet.c += kcoAmount;
