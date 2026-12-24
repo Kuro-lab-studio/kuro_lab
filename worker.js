@@ -81,6 +81,7 @@ function queueKuroMarketTursoUsage(ctx, env, scope) {
   else return task;
 }
 
+// withKuroMarketTursoUsage scopes endpoint and scheduled Market SQL to one measured source.
 async function withKuroMarketTursoUsageScope(source, env, ctx, handler) {
   const scope = createKuroMarketTursoUsageScope(source);
   const scopedEnv = createKuroMarketTursoUsageEnv(env, scope);
