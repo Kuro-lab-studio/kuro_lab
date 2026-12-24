@@ -2129,7 +2129,7 @@ test("canceling a limit order advances the public book revision and returns the 
     history_json: "[]", fx_history_json: "[]", version: 1,
     created_at: new Date().toISOString(), updated_at: new Date().toISOString()
   };
-  const db = fakeDb({ account, accounts: [account], state: { ...STATE, orderPolicyVersion: 1 } });
+  const db = fakeDb({ account, accounts: [account], state: { ...STATE, orderPolicyVersion: 1 }, marketTradeWriteConflictOnce: true });
   await withAuthFetch(async () => {
     const response = await handleKuroMarketRequest(
       request("/api/kuro-market/trade", "POST", { action: "cancel_order", orderId: "cancel-me" }),
@@ -2141,9 +2141,32 @@ test("canceling a limit order advances the public book revision and returns the 
     assert.ok(Number(result.marketVersion) > 1);
   });
   assert.deepEqual(JSON.parse(account.orders_json), []);
+  assert.ok(db.calls.filter(call => call.method === "batch").length >= 2,
+    "a transient shared-market write conflict is retried from fresh account state");
   assert.ok(db.calls.some(call => typeof call.sql === "string" &&
     call.sql.includes("UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=?")),
     "cancel requests write a new market revision in the same guarded batch");
+});
+
+test("canceling an order that already filled or disappeared is idempotent", async () => {
+  const account = {
+    user_id: USER_ID, cash: 1000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 2,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const db = fakeDb({ account, accounts: [account], state: { ...STATE, orderPolicyVersion: 1 } });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", { action: "cancel_order", orderId: "already-filled-order" }),
+      { KURO_BACKEND_DB: db }
+    );
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.orderAlreadyClosed, true);
+    assert.deepEqual(result.account.ord, []);
+  });
+  assert.deepEqual(JSON.parse(account.orders_json), [],
+    "an idempotent cancel must not recreate or alter a missing order");
 });
 
 test("limit order registration rejects prices more precise than one cent", async () => {
