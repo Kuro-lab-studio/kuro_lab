@@ -293,9 +293,11 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
       batchCalls++;
       calls.push({ method: "batch", count: statements.length });
       const sqlText = statements.map(statement => String(statement?.sql || "")).join("\n");
-      const isUserTradeCommit =
-        /UPDATE market_shared_state SET state_json=\?,version=version\+1,updated_at=\?,updated_by=\? WHERE id=1 AND version=\?/.test(sqlText) &&
-        /UPDATE market_user_accounts SET cash=\?,holdings_json=\?,wallets_json=/.test(sqlText);
+      const hasMarketRevisionUpdate =
+        sqlText.includes("UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=?") ||
+        sqlText.includes("UPDATE market_shared_state SET version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=?");
+      const isUserTradeCommit = hasMarketRevisionUpdate &&
+        sqlText.includes("UPDATE market_user_accounts SET cash=?,holdings_json=?,wallets_json=");
       const isPendingMatcherCommit = /last_tick_ms=CASE WHEN \?=1 THEN \? ELSE last_tick_ms END/.test(sqlText);
       if (simulateMarketTradeWriteConflict && isUserTradeCommit) {
         simulateMarketTradeWriteConflict = false;
@@ -2252,8 +2254,9 @@ test("canceling a limit order advances the public book revision and returns the 
   assert.ok(db.calls.filter(call => call.method === "batch").length >= 2,
     "a transient shared-market write conflict is retried from fresh account state");
   assert.ok(db.calls.some(call => typeof call.sql === "string" &&
-    (/UPDATE market_shared_state SET (?:state_json=\\?,)?version=version\\+1,updated_at=\\?,updated_by=\\?/.test(call.sql))),
-    "cancel requests write a new market revision in the same guarded batch");
+    (call.sql.includes("UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=?") ||
+     call.sql.includes("UPDATE market_shared_state SET version=version+1,updated_at=?,updated_by=?"))),
+    "cancel requests advance a new market revision in the same guarded batch");
 });
 
 test("canceling an order that already filled or disappeared is idempotent", async () => {
