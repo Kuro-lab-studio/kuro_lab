@@ -1296,3 +1296,160 @@ test("only the trusted host can announce the virtual AI roster entry", async () 
   assert.equal(peerMessages.at(-1).message.type, "kuro-ai-opponent-added");
   assert.equal(peerMessages.at(-1).message.data.userId, KURO_AI_PLAYER_ID);
 });
+
+
+const FPS_GAME_ID = "804a2b62-28e5-4e4a-a60e-f6c0386e819b";
+
+async function createFpsMatch() {
+  const fixture = createRoom();
+  fixture.room.loaded = true;
+  fixture.room.gameId = FPS_GAME_ID;
+  const hostMessages = [];
+  const guestMessages = [];
+  const hostSocket = { send(payload) { hostMessages.push(JSON.parse(payload)); } };
+  const guestSocket = { send(payload) { guestMessages.push(JSON.parse(payload)); } };
+  const host = { id: "fps-host", name: "Host", isHost: true, gameId: FPS_GAME_ID, roomId: "test-room" };
+  const guest = { id: "fps-guest", name: "Guest", isHost: false, gameId: FPS_GAME_ID, roomId: "test-room" };
+  fixture.room.sockets.set(hostSocket, host);
+  fixture.room.sockets.set(guestSocket, guest);
+  fixture.room.data.state = {
+    phase: "lobby",
+    players: [
+      { id: host.id, name: host.name },
+      { id: guest.id, name: guest.name },
+    ],
+  };
+  fixture.room.data.updatedAt = null;
+  await fixture.room.onMessage(hostSocket, host, JSON.stringify({
+    type: "host-state-update",
+    requestId: "fps-start",
+    expectedUpdatedAt: null,
+    state: {
+      phase: "playing",
+      matchId: "fps-match-001",
+      startedAt: Date.now(),
+      rules: { mode: "frag", limit: 5 },
+      players: [
+        { id: host.id, name: host.name },
+        { id: guest.id, name: guest.name },
+      ],
+    },
+  }));
+  for (const [socket, player, x] of [[hostSocket, host, 0], [guestSocket, guest, 10]]) {
+    await fixture.room.onMessage(socket, player, JSON.stringify({
+      type: "message",
+      messageType: "fps-state",
+      data: { x, y: 0, z: 0, yaw: 0, pitch: 0 },
+    }));
+  }
+  return { ...fixture, host, guest, hostSocket, guestSocket, hostMessages, guestMessages };
+}
+
+test("Block FPS initializes a normalized server-owned match and scoreboard", async () => {
+  const fixture = await createFpsMatch();
+  assert.equal(fixture.room.data.state.phase, "playing");
+  assert.deepEqual(fixture.room.data.state.rules, { mode: "frag", limit: 5 });
+  assert.equal(fixture.room.data.fpsGame.matchId, "fps-match-001");
+  assert.equal(fixture.room.data.fpsGame.players[fixture.host.id].hp, 100);
+  assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 100);
+  assert.deepEqual(fixture.room.data.state.fpsStats.map(row => [row.id, row.k, row.d]), [
+    [fixture.host.id, 0, 0],
+    [fixture.guest.id, 0, 0],
+  ]);
+});
+
+test("Block FPS applies bounded damage and records death on the server", async () => {
+  const fixture = await createFpsMatch();
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message",
+    messageType: "fps-hit",
+    data: { targetId: fixture.guest.id, damage: 102, weapon: 0, shotId: "fps-valid-shot-1" },
+  }));
+
+  const attacker = fixture.room.data.fpsGame.players[fixture.host.id];
+  const victim = fixture.room.data.fpsGame.players[fixture.guest.id];
+  assert.equal(attacker.kills, 1);
+  assert.equal(victim.deaths, 1);
+  assert.equal(victim.hp, 0);
+  assert.equal(victim.awaitingRespawn, true);
+  assert.deepEqual(fixture.room.data.state.fpsStats.map(row => [row.k, row.d]), [[1, 0], [0, 1]]);
+  assert.ok(fixture.guestMessages.some(item =>
+    item.type === "message" && item.message?.type === "fps-died" &&
+    item.message.data.killerId === fixture.host.id
+  ));
+  assert.ok(fixture.hostMessages.some(item =>
+    item.type === "message" && item.message?.type === "fps-scoreboard"
+  ));
+
+  await fixture.room.onMessage(fixture.guestSocket, fixture.guest, JSON.stringify({
+    type: "message",
+    messageType: "fps-respawn",
+    data: {},
+  }));
+  assert.equal(victim.awaitingRespawn, false);
+  assert.equal(victim.hp, 100);
+});
+
+test("Block FPS rejects excessive client damage and forged death events", async () => {
+  const fixture = await createFpsMatch();
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message",
+    messageType: "fps-hit",
+    data: { targetId: fixture.guest.id, damage: 10000, weapon: 0, shotId: "fps-invalid-shot" },
+  }));
+  assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 100);
+  assert.equal(fixture.room.data.fpsGame.players[fixture.host.id].kills, 0);
+  assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_invalid_hit"));
+
+  await fixture.room.onMessage(fixture.guestSocket, fixture.guest, JSON.stringify({
+    type: "message",
+    messageType: "fps-died",
+    data: { killerId: fixture.guest.id },
+  }));
+  assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].deaths, 0);
+  assert.ok(fixture.guestMessages.some(item => item.type === "error" && item.error === "fps_death_is_server_managed"));
+});
+
+test("Block FPS rejects impossible movement and weapon fire rates", async () => {
+  const fixture = await createFpsMatch();
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message",
+    messageType: "fps-state",
+    data: { x: 45, y: 0, z: 0, yaw: 0, pitch: 0 },
+  }));
+  assert.equal(fixture.room.data.fpsGame.players[fixture.host.id].x, 0);
+  assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_movement_rejected"));
+
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message",
+    messageType: "fps-hit",
+    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-shot-a" },
+  }));
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message",
+    messageType: "fps-hit",
+    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-shot-b" },
+  }));
+  assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 66);
+  assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_fire_rate_rejected"));
+});
+
+test("Block FPS room messages are disabled for other games", async () => {
+  const fixture = createRoom();
+  fixture.room.loaded = true;
+  fixture.room.gameId = "00000000-0000-4000-8000-000000000001";
+  const sent = [];
+  const socket = { send(payload) { sent.push(JSON.parse(payload)); } };
+  const player = { id: "other-game-player", isHost: true };
+  fixture.room.sockets.set(socket, player);
+  fixture.room.data.state = { phase: "playing", matchId: "not-fps" };
+  fixture.room.data.fpsGame = null;
+
+  await fixture.room.onMessage(socket, player, JSON.stringify({
+    type: "message",
+    messageType: "fps-state",
+    data: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+  }));
+  assert.equal(fixture.room.data.fpsGame, null);
+  assert.ok(sent.some(item => item.type === "error" && item.error === "fps_game_not_enabled"));
+});
