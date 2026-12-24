@@ -27,6 +27,7 @@ jobs:
     outputs:
       content_only: ${{ steps.scope.outputs.content_only }}
       market_only: ${{ steps.scope.outputs.market_only }}
+      online_sdk_only: ${{ steps.scope.outputs.online_sdk_only }}
       error_page_only: ${{ steps.scope.outputs.error_page_only }}
       config_cleanup_only: ${{ steps.scope.outputs.config_cleanup_only }}
     steps:
@@ -45,6 +46,7 @@ jobs:
           if [[ "${GITHUB_EVENT_NAME}" != "push" ]]; then
             echo "content_only=false" >> "$GITHUB_OUTPUT"
             echo "market_only=false" >> "$GITHUB_OUTPUT"
+            echo "online_sdk_only=false" >> "$GITHUB_OUTPUT"
             echo "error_page_only=false" >> "$GITHUB_OUTPUT"
             echo "config_cleanup_only=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -117,6 +119,25 @@ jobs:
           echo "market_only=$market_only" >> "$GITHUB_OUTPUT"
           echo "Market-only push: $market_only"
 
+          # Isolate shared multiplayer SDK updates and their focused regression test.
+          online_sdk_only=true
+          has_online_sdk_change=false
+          for file in "${push_changed[@]}"; do
+            case "$file" in
+              .github/workflows/deploy-kuro-lab.yml|.github/workflows/validate-online.yml)
+                ;;
+              game-studio/kurog-online.js|tests/kurog-online-room-routing.test.mjs)
+                has_online_sdk_change=true
+                ;;
+              *)
+                online_sdk_only=false
+                ;;
+            esac
+          done
+          if [[ "$has_online_sdk_change" != "true" ]]; then online_sdk_only=false; fi
+          echo "online_sdk_only=$online_sdk_only" >> "$GITHUB_OUTPUT"
+          echo "Shared multiplayer SDK-only push: $online_sdk_only"
+
           # Classify the complete unshipped HTTP 500 change, not just the last
           # workflow-only follow-up commit. The new renderer's creation commit
           # is the start marker; every file since its parent must stay in scope.
@@ -174,8 +195,27 @@ jobs:
   test:
     name: Complete test suite (required before production code changes)
     needs: scope
-    if: needs.scope.outputs.content_only != 'true' && needs.scope.outputs.market_only != 'true' && needs.scope.outputs.error_page_only != 'true' && needs.scope.outputs.config_cleanup_only != 'true'
+    if: needs.scope.outputs.content_only != 'true' && needs.scope.outputs.market_only != 'true' && needs.scope.outputs.error_page_only != 'true' && needs.scope.outputs.config_cleanup_only != 'true' && needs.scope.outputs.online_sdk_only != 'true'
     uses: ./.github/workflows/test-suite.yml
+
+  online_sdk_test:
+    name: Validate shared KUROGAMES multiplayer SDK
+    needs: scope
+    if: needs.scope.outputs.online_sdk_only == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check multiplayer SDK syntax
+        run: node --check game-studio/kurog-online.js
+      - name: Run multiplayer SDK regression tests
+        run: node --test tests/kurog-online-room-routing.test.mjs
+      - name: Run Durable Objects room and Block FPS server tests
+        run: node --test tests/online-room-worker.test.mjs
 
   config_cleanup_test:
     name: Validate focused Worker configuration cleanup
@@ -307,8 +347,8 @@ jobs:
 
   deploy:
     name: Deploy site and Worker assets
-    needs: [scope, test, market_test, error_page_test, static_validate, config_cleanup_test]
-    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.market_test.result == 'success' || needs.market_test.result == 'skipped') && (needs.error_page_test.result == 'success' || needs.error_page_test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') && (needs.config_cleanup_test.result == 'success' || needs.config_cleanup_test.result == 'skipped') }}
+    needs: [scope, test, market_test, error_page_test, static_validate, config_cleanup_test, online_sdk_test]
+    if: ${{ always() && needs.scope.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.market_test.result == 'success' || needs.market_test.result == 'skipped') && (needs.error_page_test.result == 'success' || needs.error_page_test.result == 'skipped') && (needs.static_validate.result == 'success' || needs.static_validate.result == 'skipped') && (needs.config_cleanup_test.result == 'success' || needs.config_cleanup_test.result == 'skipped') && (needs.online_sdk_test.result == 'success' || needs.online_sdk_test.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
