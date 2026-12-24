@@ -3218,7 +3218,7 @@ window.KURO_GAMES_PLATFORM="pc";
     }
     if (message.type === 'fps-died') {
       var deadStat = netStat(from);
-      if (from && from !== NET.id) deadStat.d++;
+      if (from) deadStat.d++;
       var killerId = String(data.killerId || '');
       if (killerId) netStat(killerId).k++;
       if (killerId === NET.id) showBanner('撃破!');
@@ -3477,8 +3477,6 @@ window.KURO_GAMES_PLATFORM="pc";
     P.yaw = Math.random() * TAU; P.pitch = 0;
   }
   function netRespawn() {
-    netStat(NET.id).d++;
-    netUpdateKda();
     netSpawn();
     netSend({ t: 'respawn' });
     showBanner('やられた! リスポーン');
