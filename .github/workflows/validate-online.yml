@@ -36,6 +36,8 @@ on:
       - supabase/migrations/**
       - tests/online-room-worker.test.mjs
       - tests/pc-game-runtime.test.mjs
+      - game-source/published/fps-v23--804a2b62-28e5-4e4a-a60e-f6c0386e819b/shared.js
+      - game-source/published/fps-v23--804a2b62-28e5-4e4a-a60e-f6c0386e819b/index.html
       - tests/kuro-edge-function-routing.test.mjs
       - tests/kuro-admin-security-d1.test.mjs
       - .github/workflows/validate-online.yml
@@ -72,6 +74,8 @@ on:
       - supabase/migrations/**
       - tests/online-room-worker.test.mjs
       - tests/pc-game-runtime.test.mjs
+      - game-source/published/fps-v23--804a2b62-28e5-4e4a-a60e-f6c0386e819b/shared.js
+      - game-source/published/fps-v23--804a2b62-28e5-4e4a-a60e-f6c0386e819b/index.html
       - tests/kuro-edge-function-routing.test.mjs
       - tests/kuro-admin-security-d1.test.mjs
       - .github/workflows/validate-online.yml
@@ -84,6 +88,8 @@ jobs:
         with:
           node-version: 22
       - run: node --check online-room-worker.js
+      - run: node --test tests/online-room-worker.test.mjs
+      - run: node --check game-source/published/fps-v23--804a2b62-28e5-4e4a-a60e-f6c0386e819b/shared.js
       - run: node --check worker.js
       - run: node --check kuro-data-sync.js
       - run: node --check kuro-economy-d1.js
