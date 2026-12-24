@@ -2116,8 +2116,8 @@ function isMarketTradeRequestConflict(error) {
   return /market_trade_requests.*(?:UNIQUE|PRIMARY KEY)|(?:UNIQUE|PRIMARY KEY).*market_trade_requests/i.test(message);
 }
 async function waitForMarketWriteRetry(attempt) {
-  const baseDelay = Math.min(120, 30 * (attempt + 1));
-  const jitter = Math.floor(Math.random() * 30);
+  const baseDelay = Math.min(360, 45 * (2 ** attempt));
+  const jitter = Math.floor(Math.random() * 45);
   await new Promise(resolve => setTimeout(resolve, baseDelay + jitter));
 }
 async function findMarketTradeRequest(db, userId, requestId) {
@@ -6403,6 +6403,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       const action = String(body.action || "");
       let sharedMarketChanged = false;
       let orderBookNeedsMatching = false;
+      let orderAlreadyClosed = false;
       const companyProceedsBySymbol = new Map();
       const counterpartyAccountUpdates = [];
       let marketExecution = null;
@@ -6492,11 +6493,18 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
           sharedMarketChanged = true;
         }
       } else if (action === "cancel_order") {
-        const orderId = String(body.orderId || "");
-        const before = account.ord.length;
-        account.ord = account.ord.filter(item => String(item.id) !== orderId);
-        if (before === account.ord.length) throw Object.assign(new Error("注文が見つかりません。"), { status: 404 });
-        orderBookNeedsMatching = true;
+        const orderId = String(body.orderId || "").trim();
+        if (!orderId) throw Object.assign(new Error("取消する注文IDがありません。"), { status: 400 });
+        const orderIndex = account.ord.findIndex(item => String(item?.id || "") === orderId);
+        if (orderIndex < 0) {
+          // The order may have filled or been removed by the matcher since the
+          // client loaded its history. Treat cancel as an idempotent no-op and
+          // return the latest private account instead of a misleading 404.
+          orderAlreadyClosed = true;
+        } else {
+          account.ord.splice(orderIndex, 1);
+          orderBookNeedsMatching = true;
+        }
       } else if (action === "edit_order") {
         const orderId = String(body.orderId || "");
         const order = account.ord.find(item => String(item?.id || "") === orderId);
@@ -6639,7 +6647,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
             if (replay) return replay;
           }
         }
-        if (retryAttempt < 2 && isRetryableMarketWriteConflict(error)) {
+        if (retryAttempt < 4 && isRetryableMarketWriteConflict(error)) {
           await waitForMarketWriteRetry(retryAttempt);
           const retryRequest = new Request(request.url, {
             method: "POST", headers: request.headers, body: raw
@@ -6696,6 +6704,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
         account: safeAccountForClient(updated),
         ...(latestState ? { state: latestState.state, marketVersion: latestState.version, ...(shareInventory ? { shareInventory } : {}) } : {}),
         ...(orderBook ? { orderBook } : {}),
+        ...(action === "cancel_order" ? { orderAlreadyClosed } : {}),
         ...(marketExecution ? { marketExecution: {
           requestedQuantity: marketExecution.requestedQuantity,
           filledQuantity: marketExecution.filledQuantity,
