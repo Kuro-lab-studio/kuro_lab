@@ -856,11 +856,11 @@ test("market company names and sectors are escaped in every dynamic stock displa
   assert.ok(marketHtml.includes("esc(c.n)"));
   assert.ok(marketHtml.includes("esc(c.sec)"));
   assert.ok(marketHtml.includes("esc(c?c.n:o.sym)"));
-  assert.ok(marketHtml.includes("esc(c.n||'名称未設定')"), "company picker rows retain safe rendering");
+  assert.ok(marketHtml.includes("esc(company.n||'名称未設定')"), "company picker rows retain safe rendering");
 });
 
 test("selected stock order book refreshes through the shared public snapshot cache while visible", () => {
-  const start = marketHtml.indexOf("let marketOrderBookRefreshBusy=false;");
+  const start = marketHtml.indexOf("let marketOrderBookRefreshBusy=false,marketOrderBookRefreshTimer=null");
   const end = marketHtml.indexOf("function pickFirst()", start);
   assert.ok(start >= 0 && end > start, "live order book refresh helper exists");
   const source = marketHtml.slice(start, end);
