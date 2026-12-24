@@ -3126,6 +3126,15 @@ async function handleKuroMarketCompanyStateSave(db, auth, symbol, body, origin) 
     throw Object.assign(new Error("市場データを取得できませんでした。"), { status: 503 });
   }
 
+  const submittedConfigVersion = Number(body?.configVersion);
+  const currentConfigVersion = Number(currentRow.config_version || 1);
+  if (Number.isFinite(submittedConfigVersion) && submittedConfigVersion > 0 &&
+      submittedConfigVersion !== currentConfigVersion) {
+    throw Object.assign(new Error(
+      "会社データが別の操作で更新されました。最新情報を読み込んでから再度保存してください。"
+    ), { status: 409 });
+  }
+
   const cos = parseJson(currentRow.cos_json, []);
   const companyIndex = Array.isArray(cos)
     ? cos.findIndex(item => String(item?.s || "").toUpperCase() === symbol)
