@@ -6070,7 +6070,8 @@ export default {
     }
 
     if (url.pathname === "/api/kuro-market/turso-migration") {
-      const response = await handleKuroMarketTursoMigrationAdmin(request, env);
+      const response = await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+        handleKuroMarketTursoMigrationAdmin(request, scopedEnv));
       if (request.method === "POST" && response.ok) {
         const payload = await response.clone().json().catch(() => null);
         if (payload?.result?.mode === "activate_turso" &&
