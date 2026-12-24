@@ -6319,9 +6319,10 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
       if (!companyOnly) {
-        // Matching is triggered by an order mutation or the market BOT runner.
-        // Avoid a full cross-account matcher scan on every public-state read.
         await ensureMarketTradeAggregationSchema(db);
+        // Preserve legacy reconciliation on an explicit full-state refresh.
+        // Order mutations use a symbol-scoped matcher to avoid scanning unrelated accounts.
+        shared = await executePendingOrders(db, shared);
       }
       let account = null;
       if (auth.user) {
