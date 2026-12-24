@@ -3164,7 +3164,7 @@ async function handleKuroMarketCompanyStateSave(db, auth, symbol, body, origin) 
     { path: corpPath + ".policy", value: updatedCorp.policy, isJson: true },
     { path: corpPath + ".ir", value: updatedCorp.ir, isJson: true },
     { path: corpPath + ".log", value: updatedCorp.log, isJson: true },
-    { path: corpPath + ".business.offers", value: updatedCorp.business.offers, isJson: true }
+    { path: corpPath + ".business", value: updatedCorp.business, isJson: true }
   ];
   if (updatedCorp.site !== undefined) {
     updates.push({ path: corpPath + ".site", value: updatedCorp.site, isJson: true });
@@ -3184,8 +3184,8 @@ async function handleKuroMarketCompanyStateSave(db, auth, symbol, body, origin) 
     }
   }
   const now = new Date().toISOString();
-  const expectedOffers = currentCorp?.business?.offers === undefined
-    ? "null" : JSON.stringify(currentCorp.business.offers);
+  const expectedBusiness = currentCorp?.business === undefined
+    ? "null" : JSON.stringify(currentCorp.business);
   const updateSql =
     "UPDATE market_shared_state SET state_json=json_set(state_json," +
     setArguments.join(",") + ")," +
@@ -3197,8 +3197,8 @@ async function handleKuroMarketCompanyStateSave(db, auth, symbol, body, origin) 
     now,
     auth.user.id,
     Number(currentRow.config_version || 1),
-    corpPath + ".business.offers",
-    expectedOffers
+    corpPath + ".business",
+    expectedBusiness
   ).run();
   if (Number(result?.meta?.changes || 0) !== 1) {
     throw Object.assign(new Error(
