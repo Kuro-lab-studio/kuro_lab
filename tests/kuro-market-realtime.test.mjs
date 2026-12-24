@@ -136,6 +136,41 @@ test("market realtime event endpoint rejects public and malformed requests", asy
   assert.equal(response.status, 404);
 });
 
+test("internal Turso usage routes aggregate measured reports without exposing them publicly", async () => {
+  const { state } = makeRealtimeState([]);
+  const realtime = new KuroMarketRealtime(state, makeMarketEnv({}));
+  const endpoint = "https://kuro-market-realtime.internal/turso-usage/";
+  const unauthorized = await realtime.fetch(new Request(endpoint + "read", {
+    method: "POST",
+    body: JSON.stringify({ days: 7 })
+  }));
+  assert.equal(unauthorized.status, 404);
+
+  const report = {
+    timestamp: new Date().toISOString(),
+    source: "GET /api/kuro-market/state",
+    requests: 1, pipelines: 1, statements: 2,
+    rowsRead: 13, rowsWritten: 0, durationMs: 2,
+    tables: [{ name: "market_shared_state", statements: 2, rowsRead: 13, rowsWritten: 0, durationMs: 2 }]
+  };
+  const record = await realtime.fetch(new Request(endpoint + "record", {
+    method: "POST",
+    headers: { "X-Kuro-Market-Event": "worker-internal", "Content-Type": "application/json" },
+    body: JSON.stringify(report)
+  }));
+  assert.equal(record.status, 200);
+  const read = await realtime.fetch(new Request(endpoint + "read", {
+    method: "POST",
+    headers: { "X-Kuro-Market-Event": "worker-internal", "Content-Type": "application/json" },
+    body: JSON.stringify({ days: 7 })
+  }));
+  const data = await read.json();
+  assert.equal(read.status, 200);
+  assert.equal(data.totals.rowsRead, 13);
+  assert.equal(data.sources[0].source, "GET /api/kuro-market/state");
+  assert.equal(data.tables[0].name, "market_shared_state");
+});
+
 test("market realtime responds to ping messages", () => {
   let message = "";
   new KuroMarketRealtime({}, {}).webSocketMessage({ send(value) { message = value; } }, "ping");
