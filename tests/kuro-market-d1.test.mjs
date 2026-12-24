@@ -1197,10 +1197,11 @@ test("market trade request IDs replay the saved result without placing a duplica
     const firstResult = await first.json();
     assert.equal(first.status, 200, JSON.stringify(firstResult));
     assert.equal(firstResult.account.ord.length, 1);
-    const writesAfterFirst = db.calls.filter(call =>
+    const countAccountWrites = () => db.calls.filter(call =>
       call.method === "run" && typeof call.sql === "string" &&
-      call.sql.includes("UPDATE market_user_accounts SET cash=" &&
+      call.sql.includes("UPDATE market_user_accounts SET cash=") &&
       call.sql.includes("orders_json=")).length;
+    const writesAfterFirst = countAccountWrites();
 
     const second = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", payload), { KURO_BACKEND_DB: db });
     const secondResult = await second.json();
@@ -1208,10 +1209,7 @@ test("market trade request IDs replay the saved result without placing a duplica
     assert.equal(secondResult.idempotentReplay, true);
     assert.equal(secondResult.requestId, payload.requestId);
     assert.equal(secondResult.account.ord.length, 1);
-    const writesAfterSecond = db.calls.filter(call =>
-      call.method === "run" && typeof call.sql === "string" &&
-      call.sql.includes("UPDATE market_user_accounts SET cash=" &&
-      call.sql.includes("orders_json=")).length;
+    const writesAfterSecond = countAccountWrites();
     assert.equal(writesAfterSecond, writesAfterFirst, "a replay must not write the account a second time");
     assert.equal(db.calls.filter(call => call.method === "run" && /INSERT INTO market_trade_requests/.test(call.sql)).length, 1);
   });

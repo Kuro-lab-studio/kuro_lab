@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 const root = new URL("../", import.meta.url);
 const read = path => readFileSync(new URL(path, root), "utf8");
 const marketApi = read("kuro-market-d1.js");
+const tradeAggregation = read("market-trade-aggregation.js");
 const marketPage = read("market/index.html");
 const publicReader = read("market/market-data.js");
 const tursoSnapshot = read("kuro-market-turso.js");
@@ -34,9 +35,9 @@ test("market order submission is single-flight and uses a stable idempotency key
   assert.match(marketPage, /let marketOrderSubmitBusy=false/);
   assert.match(marketPage, /if\(marketOrderSubmitBusy\)return/);
   assert.match(marketPage, /finally\{\s*setMarketOrderSubmitBusy\(false\)/);
-  assert.match(marketApi, /CREATE TABLE IF NOT EXISTS market_trade_requests/);
+  assert.match(tradeAggregation, /CREATE TABLE IF NOT EXISTS \$\{REQUESTS\}/);
   assert.match(marketApi, /INSERT INTO market_trade_requests\(user_id,request_id,created_at\)/);
-  assert.match(marketApi, /idempotentReplay:true/);
+  assert.match(marketApi, /idempotentReplay:\s*true/);
 });
 
 test("public market snapshot caches and UI secondary refreshes use bounded intervals", () => {
