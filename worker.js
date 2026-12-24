@@ -10,7 +10,6 @@ import { handleKuroMarketRequest, handleKuroMarketWorkRequest, handleKuroMarketS
 import { handleKuroMarketShopRequest } from "./kuro-market-shop.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
-import { handleKuroMarketTursoUsageAdmin } from "./kuro-market-turso-usage-admin.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
@@ -6035,9 +6034,7 @@ export default {
       }
     }
 
-    if (url.pathname === "/api/kuro-market/turso-usage") {
-      return await handleKuroMarketTursoUsageAdmin(request, env);
-    }
+    // TURSO_USAGE_API_REMOVED: usage totals are checked in the official Turso dashboard.
 
     if (url.pathname === "/api/kuro-market/turso-migration") {
       const response = await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
