@@ -182,11 +182,11 @@ async function marketAccountsWithOpenOrdersForSymbol(db, symbol) {
   const target = String(symbol || "").trim().toUpperCase();
   if (!target) return [];
   return getAll(db.prepare(
-    "SELECT account.user_id,account.cash,account.holdings_json,account.wallets_json,account.orders_json," +
-    "account.history_json,account.fx_history_json,account.version,account.created_at,account.updated_at " +
-    "FROM market_user_accounts AS account " +
+    "SELECT m.user_id,m.cash,m.holdings_json,m.wallets_json,m.orders_json," +
+    "m.history_json,m.fx_history_json,m.version,m.created_at,m.updated_at " +
+    "FROM market_user_accounts AS m " +
     "WHERE EXISTS (" +
-      "SELECT 1 FROM json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS pending " +
+      "SELECT 1 FROM json_each(CASE WHEN json_valid(m.orders_json)=1 THEN m.orders_json ELSE '[]' END) AS pending " +
       "WHERE UPPER(COALESCE(json_extract(pending.value,'$.sym'),''))=?" +
     ")"
   ).bind(target));
@@ -6319,8 +6319,9 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       shared = await maybeTick(db, shared);
       shared = await maybeRefreshFx(db, shared);
       if (!companyOnly) {
+        // Matching is triggered by an order mutation or the market BOT runner.
+        // Avoid a full cross-account matcher scan on every public-state read.
         await ensureMarketTradeAggregationSchema(db);
-        shared = await executePendingOrders(db, shared);
       }
       let account = null;
       if (auth.user) {
@@ -6461,6 +6462,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       let sharedMarketChanged = false;
       let orderBookNeedsMatching = false;
       let orderAlreadyClosed = false;
+      let pendingMatchSymbol = "";
       const companyProceedsBySymbol = new Map();
       const counterpartyAccountUpdates = [];
       let marketExecution = null;
@@ -6470,6 +6472,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
         const side = isPrimaryPurchase ? "buy" : String(body.side || "");
         const q = Math.floor(Number(body.quantity));
         const company = state.cos.find(item => item.s === symbol);
+        pendingMatchSymbol = symbol;
         if (!company || (!isPrimaryPurchase && !["buy", "sell"].includes(side)) || !(q > 0) || q > 100000000) {
           throw Object.assign(new Error("銘柄・売買区分・数量を確認してください。"), { status: 400 });
         }
@@ -6554,6 +6557,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
           // return the latest private account instead of a misleading 404.
           orderAlreadyClosed = true;
         } else {
+          pendingMatchSymbol = String(account.ord[orderIndex]?.sym || "").trim().toUpperCase();
           account.ord.splice(orderIndex, 1);
           orderBookNeedsMatching = true;
         }
@@ -6562,6 +6566,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
         const order = account.ord.find(item => String(item?.id || "") === orderId);
         if (!order) throw Object.assign(new Error("注文が見つかりません。"), { status: 404 });
         const symbol = String(order.sym || "").trim().toUpperCase();
+        pendingMatchSymbol = symbol;
         const side = String(order.side || "").trim().toLowerCase();
         const company = state.cos.find(item => item.s === symbol);
         const quantity = Math.floor(Number(body.quantity));
@@ -6718,7 +6723,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       if (sharedMarketChanged || orderBookNeedsMatching) {
         try {
           latestShared = await getSharedRow(db);
-          latestShared = await executePendingOrders(db, latestShared);
+          latestShared = await executePendingOrders(db, latestShared, pendingMatchSymbol);
         } catch (error) {
           // The user's trade/order is already committed. Follow-up matching or
           // snapshot reads must not turn that successful save into a false failure.
