@@ -5,7 +5,8 @@ import { buildKuroMarketPublicSnapshotFromRow } from "../kuro-market-d1.js";
 import {
   getKuroMarketPublicConfig,
   isKuroMarketSnapshotAtLeastAsFresh,
-  readKuroMarketPublicSnapshot
+  readKuroMarketPublicSnapshot,
+  readKuroMarketPublicSnapshotSerialized
 } from "../kuro-market-turso.js";
 
 const source = readFileSync(new URL("../kuro-market-turso.js", import.meta.url), "utf8");
@@ -104,13 +105,48 @@ test("snapshot ordering accepts a fresh post-reset revision and rejects delayed 
   assert.ok(source.includes("cachedPublicSnapshot = snapshot"),
     "the publisher refreshes the current Worker isolate cache after the database commit");
   assert.match(source, /PUBLIC_SNAPSHOT_FORCE_MIN_INTERVAL_MS = 5000/);
+  assert.match(source, /readKuroMarketPublicSnapshotSerialized/);
+  assert.match(source, /cachedPublicSnapshotJson/);
   assert.match(source, /PUBLIC_SNAPSHOT_STALE_MAX_MS = 5 \* 60 \* 1000/);
   assert.ok(worker.includes('const forceSnapshot = url.searchParams.get("force") === "1"'));
-  assert.ok(worker.includes('readKuroMarketPublicSnapshot(scopedEnv, { force: forceSnapshot })'));
+  assert.ok(worker.includes('readKuroMarketPublicSnapshotSerialized(scopedEnv, { force: forceSnapshot })'));
+  assert.ok(worker.includes("'{\"ok\":true,\"snapshot\":' + snapshotJson"));
+  assert.doesNotMatch(worker, /JSON\.stringify\(\{ ok: true, snapshot \}\)/);
   assert.ok(worker.includes('forceSnapshot ? "no-store"'));
   assert.ok(reader.includes('const SNAPSHOT_PATH = "/api/kuro-market/public-snapshot"'));
   assert.doesNotMatch(reader, /\?force=1/);
   assert.match(reader, /cachedSnapshot && cacheAge <= STALE_CACHE_MS/);
+});
+
+test("serialized market snapshot reader returns the stored JSON without parsing the large snapshot", async () => {
+  const { readKuroMarketPublicSnapshotSerialized: readSerialized } =
+    await import("../kuro-market-turso.js?serialized-market-snapshot-test");
+  const previousFetch = globalThis.fetch;
+  const snapshotText = JSON.stringify({
+    version: 12,
+    updatedAt: "2026-12-24T00:00:00.000Z",
+    state: { cos: [{ s: "KRTC", p: 10 }], priceBars: { KRTC: { "1000": [[1, 10, 10, 10, 10, 1]] } } }
+  });
+  let authorization = "";
+  globalThis.fetch = async (_url, options) => {
+    authorization = options.headers.Authorization;
+    return new Response(JSON.stringify({
+      results: [
+        { type: "ok", response: { type: "execute", result: { rows: [[{ type: "text", value: snapshotText }]] } } },
+        { type: "ok", response: { type: "close" } }
+      ]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const serialized = await readSerialized({
+      TURSO_DATABASE_URL: "libsql://serialized.example",
+      TURSO_AUTH_TOKEN: "serialized-private-token"
+    }, { force: true });
+    assert.equal(serialized, snapshotText);
+    assert.equal(authorization, "Bearer serialized-private-token");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
 
 test("public Worker config never reveals database URL or access tokens", () => {
