@@ -791,6 +791,23 @@ test("treasury share retirement is verified and committed by the server", () => 
   assert.match(worker, /company_treasury_shares_retired/);
 });
 
+test("publicly issued shares appear as separately labelled issuer offers in the stock order book", () => {
+  const start = marketHtml.indexOf("function mBoard(c){");
+  const end = marketHtml.indexOf("\\nfunction mTradeHistory(", start);
+  assert.ok(start >= 0 && end > start);
+  const source = marketHtml.slice(start, end);
+  assert.match(source, /issuerOffers=primaryOffers\\(c\\)/);
+  assert.match(source, /issuer-offer-row/);
+  assert.match(source, /企業新株・板外/);
+  assert.match(source, /openPrimaryOffer/);
+  assert.match(source, /!asks.length&&!bids.length&&!issuerOffers.length/);
+  assert.match(source, /通常の指値注文・スプレッド・板合計とは別管理/);
+  const openSource = functionSource(marketHtml, "openPrimaryOffer", "primaryOfferOptions");
+  assert.match(openSource, /setBuyType\\('primary'\\)/);
+  assert.match(openSource, /selector\\.value=String\\(id\\|\\|''\\)/);
+  assert.match(openSource, /primaryEstimate\\(\\)/);
+});
+
 test("stock order book is placed immediately below the selected stock chart", () => {
   const chart = marketHtml.indexOf('<canvas id="ch">');
   const book = marketHtml.indexOf('class="chart-orderbook card"');
