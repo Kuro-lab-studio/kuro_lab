@@ -14,7 +14,7 @@ function tokenFor(userId = USER_ID) {
   const encode = value => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   return encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ sub: userId, session_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", iat: Math.floor(Date.now() / 1000) }) + ".test-signature";
 }
-function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], botPortfolio = null, botPortfolios = null, state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false, marketTickConflictOnce = false } = {}) {
+function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [], botPortfolio = null, botPortfolios = null, state = STATE, calls = [], companySessionHash = "", legacyIdentityState = false, marketTickConflictOnce = false, marketTradeWriteConflictOnce = false, pendingMatcherFailureOnce = false } = {}) {
   const accountProvided = Boolean(account);
   let accountExists = accountProvided;
   const createdAt = new Date().toISOString();
@@ -54,6 +54,9 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
   const botTradeRows=[];
   let runtimeValue = null;
   let simulateMarketTickConflict = Boolean(marketTickConflictOnce);
+  let simulateMarketTradeWriteConflict = Boolean(marketTradeWriteConflictOnce);
+  let simulatePendingMatcherFailure = Boolean(pendingMatcherFailureOnce);
+  let batchCalls = 0;
   return {
     calls,botPortfolioRows,botTradeRows,
     prepare(sql) {
@@ -260,7 +263,16 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
       };
     },
     async batch(statements) {
+      batchCalls++;
       calls.push({ method: "batch", count: statements.length });
+      if (simulateMarketTradeWriteConflict && batchCalls === 2) {
+        simulateMarketTradeWriteConflict = false;
+        throw Object.assign(new Error("CHECK constraint failed: ok = 1"), { code: "SQLITE_CONSTRAINT_CHECK" });
+      }
+      if (simulatePendingMatcherFailure && batchCalls === 3) {
+        simulatePendingMatcherFailure = false;
+        throw new Error("simulated pending matcher lock");
+      }
       const results=[];
       for (let index=0;index<statements.length;index++) {
         const statement=statements[index];
@@ -1118,6 +1130,67 @@ test("market sell orders execute against resting buy orders and credit the selle
     assert.ok(Math.abs(buyerWrite.values[0] - 4758.759) < 0.000001);
     assert.equal(JSON.parse(buyerWrite.values[1]).KRTC.q, 2);
     assert.equal(JSON.parse(buyerWrite.values[3]).length, 0);
+  });
+});
+
+test("market trade retries a transient transaction guard conflict before saving a limit sell", async () => {
+  await withAuthFetch(async () => {
+    const seller = {
+      user_id: USER_ID, cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 5, a: 100 } }),
+      wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({
+      account: seller, accounts: [seller],
+      state: { ...STATE, orderPolicyVersion: 1 },
+      marketTradeWriteConflictOnce: true
+    });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "place_limit_order", side: "sell", symbol: "KRTC", quantity: 2, limitPrice: 125
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.ok, true);
+    assert.equal(result.account.ord.length, 1);
+    assert.equal(result.account.ord[0].side, "sell");
+    assert.equal(result.account.ord[0].q, 2);
+    assert.equal(db.calls.filter(call => call.method === "batch").length, 3,
+      "one initial schema batch, one failed save attempt, then one successful retry");
+  });
+});
+
+test("a post-save order matcher failure does not report an already-saved sell order as failed", async () => {
+  await withAuthFetch(async () => {
+    const seller = {
+      user_id: USER_ID, cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 5, a: 100 } }),
+      wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const buyer = {
+      user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 5000,
+      holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "bid-deferred", side: "buy", sym: "KRTC", q: 2, lp: 121, createdAtMs: 10 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({
+      account: seller, accounts: [seller, buyer],
+      state: { ...STATE, orderPolicyVersion: 1 },
+      pendingMatcherFailureOnce: true
+    });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "place_limit_order", side: "sell", symbol: "KRTC", quantity: 2, limitPrice: 120
+    }), { KURO_BACKEND_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.ok, true);
+    assert.equal(result.account.ord.length, 1);
+    assert.equal(result.account.ord[0].side, "sell");
+    assert.equal(result.account.ord[0].q, 2);
+    assert.equal(JSON.parse(seller.holdings_json).KRTC.q, 5,
+      "the deferred matcher must not consume shares after its transaction failed");
   });
 });
 
