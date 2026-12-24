@@ -57,8 +57,10 @@ test("market order submission is single-flight and uses a stable idempotency key
 });
 
 test("public market snapshot caches and UI secondary refreshes use bounded intervals", () => {
-  assert.match(publicReader, /const CACHE_MS = 30000/);
-  assert.match(tursoSnapshot, /const PUBLIC_SNAPSHOT_CACHE_MS = 30000/);
+  assert.match(publicReader, /const CACHE_MS = 5000/);
+  assert.match(publicReader, /const STALE_CACHE_MS = 5 \\* 60 \\* 1000/);
+  assert.match(tursoSnapshot, /const PUBLIC_SNAPSHOT_CACHE_MS = 5000/);
+  assert.match(tursoSnapshot, /PUBLIC_SNAPSHOT_STALE_MAX_MS = 5 \\* 60 \\* 1000/);
   assert.match(marketPage, /setInterval\(refreshMarketOrderBook,30000\)/);
   assert.match(marketPage, /setInterval\(loadMarketNews,600000\)/);
   assert.doesNotMatch(marketPage, /setInterval\(syncServerMarketState/);
@@ -66,7 +68,7 @@ test("public market snapshot caches and UI secondary refreshes use bounded inter
 });
 
 test("market writes debounce expensive public snapshot rebuilding through one Durable Object", () => {
-  assert.match(realtime, /SNAPSHOT_DEBOUNCE_MS = 5000/);
+  assert.match(realtime, /SNAPSHOT_DEBOUNCE_MS = 8000/);
   assert.match(realtime, /SNAPSHOT_REFRESH_KEY/);
   assert.match(realtime, /url\.pathname === "\/snapshot-refresh"/);
   assert.match(realtime, /publishKuroMarketPublicSnapshot\(this\.env\)/);
