@@ -1186,7 +1186,7 @@ function setMarketOrderSubmitBusy(busy){
  if(quantity)quantity.disabled=marketOrderSubmitBusy;
  otc();
 }
-function otc(){const l=$('x_ot').value==='l',e=$('x_lp');e.disabled=!l||marketOrderSubmitBusy;const c=cur();if(l&&!e.value&&Number(c?.p)>0)e.value=Number(c.p).toFixed(2);const buy=$('market_buy_button'),sell=$('market_sell_button');if(buy){buy.textContent=marketOrderSubmitBusy?'送信中…':l?'買い指値を出す':'成行で買う';buy.disabled=marketOrderSubmitBusy}if(sell){sell.textContent=marketOrderSubmitBusy?'送信中…':l?'売りに出す':'成行で売る';sell.disabled=marketOrderSubmitBusy}est()}
+function otc(){const l=$('x_ot')?.value==='l',e=$('x_lp'),c=cur();if(e){e.disabled=!l||marketOrderSubmitBusy;if(l&&!e.value&&Number(c?.p)>0)e.value=Number(c.p).toFixed(2)}const buy=$('market_buy_button'),sell=$('market_sell_button');if(buy){buy.textContent=marketOrderSubmitBusy?'送信中…':l?'買い指値を出す':'成行で買う';buy.disabled=marketOrderSubmitBusy}if(sell){sell.textContent=marketOrderSubmitBusy?'送信中…':l?'売りに出す':'成行で売る';sell.disabled=marketOrderSubmitBusy}est()}
 function setLp(p){$('x_ot').value='l';$('x_lp').disabled=false;$('x_lp').value=p;est()}
 function est(){const c=cur();if(!c||!$('x_est'))return;const lim=$('x_ot').value==='l',lp=lim?Number($('x_lp').value):Number(c.p),q=Math.floor($('x_q').value||0);if(!(lp>0)||!Number.isFinite(lp)){$('x_est').textContent=lim?'指値価格を入力してください':'初値未設定';return}
  $('x_est').textContent=f(lp*q)+' KCO（手数料 '+f(lp*q*FEE)+'）'}
