@@ -1,3 +1,4 @@
+import { recordKuroMarketTursoUsage } from "./kuro-market-turso-usage.js";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const VAULT_TABLE = "market_user_accounts_vault";
@@ -94,6 +95,7 @@ async function postPipeline(env, requests) {
   if (!response.ok || !payload || !Array.isArray(payload.results)) {
     throw Object.assign(new Error("Turso HTTP request failed (" + response.status + ")"), { status: 503 });
   }
+  recordKuroMarketTursoUsage(env, requests, payload.results);
   return payload.results;
 }
 function buildStatement(sql, args = [], wantRows = true) {
