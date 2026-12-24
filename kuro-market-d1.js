@@ -2121,7 +2121,12 @@ function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new 
     throw Object.assign(new Error("発行株数と発行価格を確認してください。"), { status: 400 });
   }
   const previousShares = Math.floor(Number(company.sh) || 0);
-  const authorizedShares = Math.floor(Number(corp.auth) || 0);
+  const storedAuthorizedShares = Math.floor(Number(corp.auth) || 0);
+  const fallbackAuthorizedShares = Math.min(1e15, Math.max(1000000, previousShares * 4));
+  const authorizedShares = Number.isSafeInteger(storedAuthorizedShares) &&
+    storedAuthorizedShares > 0 && storedAuthorizedShares >= previousShares &&
+    storedAuthorizedShares <= 1e15
+      ? storedAuthorizedShares : fallbackAuthorizedShares;
   const issuedShares = previousShares + q;
   const potentialProceeds = q * issuePrice;
   const currentCash = Number(corp.cash || 0);
@@ -2152,6 +2157,16 @@ function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new 
   if (!Number.isFinite(potentialProceeds) || potentialProceeds <= 0 || potentialProceeds > 1e15 ||
       !Number.isFinite(currentCash) || currentCash < 0 || currentCash > 1e15) {
     throw Object.assign(new Error("発行金額または会社資金が上限を超えています。"), { status: 400 });
+  }
+  // Legacy companies may predate the authorized-share limit field. Restore the
+  // same default used at company creation before applying this issuance.
+  if (storedAuthorizedShares !== authorizedShares) {
+    corp.log = Array.isArray(corp.log) ? corp.log : [];
+    corp.log.unshift({
+      t: timestamp,
+      a: "未設定だった発行可能株式総数を補完：" + authorizedShares.toLocaleString("ja-JP") + "株"
+    });
+    corp.auth = authorizedShares;
   }
   company.sh = issuedShares;
   corp.primaryAvailableShares = primaryAvailableShares;
