@@ -71,6 +71,10 @@ export const MARKET_TURSO_SYSTEM_SCHEMA = [
       adaptive_frequency INTEGER NOT NULL DEFAULT 1,
       trading_start_minute INTEGER NOT NULL DEFAULT 0,
       trading_end_minute INTEGER NOT NULL DEFAULT 1439,
+      ai_instruction TEXT NOT NULL DEFAULT '',
+      ai_instruction_config_json TEXT NOT NULL DEFAULT '{}',
+      ai_instruction_active INTEGER NOT NULL DEFAULT 0,
+      ai_instruction_updated_at TEXT,
       updated_at TEXT NOT NULL,
       updated_by TEXT
     )`
