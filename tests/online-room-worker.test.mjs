@@ -1335,11 +1335,11 @@ async function createFpsMatch() {
       ],
     },
   }));
-  for (const [socket, player, x] of [[hostSocket, host, 0], [guestSocket, guest, 10]]) {
+  for (const [socket, player, x, z] of [[hostSocket, host, 0, 0], [guestSocket, guest, 0, -10]]) {
     await fixture.room.onMessage(socket, player, JSON.stringify({
       type: "message",
       messageType: "fps-state",
-      data: { x, y: 0, z: 0, yaw: 0, pitch: 0 },
+      data: { x, y: 0, z, yaw: 0, pitch: 0 },
     }));
   }
   return { ...fixture, host, guest, hostSocket, guestSocket, hostMessages, guestMessages };
@@ -1452,4 +1452,48 @@ test("Block FPS room messages are disabled for other games", async () => {
   }));
   assert.equal(fixture.room.data.fpsGame, null);
   assert.ok(sent.some(item => item.type === "error" && item.error === "fps_game_not_enabled"));
+});
+
+
+test("Block FPS refuses hits outside the player's current aim direction", async () => {
+  const fixture = await createFpsMatch();
+  await fixture.room.onMessage(fixture.guestSocket, fixture.guest, JSON.stringify({
+    type: "message",
+    messageType: "fps-state",
+    data: { x: 10, y: 0, z: 0, yaw: 0, pitch: 0 },
+  }));
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message",
+    messageType: "fps-hit",
+    data: { targetId: fixture.guest.id, damage: 34, weapon: 0, shotId: "fps-wrong-direction" },
+  }));
+  assert.equal(fixture.room.data.fpsGame.players[fixture.guest.id].hp, 100);
+  assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_hit_outside_aim_cone"));
+});
+
+test("Block FPS match can only finish when the server verifies its condition", async () => {
+  const fixture = await createFpsMatch();
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message", messageType: "fps-finish", data: { reason: "frag" },
+  }));
+  assert.equal(fixture.room.data.state.phase, "playing");
+  assert.ok(fixture.hostMessages.some(item => item.type === "error" && item.error === "fps_frag_limit_not_reached"));
+
+  fixture.room.data.fpsGame.players[fixture.host.id].kills = 5;
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
+    type: "message", messageType: "fps-finish", data: { reason: "frag" },
+  }));
+  assert.equal(fixture.room.data.state.phase, "finished");
+  assert.equal(fixture.room.data.state.winnerId, fixture.host.id);
+  assert.ok(fixture.guestMessages.some(item => item.type === "state" && item.state?.phase === "finished"));
+});
+
+test("Block FPS non-host members cannot finish a match", async () => {
+  const fixture = await createFpsMatch();
+  fixture.room.data.fpsGame.players[fixture.host.id].kills = 5;
+  await fixture.room.onMessage(fixture.guestSocket, fixture.guest, JSON.stringify({
+    type: "message", messageType: "fps-finish", data: { reason: "frag" },
+  }));
+  assert.equal(fixture.room.data.state.phase, "playing");
+  assert.ok(fixture.guestMessages.some(item => item.type === "error" && item.error === "fps_host_required"));
 });
