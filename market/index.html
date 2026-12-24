@@ -816,6 +816,7 @@ function srch(){const v=$('sq').value.trim().toLowerCase(),box=$('sr');if(!v){bo
   box.innerHTML=m.length?m.map(x=>{const d=(x.v/x.o-1)*100;return`<button onclick="pickFx('${x.k}')"><span><b>${x.k}</b><small>${CN[ccy(x.k)]||''}</small></span><span class="num ${cls(d)}">${f(x.v,fd(x))}<small class="${cls(d)}">${sg(d)}%</small></span></button>`}).join(''):'<div class="e">該当する通貨ペアがありません</div>';box.hidden=false;return}
  const m=S.cos.filter(c=>(c.n+c.s+c.sec).toLowerCase().includes(v)).slice(0,6);
  box.innerHTML=m.length?m.map(c=>{const change=pct(c);return`<button onclick="pick('${esc(c.s)}')"><span><b>${esc(c.n)}</b><small>${esc(c.s)} ・ ${esc(c.sec)}</small></span><span class="num ${cls(change)}">${f(c.p)}<small class="${cls(change)}">${change===null?'—':sg(change)+'%'}</small></span></button>`}).join(''):'<div class="e">該当する銘柄がありません</div>';box.hidden=false}
+/* Rebuild the public order-book snapshot only after versioned WS changes; the 30s read below is a recovery fallback. */
 let marketOrderBookRefreshBusy=false,marketOrderBookRefreshTimer=null,marketOrderBookLastPushRefreshAt=0,marketOrderBookPendingVersion=0;
 function scheduleMarketOrderBookRefresh(version,delayOverride){
  const nextVersion=Math.max(0,Math.floor(Number(version)||0));
