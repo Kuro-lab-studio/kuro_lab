@@ -169,12 +169,12 @@ test("Durable ticket relay uses the active game ID and a game-neutral diagnostic
 
 test("Durable Objects host-state updates explicitly use host-only authorization", () => {
   const start = sdkSource.indexOf(
-    'async updateHostState(state, expectedUpdatedAt) {\\n      const result = await sendRequest("host-state-update", {'
+    'async updateHostState(state, expectedUpdatedAt) {\n      const result = await sendRequest("host-state-update", {'
   );
   assert.ok(start >= 0, "Durable Objects host-state update method must exist");
-  const end = sdkSource.indexOf("\\n      });", start);
+  const end = sdkSource.indexOf("\n      });", start);
   assert.ok(end > start, "host-state update request must be complete");
   const request = sdkSource.slice(start, end);
-  assert.match(request, /hostOnly:\\s*true/);
-  assert.doesNotMatch(request, /\\boptions\\b/, "must not reference an out-of-scope options variable");
+  assert.match(request, /hostOnly:\s*true/);
+  assert.doesNotMatch(request, /\boptions\b/, "must not reference an out-of-scope options variable");
 });
