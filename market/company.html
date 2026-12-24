@@ -173,6 +173,12 @@ const pct=c=>c&&Number(c.p)>0&&Number(c.o)>0?(Number(c.p)/Number(c.o)-1)*100:nul
 const val=id=>$(id).value,txt=id=>$(id).value.trim(),inp=id=>$(id).value.trim()===''?NaN:+$(id).value;
 function rd(){return S?JSON.parse(JSON.stringify(S)):null}
 /* 企業ごとの経営データ。未登録の数値は推測で補わない。 */
+function authorizedShareLimit(company,corp){
+ const issued=Math.max(0,Math.floor(Number(company?.sh)||0));
+ const configured=Math.floor(Number(corp?.auth)||0);
+ if(Number.isSafeInteger(configured)&&configured>0&&configured>=issued&&configured<=1e15)return configured;
+ return Math.min(1e15,Math.max(1000000,issued*4));
+}
 function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.corp[sym];
  if(!k)k=s.corp[sym]={info:{legal:c.n+' 株式会社',ceo:'',founded:'',hq:'',biz:'',emp:0,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:0,fin:[],ir:[],log:[]};
  k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.site.iconImageUrl=String(k.site.iconImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
@@ -507,8 +513,8 @@ policy(){const p=K().policy;
  return`<div class="card"><h2>経営方針<span class="hint">各項目を個別に保存できます。他の欄の入力は不要です。</span></h2><div class="body"><div class="grid">
  ${policyField('経営理念・ビジョン','p_vis',p.vision)}${policyField('中期経営計画','p_mid',p.mid)}${policyField('株主還元方針','p_ret',p.ret)}${policyField('配当方針','p_div',p.div,'select')}${policyField('配当性向の目標 (%)','p_pay',p.payout,'number')}
  </div><p class="note">配当性向は0〜100の範囲です。配当などの実行は「株式管理」から行います。</p></div></div>`},
-shares(){const c=cur(),k=K(),st=stats(c,k),primaryAvailable=Math.max(0,Math.floor(Number(k.primaryAvailableShares)||0));
- return`<div class="grid g4"><div class="card kpi body"><small>発行済株式数</small><div class="big num">${Number(c.sh)>0?f(c.sh,0):'—'}<span class="unit">株</span></div><small>発行可能 ${Number(k.auth)>0?f(k.auth,0):'—'}株</small></div><div class="card kpi body"><small>自己株式</small><div class="big num">${Number(c.sh)>0?f(k.treasury,0):'—'}<span class="unit">株</span></div><small>流通 ${f(st.free,0)}株</small></div><div class="card kpi body"><small>会社資金</small><div class="big num">${S.corp[SYM]?f(k.cash,0):'—'}<span class="unit">KCO</span></div><small>すべての実行に使われます</small></div><div class="card kpi body"><small>株価</small><div class="big num">${f(c.p)}<span class="unit">KCO</span></div><small>時価総額 ${Number(c.p)>0&&Number(c.sh)>0?f(c.p*c.sh/1e6,1):'—'}百万</small></div></div>
+shares(){const c=cur(),k=K(),st=stats(c,k),auth=authorizedShareLimit(c,k),primaryAvailable=Math.max(0,Math.floor(Number(k.primaryAvailableShares)||0));
+ return`<div class="grid g4"><div class="card kpi body"><small>発行済株式数</small><div class="big num">${Number(c.sh)>0?f(c.sh,0):'—'}<span class="unit">株</span></div><small>発行可能 ${f(auth,0)}株</small></div><div class="card kpi body"><small>自己株式</small><div class="big num">${Number(c.sh)>0?f(k.treasury,0):'—'}<span class="unit">株</span></div><small>流通 ${f(st.free,0)}株</small></div><div class="card kpi body"><small>会社資金</small><div class="big num">${S.corp[SYM]?f(k.cash,0):'—'}<span class="unit">KCO</span></div><small>すべての実行に使われます</small></div><div class="card kpi body"><small>株価</small><div class="big num">${f(c.p)}<span class="unit">KCO</span></div><small>時価総額 ${Number(c.p)>0&&Number(c.sh)>0?f(c.p*c.sh/1e6,1):'—'}百万</small></div></div>
  <div class="grid g2 mt"><div class="card"><h2>増資（新株の発行）</h2><div class="body"><div class="frm">${field('発行株数','<input id="r_q" type="number" min="1" step="1" placeholder="例 10000">')}${field('発行価格 (KCO)','<input id="r_p" type="number" min="0.01" step="0.01" placeholder="空欄＝現在値">')}</div><button class="btn mt" onclick="raise()">確認へ進む</button><p class="note">発行した時点では会社資金に入りません。投資家が市場画面の「新規発行株を購入」から購入した時点で、発行価格 × 購入株数（手数料を除く）が会社資金に入金されます。通常の市場売買とは別に管理されます。株価は発行価格に自動変更されません。</p></div></div>
  <div class="card"><h2>未購入の新株を取り消す</h2><div class="body"><div class="frm">${field('取消株数（未購入 '+f(primaryAvailable,0)+'株まで）','<input id="pi_cancel_q" type="number" min="1" max="'+primaryAvailable+'" step="1" placeholder="例 1000">')}</div><button class="btn mt" onclick="cancelPrimaryIssue()" ${primaryAvailable>0?'':'disabled'}>未購入の新株を取り消す</button><p class="note">まだ投資家が購入していない新株だけを対象にします。新しい募集ロットから順に取り消し、発行済株式数と新株募集残数を同時に減らします。既存株主の持株・自己株式・会社資金は変わりません。現在の未購入新株：${f(primaryAvailable,0)}株。</p></div></div>
  <div class="card"><h2>自社株買い戻し</h2><div class="body"><div class="frm">${field('取得株数','<input id="b_q" type="number" min="1" step="1" placeholder="例 5000">')}${field('取得価格 (KCO)','<input id="b_p" type="number" min="0.01" step="0.01" placeholder="空欄＝現在値">')}</div><button class="btn mt" onclick="buyback()">確認へ進む</button><p class="note">会社資金を支払い、自己株式が増えます。自己株式は配当の対象になりません。</p></div></div>
@@ -982,7 +988,7 @@ function deleteBusinessOffer(id){
 /* ===== 操作：株式 ===== */
 let issueInProgress=false;
 function raise(){const c=cur(),k=K(),q=Math.floor(inp('r_q')),pp=txt('r_p'),pr=pp?+pp:c.p;if(issueInProgress)return;if(!(q>0)||!(pr>0)||!Number.isFinite(pr))return toast('発行株数と発行価格を正しく入力してください',1);
- if(c.sh+q>k.auth)return toast(`発行可能株式総数（${f(k.auth,0)}株）を超えます。先に定款変更で上限を引き上げてください`,1);
+ if(c.sh+q>k.auth)return toast(`発行可能株式総数（${f(authorizedShareLimit(c,k),0)}株）を超えます。先に定款変更で上限を引き上げてください`,1);
  const dil=q/(c.sh+q)*100;
  go({title:'新株を発行します',danger:dil>=10,ok:'発行する',lines:[`${f(q,0)}株を1株 ${f(pr)} KCO で発行`,'発行時の会社入金：0 KCO（会社資金は変わりません）','投資家が新株を初めて購入した時点で、実際の購入金額が会社資金へ入金されます。','初回購入後の投資家同士の売買では会社資金は増えません。',`発行済株式数：${f(c.sh,0)} → ${f(c.sh+q,0)}（既存株主の希薄化 ${f(dil)}%）`,'市場一覧の発行済株式数・時価総額・経済ニュースに反映されます。',
   '銘柄詳細の売買板に「企業新株・板外」として表示し、「購入」から発行価格で取得できます。','株価自体は発行価格に合わせて自動変更しません。']},
