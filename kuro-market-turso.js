@@ -24,7 +24,9 @@ async function runTursoPipeline(env, url, token, requests) {
   if (failed) throw new Error(String(failed.error?.message || "Turso SQL operation failed").slice(0, 180));
   return payload.results;
 }
-const PUBLIC_SNAPSHOT_CACHE_MS = 30000;
+const PUBLIC_SNAPSHOT_CACHE_MS = 5000;
+const PUBLIC_SNAPSHOT_FORCE_MIN_INTERVAL_MS = 5000;
+const PUBLIC_SNAPSHOT_STALE_MAX_MS = 5 * 60 * 1000;
 let cachedPublicSnapshot = null;
 let cachedPublicSnapshotAt = 0;
 
@@ -67,39 +69,59 @@ export function getKuroMarketPublicConfig(env) {
 export async function readKuroMarketPublicSnapshot(env, options = {}) {
   const force = options?.force === true;
   const now = Date.now();
-  if (!force && cachedPublicSnapshot && now - cachedPublicSnapshotAt < PUBLIC_SNAPSHOT_CACHE_MS) {
+  const cacheAge = cachedPublicSnapshot ? Math.max(0, now - cachedPublicSnapshotAt) : Infinity;
+
+  // A forced browser refresh may bypass browser/CDN caches, but it must not
+  // bypass the Worker cache repeatedly during a burst of market writes.
+  if (cachedPublicSnapshot && (
+    cacheAge < PUBLIC_SNAPSHOT_CACHE_MS ||
+    (force && cacheAge < PUBLIC_SNAPSHOT_FORCE_MIN_INTERVAL_MS)
+  )) {
     return cachedPublicSnapshot;
   }
 
-  // Do not keep or share an in-flight Promise at module scope. Workers may reuse
-  // an isolate across requests, but a Promise created by one request cannot be
-  // awaited by a later request after its originating request has ended.
-  // Cache only the resolved snapshot value; concurrent cache misses perform
-  // independent, request-scoped reads.
-  const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
-  const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
-  if (!url || !token) throw new Error("Turso private connection is unavailable");
-  const results = await runTursoPipeline(env, url, token, [{
-    type: "execute",
-    stmt: {
-      sql: "SELECT payload FROM market_public_snapshot WHERE id = 1 LIMIT 1",
-      want_rows: true
+  try {
+    const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
+    const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
+    if (!url || !token) throw new Error("Turso private connection is unavailable");
+    const results = await runTursoPipeline(env, url, token, [{
+      type: "execute",
+      stmt: {
+        sql: "SELECT payload FROM market_public_snapshot WHERE id = 1 LIMIT 1",
+        want_rows: true
+      }
+    }]);
+    const executed = results.find(item => item?.type === "ok" && item.response?.type === "execute");
+    const serialized = hranaCellText(executed?.response?.result?.rows?.[0]?.[0]);
+    if (!serialized) {
+      if (cachedPublicSnapshot && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) return cachedPublicSnapshot;
+      return null;
     }
-  }]);
-  const executed = results.find(item => item?.type === "ok" && item.response?.type === "execute");
-  const serialized = hranaCellText(executed?.response?.result?.rows?.[0]?.[0]);
-  if (!serialized) return null;
-  const snapshot = JSON.parse(serialized);
-  if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) return null;
-  // Concurrent reads may complete out of order; retain the newest publication,
-  // even when the canonical market version has restarted after a restore.
-  if (isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)) {
-    cachedPublicSnapshot = snapshot;
+    const snapshot = JSON.parse(serialized);
+    if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) {
+      if (cachedPublicSnapshot && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) return cachedPublicSnapshot;
+      return null;
+    }
+
+    // Concurrent reads may complete out of order; retain the newest publication,
+    // even when the canonical market version has restarted after a restore.
+    if (isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)) {
+      cachedPublicSnapshot = snapshot;
+    }
+    // A successful storage read also confirms that the retained snapshot is still
+    // the newest available value, even when the stored copy is older than memory.
+    cachedPublicSnapshotAt = Date.now();
+    return cachedPublicSnapshot;
+  } catch (error) {
+    // Reads may safely serve a bounded stale public snapshot during a transient
+    // Turso outage. Writes never use this fallback and remain authoritative.
+    if (cachedPublicSnapshot && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) {
+      console.warn("KURO MARKET serving cached public snapshot after Turso read failure",
+        String(error?.message || error).slice(0, 160));
+      return cachedPublicSnapshot;
+    }
+    throw error;
   }
-  // A successful storage read also confirms that the retained snapshot is still
-  // the newest available value, even when the stored copy is older than memory.
-  cachedPublicSnapshotAt = Date.now();
-  return cachedPublicSnapshot;
 }
 export async function publishKuroMarketPublicSnapshot(env) {
   const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
