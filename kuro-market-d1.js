@@ -6416,12 +6416,6 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
               ), { status: 400 });
             }
           }
-          const opposite = account.ord.find(order =>
-            String(order?.sym || "").toUpperCase() === symbol &&
-            String(order?.side || "").toLowerCase() !== side &&
-            ((side === "buy" && price >= Number(order.lp)) || (side === "sell" && price <= Number(order.lp)))
-          );
-          if (opposite) throw Object.assign(new Error("自分自身の買い注文と売り注文を約定させることはできません。"), { status: 409 });
           if (account.ord.length >= 100) throw Object.assign(new Error("未約定注文は最大100件です。既存注文を編集または取消してください。"), { status: 409 });
           account.ord.push({
             id: crypto.randomUUID(), side, sym: symbol, q, lp: price,
@@ -6466,11 +6460,6 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
             (item?.treasurySale === true) === (order?.treasurySale === true))) {
           throw Object.assign(new Error("同じ銘柄・売買区分の別注文が存在するため編集できません。重複注文を取消してください。"), { status: 409 });
         }
-        const opposite = account.ord.find(item => item !== order &&
-          String(item?.sym || "").toUpperCase() === symbol &&
-          String(item?.side || "").toLowerCase() !== side &&
-          ((side === "buy" && price >= Number(item.lp)) || (side === "sell" && price <= Number(item.lp))));
-        if (opposite) throw Object.assign(new Error("自分自身の買い注文と売り注文を約定させることはできません。"), { status: 409 });
         if (side === "sell") {
           if (order.treasurySale === true) {
             const treasury = Math.max(0, Math.floor(Number(state.corp?.[symbol]?.treasury) || 0));
