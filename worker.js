@@ -6836,33 +6836,35 @@ export default {
         // from the Cloudflare account. It prepares a schema-only empty Turso database,
         // verifies it, and activates it; it never copies or deletes legacy D1 rows.
         if (env?.KURO_MARKET_TURSO_BOOTSTRAP_ONCE === "true") {
-          let current = await getKuroMarketMigrationStatus(env);
-          if (String(current?.status || "") !== "verified") {
-            if (!["prepared", "tested"].includes(String(current?.status || ""))) {
-              const prepared = await runKuroMarketTursoMigration(env, { forceReset: false });
-              if (prepared?.ok !== true || prepared?.status !== "prepared") {
-                throw new Error("KURO MARKET Turso prepare failed: " +
-                  String(prepared?.reason || prepared?.error || prepared?.status || "unknown").slice(0, 160));
+          await withKuroMarketTursoUsageScope("SCHEDULED Turso bootstrap", env, ctx, async scopedEnv => {
+            let current = await getKuroMarketMigrationStatus(scopedEnv);
+            if (String(current?.status || "") !== "verified") {
+              if (!["prepared", "tested"].includes(String(current?.status || ""))) {
+                const prepared = await runKuroMarketTursoMigration(scopedEnv, { forceReset: false });
+                if (prepared?.ok !== true || prepared?.status !== "prepared") {
+                  throw new Error("KURO MARKET Turso prepare failed: " +
+                    String(prepared?.reason || prepared?.error || prepared?.status || "unknown").slice(0, 160));
+                }
               }
+              const verified = await verifyKuroMarketTursoPrepared(scopedEnv);
+              if (verified?.ok !== true || verified?.status !== "tested") {
+                throw new Error("KURO MARKET Turso validation failed: " +
+                  String(verified?.reason || verified?.error || verified?.status || "unknown").slice(0, 160));
+              }
+              const activated = await activateKuroMarketTurso(scopedEnv);
+              if (activated?.ok !== true || activated?.status !== "verified") {
+                throw new Error("KURO MARKET Turso activation failed: " +
+                  String(activated?.reason || activated?.error || activated?.status || "unknown").slice(0, 160));
+              }
+              current = await getKuroMarketMigrationStatus(scopedEnv);
             }
-            const verified = await verifyKuroMarketTursoPrepared(env);
-            if (verified?.ok !== true || verified?.status !== "tested") {
-              throw new Error("KURO MARKET Turso validation failed: " +
-                String(verified?.reason || verified?.error || verified?.status || "unknown").slice(0, 160));
+            if (String(current?.status || "") !== "verified") {
+              throw new Error("KURO MARKET Turso bootstrap did not reach verified status");
             }
-            const activated = await activateKuroMarketTurso(env);
-            if (activated?.ok !== true || activated?.status !== "verified") {
-              throw new Error("KURO MARKET Turso activation failed: " +
-                String(activated?.reason || activated?.error || activated?.status || "unknown").slice(0, 160));
-            }
-            current = await getKuroMarketMigrationStatus(env);
-          }
-          if (String(current?.status || "") !== "verified") {
-            throw new Error("KURO MARKET Turso bootstrap did not reach verified status");
-          }
-          console.log("KURO MARKET one-shot Turso bootstrap completed", {
-            status: current.status,
-            migratedRows: Number(current.migrated_rows) || 0
+            console.log("KURO MARKET one-shot Turso bootstrap completed", {
+              status: current.status,
+              migratedRows: Number(current.migrated_rows) || 0
+            });
           });
           return;
         }
