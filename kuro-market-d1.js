@@ -2055,13 +2055,10 @@ export async function buildKuroMarketPublicSnapshot(db) {
   let row = await getSharedRow(db);
   if (!row) return null;
 
-  // The public snapshot is the primary read path for the market UI. Run the
-  // same matching engine used by /state before publishing the book; otherwise
-  // crossed limit orders can remain visible indefinitely because clients that
-  // use this lightweight endpoint never hit the legacy /state read path.
-  row = await executePendingOrders(db, row);
-  if (!row) return null;
-
+  // Snapshot generation is a read path. Order matching runs after an order
+  // mutation or in the explicit market-state maintenance path; doing it here
+  // made a cache refresh scan and write every open account, causing avoidable
+  // transaction conflicts and CPU-limit failures in the Realtime alarm.
   let state = normalizeMarketState(parseJson(row.state_json, {}));
   const synchronizedNews = await ensurePublishedMarketNewsSnapshots(db, row, state);
   row = synchronizedNews.row || row;
