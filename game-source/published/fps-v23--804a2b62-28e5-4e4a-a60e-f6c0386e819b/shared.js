@@ -2686,6 +2686,7 @@ window.KURO_GAMES_PLATFORM="pc";
     P.heat = Math.min(1.2, P.heat + (w.auto ? 0.18 : 0.3));
     P.pitch = clamp(P.pitch + w.kickUp * (0.7 + Math.random() * 0.6) * (1 - 0.4 * P.ads), -1.5, 1.5);
     P.yaw += (Math.random() - 0.5) * w.kickUp * 0.6 * (w.yawKick || 1);
+    if (NET && NET.on) { camera.rotation.set(P.pitch, P.yaw, 0); camera.updateMatrixWorld(true); }
     var start = new THREE.Vector3();
     if (thirdPerson) start.set(P.x, P.y + 1.4, P.z);
     else { viewModels[P.w].muzzle.getWorldPosition(start); if (!w.noFlash) { viewModels[P.w].flash.visible = true; flashT = 0.045; flashLight.intensity = 2; } }
@@ -2698,6 +2699,7 @@ window.KURO_GAMES_PLATFORM="pc";
       for (var i = 0; i < enemies.length; i++) for (var j = 0; j < enemies[i].ch.meshes.length; j++) list.push(enemies[i].ch.meshes[j]);
       netMeshes(list);
       var remoteDamage = Object.create(null);
+      var remoteRays = Object.create(null);
       var onlineShotId = window.crypto && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID() : ('shot-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9));
       for (var p = 0; p < w.pellets; p++) {
@@ -2716,6 +2718,8 @@ window.KURO_GAMES_PLATFORM="pc";
           if (h.object.userData.remote) {
             var remoteId = String(h.object.userData.remote);
             remoteDamage[remoteId] = (remoteDamage[remoteId] || 0) + dmg;
+            if (!remoteRays[remoteId]) remoteRays[remoteId] = [];
+            remoteRays[remoteId].push([tmpD.x, tmpD.y, tmpD.z]);
             sfxHit(); el.hitm.className = 'on'; hitT = 0.14;
           } else { killSrc = w.id; damageEnemy(h.object.userData.enemy, dmg, isHead, h.point.clone()); }
         } else if (tWall < 200) {
@@ -2724,7 +2728,10 @@ window.KURO_GAMES_PLATFORM="pc";
         addTracer(start, end, 0xffe27a); netShot(start, end);
       }
       Object.keys(remoteDamage).forEach(function (remoteId) {
-        netHit(remoteId, remoteDamage[remoteId], P.w, onlineShotId);
+        netHit(
+          remoteId, remoteDamage[remoteId], P.w, onlineShotId,
+          [origin.x, origin.y, origin.z], remoteRays[remoteId] || []
+        );
       });
       if (landed) ST.hits++;
       if (!thirdPerson && w.id !== 'shotgun') ejectCasing();
@@ -3045,11 +3052,14 @@ window.KURO_GAMES_PLATFORM="pc";
     if (o.t === 'st') {
       netSafeSend('fps-state', { x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch });
     } else if (o.t === 'hit') {
+      netSafeSend('fps-state', { x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch });
       netSafeSend('fps-hit', {
         targetId: String(o.id || ''),
         damage: Math.max(1, Math.round(Number(o.d) || 1)),
         weapon: Math.max(0, Math.min(3, Math.floor(Number(o.weapon) || 0))),
-        shotId: String(o.shotId || '')
+        shotId: String(o.shotId || ''),
+        origin: Array.isArray(o.origin) ? o.origin.map(Number) : [],
+        rays: Array.isArray(o.rays) ? o.rays.map(ray => Array.isArray(ray) ? ray.map(Number) : ray) : []
       });
     } else if (o.t === 'respawn') {
       netSafeSend('fps-respawn', {});
@@ -3482,8 +3492,11 @@ window.KURO_GAMES_PLATFORM="pc";
     showBanner('やられた! リスポーン');
   }
   function netMeshes(list) { Object.keys(NET.remotes).forEach(function (id) { var ms = NET.remotes[id].ch.meshes; for (var i = 0; i < ms.length; i++) list.push(ms[i]); }); }
-  function netHit(id, dmg, weapon, shotId) {
-    netSend({ t: 'hit', id: id, d: Math.round(dmg), weapon: weapon, shotId: shotId });
+  function netHit(id, dmg, weapon, shotId, origin, rays) {
+    netSend({
+      t: 'hit', id: id, d: Math.round(dmg), weapon: weapon, shotId: shotId,
+      origin: origin, rays: rays
+    });
   }
   function netShot(a, b) { if (NET.on) netSend({ t: 'shot', a: [a.x, a.y, a.z], b: [b.x, b.y, b.z] }); }
   function netTick(dt) {
