@@ -101,10 +101,10 @@ export async function handleKuroMarketTursoUsageAdmin(request, env) {
   const base = "https://api.turso.tech/v1/organizations/" +
     encodeURIComponent(organization) + "/databases/" + encodeURIComponent(databaseName);
   try {
-    const [usageResult, statsResult] = await Promise.all([
-      tursoPlatformGet(base + "/usage?" + new URLSearchParams({ from, to }).toString(), token),
-      tursoPlatformGet(base + "/stats", token).catch(error => ({ error }))
-    ]);
+    const usageResult = await tursoPlatformGet(
+      base + "/usage?" + new URLSearchParams({ from, to }).toString(),
+      token
+    );
 
     if (!usageResult.response.ok) {
       const status = usageResult.response.status;
@@ -129,6 +129,12 @@ export async function handleKuroMarketTursoUsageAdmin(request, env) {
       }, 502);
     }
 
+    let statsResult = null;
+    try {
+      statsResult = await tursoPlatformGet(base + "/stats", token);
+    } catch (_) {
+      statsResult = null;
+    }
     const statsOk = Boolean(statsResult?.response?.ok);
     const result = {
       ok: true,
