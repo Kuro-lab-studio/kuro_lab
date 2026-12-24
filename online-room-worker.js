@@ -14,9 +14,183 @@ const FPS_WEAPONS = {
   3: { cooldownMs: 1200, maxDamage: 420, range: 200, pelletDamage: 140, pellets: 1, headMultiplier: 3, falloffStart: 0, minFalloff: 1 },
 };
 
-function fpsRayBoxDistance(origin, direction, player, maxDistance) {
-  const min = [Number(player.x) - 0.44, Number(player.y) + 0.08, Number(player.z) - 0.44];
-  const max = [Number(player.x) + 0.44, Number(player.y) + 2.0, Number(player.z) + 0.44];
+
+function fpsCreateSeededRandom(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Rebuilds the exact static collision boxes used by the Block FPS client.
+ * The gameplay map is deterministic (seeds 20261127 and 9090); no client
+ * supplied collision data is trusted by the server.
+ */
+export function buildFpsMapSolids() {
+  const solids = [];
+  const placed = [];
+  const R = fpsCreateSeededRandom(20261127);
+  const RB = fpsCreateSeededRandom(9090);
+  const ARENA = 48;
+  function reg(cx, cz, w, h, d) {
+    solids.push({
+      minx: cx - w / 2, maxx: cx + w / 2,
+      minz: cz - d / 2, maxz: cz + d / 2,
+      miny: 0, maxy: h,
+    });
+  }
+  function free(cx, cz, hw, hd, margin) {
+    if (Math.abs(cx) > ARENA - 6 - hw || Math.abs(cz) > ARENA - 6 - hd) return false;
+    if (Math.hypot(cx, cz) - Math.max(hw, hd) < 12) return false;
+    for (const p of placed) {
+      if (Math.abs(cx - p.cx) < hw + p.hw + margin &&
+          Math.abs(cz - p.cz) < hd + p.hd + margin) return false;
+    }
+    return true;
+  }
+  function claim(cx, cz, hw, hd) { placed.push({ cx, cz, hw, hd }); }
+  function addContainer(cx, cz, alongX, stack) {
+    const w = alongX ? 6 : 2.4, d = alongX ? 2.4 : 6;
+    reg(cx, cz, w, stack ? 5.2 : 2.6, d);
+    claim(cx, cz, w / 2, d / 2);
+  }
+  function addCrate(cx, cz, stack) {
+    reg(cx, cz, 1.2, stack ? 2.4 : 1.2, 1.2);
+    claim(cx, cz, 0.6, 0.6);
+  }
+  function addBarrier(cx, cz, alongX) {
+    const w = alongX ? 3 : 0.8, d = alongX ? 0.8 : 3;
+    reg(cx, cz, w, 1, d);
+    claim(cx, cz, w / 2, d / 2);
+  }
+  function addBarrel(cx, cz) { reg(cx, cz, 0.84, 1.1, 0.84); }
+  function addTree(cx, cz) {
+    // The client collision proxy intentionally uses this fixed trunk-sized box.
+    reg(cx, cz, 0.6, 3.2, 0.6);
+    claim(cx, cz, 0.5, 0.5);
+  }
+  function addLamp(cx, cz) {
+    reg(cx, cz, 0.5, 9, 0.5);
+    claim(cx, cz, 0.5, 0.5);
+  }
+  function addBuilding(cx, cz, w, d, h) {
+    const vi = Math.floor(RB() * 10);
+    const t = 0.5, doorwayW = 3.2, doorwayH = 3.2, wallTop = h - 0.4;
+    function sol(x, z, width, depth, miny, maxy) {
+      solids.push({
+        minx: x - width / 2, maxx: x + width / 2,
+        minz: z - depth / 2, maxz: z + depth / 2,
+        miny, maxy,
+      });
+    }
+    claim(cx, cz, w / 2, d / 2);
+    const backZ = cz - d / 2 + t / 2;
+    const frontZ = cz + d / 2 - t / 2;
+    const frontWidth = (w - doorwayW) / 2;
+    function run(axis, start, length, perpendicular, windows) {
+      function piece(a0, a1, y0, y1) {
+        if (a1 - a0 < 0.05 || y1 - y0 < 0.05) return;
+        const middle = start + (a0 + a1) / 2;
+        const span = a1 - a0;
+        if (axis === "x") sol(middle, perpendicular, span, t, y0, y1);
+        else sol(perpendicular, middle, t, span, y0, y1);
+      }
+      const count = windows ? Math.floor(length / 4.5) : 0;
+      const windowWidth = 1.8;
+      let previous = 0;
+      for (let i = 0; i < count; i++) {
+        const middle = (i + 0.5) * length / count;
+        piece(previous, middle - windowWidth / 2, 0, wallTop);
+        piece(middle - windowWidth / 2, middle + windowWidth / 2, 0, 1);
+        piece(middle - windowWidth / 2, middle + windowWidth / 2, 2.6, wallTop);
+        previous = middle + windowWidth / 2;
+      }
+      piece(previous, length, 0, wallTop);
+    }
+    run("x", cx - w / 2, w, backZ, true);
+    run("z", cz - d / 2 + t, d - 2 * t, cx - w / 2 + t / 2, true);
+    run("z", cz - d / 2 + t, d - 2 * t, cx + w / 2 - t / 2, true);
+    run("x", cx - w / 2, frontWidth, frontZ, false);
+    run("x", cx + doorwayW / 2, frontWidth, frontZ, false);
+    sol(cx, frontZ, doorwayW, t, doorwayH, wallTop);
+    sol(cx, cz, w, d, h - 0.4, h);
+    addCrate(cx - w / 2 + 1.8, cz - d / 2 + 1.8, false);
+    if (vi % 2 === 0) sol(cx - w / 4, cz - d / 4, 3, 3, h, h + 2.6);
+    sol(cx + w / 2 - 1.2, cz + d / 2 - 1.2, 1.2, 1.2, h, h + 1.2);
+  }
+
+  // Perimeter walls and fixed spawn-yard props, matching shared.js.
+  reg(0, -ARENA - 1, ARENA * 2 + 4, 6, 2);
+  reg(0, ARENA + 1, ARENA * 2 + 4, 6, 2);
+  reg(-ARENA - 1, 0, 2, 6, ARENA * 2);
+  reg(ARENA + 1, 0, 2, 6, ARENA * 2);
+  addLamp(26, 26); addLamp(-26, 26); addLamp(26, -26); addLamp(-26, -26);
+  addBarrier(0, -6, true); addBarrier(0, 6, true);
+  addBarrier(-6, 0, false); addBarrier(6, 0, false);
+  addCrate(4.2, -4.2, true); addCrate(5.4, -4.2, false);
+  addCrate(-4.2, 4.2, true); addCrate(-4.2, -4.2, false);
+  addCrate(4.2, 4.6, false);
+  addContainer(-10, -8, true, false); addContainer(10, 8, true, true);
+  addContainer(9, -9, false, false); addContainer(-9, 9, false, false);
+  addBarrel(-8, -2); addBarrel(-7.1, -1.9); addBarrel(-7.6, -1.15);
+  claim(-8, -2, 1.2, 1.2);
+  addBarrel(8, 2.5); addBarrel(8.9, 2.6); addBarrel(8.4, 3.35);
+  claim(8, 2.5, 1.2, 1.2);
+
+  const plan = [
+    ["building", 8], ["container", 4], ["stack", 3], ["crate", 10],
+    ["barrier", 7], ["barrels", 5], ["tree", 7],
+  ];
+  for (const [kind, count] of plan) {
+    let placedCount = 0, tries = 0;
+    while (placedCount < count && tries < 300) {
+      tries++;
+      const cx = (R() * 2 - 1) * (ARENA - 8);
+      const cz = (R() * 2 - 1) * (ARENA - 8);
+      const alongX = R() < 0.5;
+      if (kind === "building") {
+        const w = 8 + Math.floor(R() * 5);
+        const d = 8 + Math.floor(R() * 5);
+        const h = 3 * (2 + Math.floor(R() * 2));
+        if (!free(cx, cz, w / 2, d / 2, 4)) continue;
+        addBuilding(cx, cz, w, d, h);
+      } else if (kind === "container" || kind === "stack") {
+        if (!free(cx, cz, alongX ? 3 : 1.2, alongX ? 1.2 : 3, 3.5)) continue;
+        addContainer(cx, cz, alongX, kind === "stack");
+      } else if (kind === "crate") {
+        if (!free(cx, cz, 0.8, 0.8, 2.5)) continue;
+        addCrate(cx, cz, R() < 0.3);
+        if (R() < 0.6 && free(cx + 1.4, cz, 0.6, 0.6, 0.2)) addCrate(cx + 1.4, cz, false);
+      } else if (kind === "barrier") {
+        if (!free(cx, cz, alongX ? 1.6 : 0.6, alongX ? 0.6 : 1.6, 3)) continue;
+        addBarrier(cx, cz, alongX);
+      } else if (kind === "barrels") {
+        if (!free(cx, cz, 1.2, 1.2, 3)) continue;
+        addBarrel(cx, cz); addBarrel(cx + 0.9, cz + 0.1); addBarrel(cx + 0.4, cz + 0.85);
+        claim(cx, cz, 1.2, 1.2);
+      } else if (kind === "tree") {
+        if (!free(cx, cz, 0.6, 0.6, 3)) continue;
+        R(); // Consume the client map's seeded tree-scale draw.
+        addTree(cx, cz);
+      }
+      placedCount++;
+    }
+  }
+  return solids;
+}
+const FPS_MAP_SOLIDS = buildFpsMapSolids();
+
+function fpsRayBoxDistance(origin, direction, box, maxDistance) {
+  const isBounds = Number.isFinite(Number(box.minx)) && Number.isFinite(Number(box.maxx));
+  const min = isBounds
+    ? [Number(box.minx), Number(box.miny), Number(box.minz)]
+    : [Number(box.x) - 0.44, Number(box.y) + 0.08, Number(box.z) - 0.44];
+  const max = isBounds
+    ? [Number(box.maxx), Number(box.maxy), Number(box.maxz)]
+    : [Number(box.x) + 0.44, Number(box.y) + 2.0, Number(box.z) + 0.44];
   let near = 0, far = maxDistance;
   for (let axis = 0; axis < 3; axis++) {
     const o = origin[axis], d = direction[axis];
@@ -1080,6 +1254,19 @@ export class Room {
         }
         if (nearestId !== targetId) {
           fail(nearestId ? "fps_hit_occluded_by_player" : "fps_hit_ray_missed");
+          return true;
+        }
+        // A verified player ray must also be clear against the server-owned
+        // deterministic map collision data. Client geometry is never accepted.
+        let nearestObstacle = Infinity;
+        for (const obstacle of FPS_MAP_SOLIDS) {
+          const obstacleDistance = fpsRayBoxDistance(origin, direction, obstacle, nearestDistance);
+          if (obstacleDistance !== null && obstacleDistance < nearestObstacle) {
+            nearestObstacle = obstacleDistance;
+          }
+        }
+        if (nearestObstacle < nearestDistance - 0.04) {
+          fail("fps_hit_blocked_by_map");
           return true;
         }
         const hitY = origin[1] + direction[1] * nearestDistance;
