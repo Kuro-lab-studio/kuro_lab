@@ -1228,6 +1228,63 @@ test("the first purchase of newly issued shares credits the company once", async
   });
 });
 
+test("primary stock purchases cannot use stock or FX holdings as cash", async () => {
+  await withAuthFetch(async () => {
+    const issuedState = {
+      ...STATE,
+      cos: [{ ...STATE.cos[0], sh: 2000000 }],
+      corp: {
+        KRTC: {
+          cash: 500, treasury: 0, auth: 1000000,
+          primaryAvailableShares: 10, secondaryAvailableShares: 0,
+          primaryIssuePrice: 120.5, log: []
+        }
+      }
+    };
+    const account = {
+      user_id: USER_ID, cash: 100,
+      holdings_json: JSON.stringify({ KRTC: { q: 1000000, a: 100 } }),
+      wallets_json: JSON.stringify({ USD: { q: 1000000, c: 1000000 } }),
+      orders_json: "[]", history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ state: issuedState, account, accounts: [account] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "primary_stock_trade", symbol: "KRTC", issueLotId: "legacy-KRTC", quantity: 1
+    }), { KURO_BACKEND_DB: db });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /利用可能な現金が不足/);
+    assert.equal(account.cash, 100);
+  });
+});
+
+test("primary stock purchases cannot spend cash reserved by existing buy orders", async () => {
+  await withAuthFetch(async () => {
+    const issuedState = {
+      ...STATE,
+      corp: {
+        KRTC: {
+          cash: 500, treasury: 0, auth: 1000,
+          primaryAvailableShares: 10, secondaryAvailableShares: 0,
+          primaryIssuePrice: 120.5, log: []
+        }
+      }
+    };
+    const account = {
+      user_id: USER_ID, cash: 500, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([{ id: "reserved-bid", side: "buy", sym: "KRTC", q: 1, lp: 400, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ state: issuedState, account, accounts: [account] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "primary_stock_trade", symbol: "KRTC", issueLotId: "legacy-KRTC", quantity: 1
+    }), { KURO_BACKEND_DB: db });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /利用可能な現金が不足/);
+  });
+});
+
 test("immediate market buys fill corporate treasury-sale orders without personal seller holdings", async () => {
   await withAuthFetch(async () => {
     const now = new Date().toISOString();
@@ -1606,6 +1663,27 @@ test("KCO FX buy and sell normalize legacy wallet strings and persist balances a
     assert.ok(Math.abs(sold.account.fxh[0].pl - (proceeds - allocatedCost)) < 1e-8);
     assert.equal(sold.account.fxh[0].side, "sell");
     assert.equal(sold.account.fxh[1].side, "buy");
+  });
+});
+
+test("FX purchases use only unreserved KCO cash, not other holdings", async () => {
+  await withAuthFetch(async () => {
+    const state = { ...STATE, fx: [{ k: "KCO/USD", v: 1, o: 1 }] };
+    const account = {
+      user_id: USER_ID, cash: 100,
+      holdings_json: JSON.stringify({ KRTC: { q: 1000000, a: 100 } }),
+      wallets_json: JSON.stringify({ USD: { q: 1000000, c: 1000000 } }),
+      orders_json: JSON.stringify([{ id: "reserved-bid", side: "buy", sym: "KRTC", q: 1, lp: 80, createdAtMs: 1 }]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ state, account, accounts: [account] });
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
+      action: "fx_trade", side: "buy", currency: "USD", quantity: 30
+    }), { KURO_BACKEND_DB: db });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /利用可能な現金が不足/);
+    assert.equal(account.cash, 100);
   });
 });
 
