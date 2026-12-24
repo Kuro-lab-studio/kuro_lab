@@ -123,7 +123,7 @@ test("idle alarm clears only the room's own storage and resets its cache", async
   assert.equal(fixture.deleteAllCalls, 1);
   assert.equal(fixture.values.size, 0);
   assert.equal(fixture.room.loaded, false);
-  assert.deepEqual(fixture.room.data, { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [] });
+  assert.deepEqual(fixture.room.data, { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null, fpsDeadline: null });
 });
 
 test("an alarm never clears storage while any socket is connected", async () => {
@@ -1457,10 +1457,10 @@ test("Block FPS room messages are disabled for other games", async () => {
 
 test("Block FPS refuses hits outside the player's current aim direction", async () => {
   const fixture = await createFpsMatch();
-  await fixture.room.onMessage(fixture.guestSocket, fixture.guest, JSON.stringify({
+  await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
     messageType: "fps-state",
-    data: { x: 10, y: 0, z: 0, yaw: 0, pitch: 0 },
+    data: { x: 0, y: 0, z: 0, yaw: Math.PI / 2, pitch: 0 },
   }));
   await fixture.room.onMessage(fixture.hostSocket, fixture.host, JSON.stringify({
     type: "message",
