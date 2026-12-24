@@ -357,6 +357,7 @@ async function syncServerMarketState(repaint=true){
  marketServerSyncing=true;
  const syncSequence=++marketAccountSyncSequence;
  const accountMutationSequence=marketAccountMutationSequence;
+ const accountRefreshSequence=marketAccountRefreshSequence;
  let publicSnapshotReady=false,fallbackStateStarted=false,accountResult=null;
  try{
   // Public quotes and the private account are independent requests. Start both
@@ -375,7 +376,7 @@ async function syncServerMarketState(repaint=true){
    return{received:true,ok:response.ok,data:payload};
   }).then(result=>{
    accountResult=result;
-   if(syncSequence===marketAccountSyncSequence&&accountMutationSequence===marketAccountMutationSequence&&!fallbackStateStarted&&result.received){
+   if(syncSequence===marketAccountSyncSequence&&accountMutationSequence===marketAccountMutationSequence&&accountRefreshSequence===marketAccountRefreshSequence&&!fallbackStateStarted&&result.received){
     applyMarketAccount(result.ok?result.data?.account||null:null);
     refreshMarketAccountPreview(repaint);
    }
@@ -430,7 +431,7 @@ async function syncServerMarketState(repaint=true){
   S.shareInventory=data.shareInventory&&typeof data.shareInventory==="object"?data.shareInventory:{};
   S.orderBook=data.orderBook&&typeof data.orderBook==="object"?data.orderBook:{};
   if(nextConfigVersion!==null)marketConfigVersion=nextConfigVersion;
-  if(accountMutationSequence===marketAccountMutationSequence){
+  if(accountMutationSequence===marketAccountMutationSequence&&accountRefreshSequence===marketAccountRefreshSequence){
    if(!publicSnapshotReady)applyMarketAccount(data.account||null);
    else if(accountResult?.received)applyMarketAccount(accountResult.ok?accountResult.data?.account||null:null);
   }
