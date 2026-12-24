@@ -71,18 +71,18 @@ test("Turso usage is checked in the official dashboard without Worker polling", 
   const snapshotWriter = read("kuro-market-turso.js");
   const migration = read("market-turso-migration.js");
   const admin = read("admin/index.html");
-  assert.match(worker, /return handler\\(env\\)/);
+  assert.match(worker, /return handler\(env\)/);
   assert.doesNotMatch(worker, /createKuroMarketTursoUsageEnv|queueKuroMarketTursoUsage/);
-  assert.doesNotMatch(worker, /\\/api\\/kuro-market\\/turso-usage|handleKuroMarketTursoUsageAdmin/);
+  assert.doesNotMatch(worker, /\/api\/kuro-market\/turso-usage|handleKuroMarketTursoUsageAdmin/);
   assert.doesNotMatch(runner, /persistTursoUsage|createKuroMarketTursoUsageEnv/);
-  assert.match(runner, /handleKuroMarketScheduledBots\\(this\\.env/);
+  assert.match(runner, /handleKuroMarketScheduledBots\(this\.env/);
   assert.doesNotMatch(realtime, /createKuroMarketTursoUsageEnv|snapshotKuroMarketTursoUsageScope/);
-  assert.match(realtime, /getKuroMarketDb\\(this\\.env\\)/);
+  assert.match(realtime, /getKuroMarketDb\(this\.env\)/);
   assert.doesNotMatch(db, /recordKuroMarketTursoUsage/);
   assert.doesNotMatch(snapshotWriter, /recordKuroMarketTursoUsage/);
   assert.doesNotMatch(migration, /recordKuroMarketTursoUsage/);
-  assert.match(admin, /href="https:\\/\\/turso\\.tech\\/app"/);
-  assert.doesNotMatch(admin, /loadMarketTursoUsage|\\/api\\/kuro-market\\/turso-usage/);
+  assert.match(admin, /href="https:\/\/turso\.tech\/app"/);
+  assert.doesNotMatch(admin, /loadMarketTursoUsage|\/api\/kuro-market\/turso-usage/);
 });
 
 test("Turso mode bypasses migration status reads and memoizes fallback status checks", () => {
