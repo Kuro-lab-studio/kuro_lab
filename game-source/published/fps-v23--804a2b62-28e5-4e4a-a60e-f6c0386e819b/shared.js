@@ -1396,7 +1396,53 @@ window.KURO_GAMES_PLATFORM="pc";
   var MODE = 'survival', RUN = null, killSrc = '', drone = null, strikes = [], medalT = 0;
   var PROF = { v10: 0, xp: 0, ach: {}, kills: 0, heads: 0, perk: 'none', skin: 'std', mode: 'survival', bests: {} };
   try { var pj = JSON.parse(localStorage.getItem('blockfps-prof') || '{}'); for (var pk in PROF) if (pj && typeof pj[pk] === typeof PROF[pk] && pj[pk] !== null) PROF[pk] = pj[pk]; } catch (e) {}
-  function saveProf() { try { localStorage.setItem('blockfps-prof', JSON.stringify(PROF)); } catch (e) {} }
+  var cloudProfileReady = false, cloudProfileTimer = null, cloudProfileBusy = false;
+  function cloudProfileSnapshot() {
+    return { version: 1, xp: PROF.xp, kills: PROF.kills, heads: PROF.heads,
+      ach: PROF.ach, bests: PROF.bests, skin: PROF.skin, mode: PROF.mode, perk: PROF.perk };
+  }
+  function queueCloudProfileSave() {
+    if (!cloudProfileReady || !window.KuroGames || !window.KuroGames.save) return;
+    if (cloudProfileTimer) clearTimeout(cloudProfileTimer);
+    cloudProfileTimer = setTimeout(function () {
+      cloudProfileTimer = null;
+      if (cloudProfileBusy) return;
+      cloudProfileBusy = true;
+      window.KuroGames.save.set('blockfps-profile-v1', cloudProfileSnapshot())
+        .catch(function (error) { console.warn('ブロックFPSのクラウド保存に失敗しました:', error && error.message || error); })
+        .finally(function () { cloudProfileBusy = false; });
+    }, 1200);
+  }
+  async function loadCloudProfile() {
+    if (!window.KuroGames || !window.KuroGames.save || cloudProfileReady) return;
+    try {
+      var saved = await window.KuroGames.save.get('blockfps-profile-v1');
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        PROF.xp = Math.max(PROF.xp, Number(saved.xp) || 0);
+        PROF.kills = Math.max(PROF.kills, Number(saved.kills) || 0);
+        PROF.heads = Math.max(PROF.heads, Number(saved.heads) || 0);
+        PROF.ach = Object.assign({}, saved.ach && typeof saved.ach === 'object' ? saved.ach : {}, PROF.ach);
+        var cloudBests = saved.bests && typeof saved.bests === 'object' ? saved.bests : {};
+        Object.keys(cloudBests).forEach(function (key) {
+          PROF.bests[key] = Math.max(Number(PROF.bests[key]) || 0, Number(cloudBests[key]) || 0);
+        });
+        var unlocked = SKINS.filter(function (item) { return item[0] === saved.skin && item[2] <= levelInfo(PROF.xp).lv; })[0];
+        if (unlocked) PROF.skin = unlocked[0];
+        if (['drop', 'survival', 'time', 'rush'].indexOf(saved.mode) >= 0) PROF.mode = saved.mode;
+        if (PERKS.some(function (item) { return item[0] === saved.perk && item[2] <= levelInfo(PROF.xp).lv; })) PROF.perk = saved.perk;
+      }
+      cloudProfileReady = true;
+      saveProf();
+      drawMenu();
+      applySkin();
+    } catch (error) {
+      console.warn('ブロックFPSのクラウドプロフィールを読み込めませんでした:', error && error.message || error);
+    }
+  }
+  function saveProf() {
+    try { localStorage.setItem('blockfps-prof', JSON.stringify(PROF)); } catch (e) {}
+    queueCloudProfileSave();
+  }
   if (!PROF.v10) { PROF.v10 = 1; PROF.mode = 'drop'; }
   function levelInfo(xp) { var lv = 1, need = 300; while (xp >= need && lv < 50) { xp -= need; lv++; need += 150; } return { lv: lv, cur: xp, need: need }; }
   function titleOf(lv) { return lv >= 20 ? '伝説の傭兵' : lv >= 12 ? '隊長' : lv >= 7 ? '熟練兵' : lv >= 3 ? '兵士' : '新兵'; }
@@ -1553,7 +1599,7 @@ window.KURO_GAMES_PLATFORM="pc";
     MODE = solo() ? $('mode').value : 'survival';
     RUN = { credits: 0, gauge: 0, armor: 0, missions: [], done: 0, bonusXp: 0, multi: 0, lastKill: -9, strikeKills: 0, left: 180, timeUp: false, ended: false };
     if (!solo()) { drawMissions(); return; }
-    var lv = levelInfo(PROF.xp).lv, perk = null;   // 初期装備は廃止(アイテムは現地調達)
+    var lv = levelInfo(PROF.xp).lv, perk = PERKS.filter(function (item) { return item[0] === PROF.perk && item[2] <= lv; })[0] || PERKS[0];
     if (perk) {
       if (perk[0] === 'nade') P.nades += 2;
       else if (perk[0] === 'armor') RUN.armor = 50;
@@ -1588,8 +1634,8 @@ window.KURO_GAMES_PLATFORM="pc";
     var li = levelInfo(PROF.xp);
     $('lvText').textContent = 'Lv.' + li.lv + ' ' + titleOf(li.lv) + '  (次まで ' + (li.need - li.cur) + ' XP)';
     $('xpFill').style.width = (li.cur / li.need * 100) + '%';
-    [['skin', SKINS]].forEach(function (pair) {
-      var sel = $(pair[0]); sel.textContent = '';
+    [['skin', SKINS], ['perk', PERKS]].forEach(function (pair) {
+      var sel = $(pair[0]); if (!sel) return; sel.textContent = '';
       pair[1].forEach(function (x) {
         var o = el2('option', '', x[2] > li.lv ? '🔒 Lv.' + x[2] + ' ' + x[1] : x[1]); o.value = x[0]; o.disabled = x[2] > li.lv; sel.appendChild(o);
       });
@@ -2646,6 +2692,9 @@ window.KURO_GAMES_PLATFORM="pc";
       var list = [];
       for (var i = 0; i < enemies.length; i++) for (var j = 0; j < enemies[i].ch.meshes.length; j++) list.push(enemies[i].ch.meshes[j]);
       netMeshes(list);
+      var remoteDamage = Object.create(null);
+      var onlineShotId = window.crypto && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID() : ('shot-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9));
       for (var p = 0; p < w.pellets; p++) {
         tmpD.set((Math.random() * 2 - 1) * spread, (Math.random() * 2 - 1) * spread, -1).normalize().applyQuaternion(camera.quaternion);
         raycaster.set(origin, tmpD);
@@ -2659,13 +2708,19 @@ window.KURO_GAMES_PLATFORM="pc";
           // 遠距離では威力が落ちる(スナイパー以外)
           var fall = w.scope ? 1 : clamp(1 - (h.distance - (w.id === 'shotgun' ? 10 : 28)) / 50, w.id === 'shotgun' ? 0.35 : 0.65, 1);
           var dmg = w.dmg * fall * M.dmg * (isHead ? w.head * M.head : 1);
-          if (h.object.userData.remote) { netHit(h.object.userData.remote, dmg); sfxHit(); el.hitm.className = 'on'; hitT = 0.14; }
-          else { killSrc = w.id; damageEnemy(h.object.userData.enemy, dmg, isHead, h.point.clone()); }
+          if (h.object.userData.remote) {
+            var remoteId = String(h.object.userData.remote);
+            remoteDamage[remoteId] = (remoteDamage[remoteId] || 0) + dmg;
+            sfxHit(); el.hitm.className = 'on'; hitT = 0.14;
+          } else { killSrc = w.id; damageEnemy(h.object.userData.enemy, dmg, isHead, h.point.clone()); }
         } else if (tWall < 200) {
           impact(end);
         }
         addTracer(start, end, 0xffe27a); netShot(start, end);
       }
+      Object.keys(remoteDamage).forEach(function (remoteId) {
+        netHit(remoteId, remoteDamage[remoteId], P.w, onlineShotId);
+      });
       if (landed) ST.hits++;
       if (!thirdPerson && w.id !== 'shotgun') ejectCasing();
     }
@@ -2909,7 +2964,8 @@ window.KURO_GAMES_PLATFORM="pc";
   var NET = {
     on: false, ws: null, id: null, name: '', room: null, remotes: {},
     sendT: 0, lastBy: null, cdEnd: 0, connection: null, stats: Object.create(null),
-    playersOff: null, messageOff: null, closedOff: null, rooms: []
+    playersOff: null, messageOff: null, closedOff: null, rooms: [], match: null,
+    matchEndPending: false, lastHudSecond: -1
   };
   var FPS_GAME_ID = '804a2b62-28e5-4e4a-a60e-f6c0386e819b';
   var MENU_TEXT = $('ovText').textContent, SCRS = ['scrMain', 'scrRoom'];
@@ -2986,16 +3042,17 @@ window.KURO_GAMES_PLATFORM="pc";
     } else if (o.t === 'hit') {
       netSafeSend('fps-hit', {
         targetId: String(o.id || ''),
-        damage: Math.max(1, Math.min(100, Math.round(Number(o.d) || 1))),
-        sourceX: P.x, sourceZ: P.z
+        damage: Math.max(1, Math.round(Number(o.d) || 1)),
+        weapon: Math.max(0, Math.min(3, Math.floor(Number(o.weapon) || 0))),
+        shotId: String(o.shotId || '')
       });
+    } else if (o.t === 'respawn') {
+      netSafeSend('fps-respawn', {});
     } else if (o.t === 'shot') {
       netSafeSend('fps-shot', {
         a: [Number(o.a[0]), Number(o.a[1]), Number(o.a[2])],
         b: [Number(o.b[0]), Number(o.b[1]), Number(o.b[2])]
       });
-    } else if (o.t === 'died') {
-      netSafeSend('fps-died', { killerId: o.by ? String(o.by) : null });
     }
   }
   function el2(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -3050,9 +3107,27 @@ window.KURO_GAMES_PLATFORM="pc";
     });
     updateNetHud();
   }
-  function netStart() {
-    if (NET.on) return;
+  function netApplyScoreboard(players) {
+    if (!Array.isArray(players)) return;
+    players.forEach(function (row) {
+      var id = String(row && row.id || '');
+      if (!id) return;
+      NET.stats[id] = { k: Math.max(0, Number(row.k) || 0), d: Math.max(0, Number(row.d) || 0) };
+    });
+    netUpdateKda();
+  }
+  function netStart(matchState) {
+    if (matchState && typeof matchState === 'object') NET.match = matchState;
+    if (NET.on) {
+      if (NET.match && NET.match.fpsStats) netApplyScoreboard(NET.match.fpsStats);
+      updateNetHud();
+      return;
+    }
     NET.on = true;
+    NET.matchEndPending = false;
+    NET.stats = Object.create(null);
+    if (NET.room) NET.room.players.forEach(function (p) { NET.stats[p.id] = { k: 0, d: 0 }; });
+    if (NET.match && NET.match.fpsStats) netApplyScoreboard(NET.match.fpsStats);
     $('lobby').hidden = true;
     document.body.classList.add('online');
     netClear();
@@ -3062,12 +3137,64 @@ window.KURO_GAMES_PLATFORM="pc";
     netSpawn();
     updateNetHud();
   }
+  function netFinishMatch(matchState) {
+    if (matchState && typeof matchState === 'object') NET.match = matchState;
+    if (NET.match && NET.match.fpsStats) netApplyScoreboard(NET.match.fpsStats);
+    NET.on = false;
+    NET.matchEndPending = true;
+    document.body.classList.remove('online');
+    state = 'over';
+    mouse.down = false; mouse.right = false;
+    hud.hidden = true; $('touch').hidden = true; $('netHud').hidden = true;
+    unlockPointer();
+    var rows = NET.room ? NET.room.players.slice().sort(function (a, b) { return b.k - a.k || a.d - b.d; }) : [];
+    var top = rows.length ? rows[0] : null;
+    var tied = rows.filter(function (p) { return top && p.k === top.k; });
+    var result = top ? (tied.length > 1 ? '引き分け: ' + tied.map(function (p) { return p.name; }).join(' / ') : '勝者: ' + top.name) : '試合が終了しました。';
+    var detail = rows.map(function (p, i) { return (i + 1) + '位 ' + p.name + '  K ' + p.k + ' / D ' + p.d; }).join('　　');
+    showOverlay('over', '対戦終了', result, detail, 'ロビーへ戻る');
+    $('go').textContent = 'ロビーへ戻る';
+    $('returnTitle').hidden = true;
+    $('goNet').hidden = true;
+  }
+  async function netTryFinishMatch() {
+    if (!NET.on || !NET.match || NET.match.phase !== 'playing' || !NET.connection ||
+        !NET.room || NET.room.host !== NET.id || NET.matchEndPending) return;
+    var rules = NET.match.rules || { mode: 'free', limit: 0 };
+    var rows = NET.room.players.slice().sort(function (a, b) { return b.k - a.k || a.d - b.d; });
+    var finished = false;
+    if (rules.mode === 'frag' && rows.some(function (p) { return p.k >= Number(rules.limit || 20); })) finished = true;
+    if (rules.mode === 'time' && Date.now() >= Number(NET.match.startedAt || Date.now()) + Number(rules.limit || 300) * 1000) finished = true;
+    if (!finished) return;
+    NET.matchEndPending = true;
+    try {
+      var snapshot = await NET.connection.getDurableState();
+      var current = snapshot && snapshot.state || NET.match;
+      if (!current || current.phase !== 'playing') return;
+      var winner = rows[0] || null;
+      var next = Object.assign({}, current, {
+        phase: 'finished',
+        finishedAt: Date.now(),
+        finishReason: rules.mode,
+        winnerId: winner && winner.id || null,
+        winnerName: winner && winner.name || null,
+        fpsStats: rows.map(function (p) { return { id: p.id, name: p.name, k: p.k, d: p.d }; })
+      });
+      var result = await NET.connection.updateHostState(next, snapshot && snapshot.updatedAt || null);
+      if (result && result.conflict) NET.matchEndPending = false;
+      else if (result && result.forbidden) throw new Error('試合を終了できるのはホストだけです。');
+    } catch (error) {
+      NET.matchEndPending = false;
+      console.warn('KURO FPS match finish failed:', error && error.message || error);
+    }
+  }
   function netHandleMessage(message) {
     if (!message || !NET.connection) return;
     var data = message.data || {}, from = String(message.from || '');
     if (message.type === 'room-state-updated') {
       var nextState = data && data.state;
-      if (nextState && nextState.phase === 'playing') netStart();
+      if (nextState && nextState.phase === 'playing') netStart(nextState);
+      else if (nextState && nextState.phase === 'finished') netFinishMatch(nextState);
       return;
     }
     if (message.type === 'fps-state') {
@@ -3090,8 +3217,12 @@ window.KURO_GAMES_PLATFORM="pc";
     if (message.type === 'fps-hit') {
       if (String(data.targetId || '') === NET.id && from && from !== NET.id) {
         NET.lastBy = from;
-        damagePlayer(Math.max(1, Math.min(100, Number(data.damage) || 1)), Number(data.sourceX), Number(data.sourceZ), 'player');
+        damagePlayer(Math.max(1, Math.min(420, Number(data.damage) || 1)), Number(data.sourceX), Number(data.sourceZ), 'player');
       }
+      return;
+    }
+    if (message.type === 'fps-scoreboard') {
+      if (NET.match && data.matchId && data.matchId === NET.match.matchId) netApplyScoreboard(data.players);
       return;
     }
     if (message.type === 'fps-died') {
@@ -3101,11 +3232,14 @@ window.KURO_GAMES_PLATFORM="pc";
       if (killerId) netStat(killerId).k++;
       if (killerId === NET.id) showBanner('撃破!');
       netUpdateKda();
+      return;
     }
   }
   function netAttachRoom(connection) {
     if (!connection || typeof connection.getPlayers !== 'function') throw new Error('対戦ルームを初期化できませんでした。');
     NET.connection = connection;
+    NET.match = null;
+    NET.matchEndPending = false;
     NET.room = null;
     netRefreshRoom(connection.getPlayers());
     NET.playersOff = connection.onPlayersChange(function (players) { netRefreshRoom(players); });
@@ -3134,7 +3268,8 @@ window.KURO_GAMES_PLATFORM="pc";
     if (connection.getDurableState) {
       connection.getDurableState().then(function (snapshot) {
         if (NET.connection !== connection) return;
-        if (snapshot && snapshot.state && snapshot.state.phase === 'playing') netStart();
+        if (snapshot && snapshot.state && snapshot.state.phase === 'playing') netStart(snapshot.state);
+        else if (snapshot && snapshot.state && snapshot.state.phase === 'finished') netFinishMatch(snapshot.state);
       }).catch(function (error) { console.warn('KURO FPS room snapshot unavailable:', error); });
     }
   }
@@ -3193,6 +3328,7 @@ window.KURO_GAMES_PLATFORM="pc";
     });
     $('rmStart').hidden = r.host !== NET.id;
     $('rmStart').disabled = r.players.length < 2;
+    if ($('fpsRuleField')) $('fpsRuleField').hidden = r.host !== NET.id;
     $('rmStart').textContent = 'ゲーム開始';
     netUpdateStatus();
   }
@@ -3202,6 +3338,14 @@ window.KURO_GAMES_PLATFORM="pc";
     $('nhRoom').textContent = 'ROOM ' + r.code + '  ' + r.players.length + '/' + r.max;
     var me = null; r.players.forEach(function (p) { if (p.id === NET.id) me = p; });
     $('nhKd').textContent = me ? 'K ' + me.k + '  D ' + me.d : '';
+    var rules = NET.match && NET.match.rules || { mode: 'free', limit: 0 };
+    var timeText = 'フリー対戦';
+    if (rules.mode === 'frag') timeText = '目標 ' + Number(rules.limit || 20) + ' キル';
+    else if (rules.mode === 'time') {
+      var left = Math.max(0, Math.ceil((Number(NET.match.startedAt || Date.now()) + Number(rules.limit || 300) * 1000 - Date.now()) / 1000));
+      timeText = '残り ' + Math.floor(left / 60) + ':' + ('0' + (left % 60)).slice(-2);
+    }
+    if ($('nhTime')) $('nhTime').textContent = timeText;
     var rows = r.players.slice().sort(function (a, b) { return b.k - a.k || a.d - b.d; }), box = $('sbBody'); box.textContent = '';
     rows.forEach(function (p) {
       var row = el2('div', 'rm');
@@ -3314,16 +3458,21 @@ window.KURO_GAMES_PLATFORM="pc";
       var snapshot = await NET.connection.getDurableState();
       var current = snapshot && snapshot.state || null;
       if (current && current.phase === 'playing') { netStart(); return; }
+      var selectedRule = $('fpsRule') ? $('fpsRule').value : 'free';
+      var rules = selectedRule === 'frag' ? { mode: 'frag', limit: 20 }
+        : selectedRule === 'time' ? { mode: 'time', limit: 300 }
+        : { mode: 'free', limit: 0 };
       var next = {
         phase: 'playing',
         matchId: window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('fps-' + Date.now()),
         startedAt: Date.now(),
+        rules: rules,
         players: NET.room.players.map(function (p) { return { id: p.id, name: p.name }; })
       };
       var result = await NET.connection.updateHostState(next, snapshot && snapshot.updatedAt || null);
       if (result && result.forbidden) throw new Error('ゲームを開始できるのはホストだけです。');
       if (result && result.conflict) throw new Error('対戦状態が更新されました。もう一度開始してください。');
-      netStart();
+      netStart(next);
     } catch (error) {
       setMsg('rmStatus', error && error.message || 'ゲームを開始できませんでした。');
     }
@@ -3337,17 +3486,20 @@ window.KURO_GAMES_PLATFORM="pc";
   function netRespawn() {
     netStat(NET.id).d++;
     netUpdateKda();
-    netSend({ t: 'died', by: NET.lastBy });
     netSpawn();
+    netSend({ t: 'respawn' });
     showBanner('やられた! リスポーン');
   }
   function netMeshes(list) { Object.keys(NET.remotes).forEach(function (id) { var ms = NET.remotes[id].ch.meshes; for (var i = 0; i < ms.length; i++) list.push(ms[i]); }); }
-  function netHit(id, dmg) { netSend({ t: 'hit', id: id, d: Math.round(dmg) }); }
+  function netHit(id, dmg, weapon, shotId) {
+    netSend({ t: 'hit', id: id, d: Math.round(dmg), weapon: weapon, shotId: shotId });
+  }
   function netShot(a, b) { if (NET.on) netSend({ t: 'shot', a: [a.x, a.y, a.z], b: [b.x, b.y, b.z] }); }
   function netTick(dt) {
     if (!NET.on) return;
     NET.sendT += dt;
     if (NET.sendT > 0.066) { NET.sendT = 0; netSend({ t: 'st' }); }
+    netTryFinishMatch();
     var k = Math.min(1, dt * 12);
     Object.keys(NET.remotes).forEach(function (id) {
       var r = NET.remotes[id]; if (r.tx === undefined) return;
@@ -3529,7 +3681,19 @@ window.KURO_GAMES_PLATFORM="pc";
   function resumeGame() {
     state = 'playing'; overlay.hidden = true; steerArmed = false; lockPointer(); last = performance.now();
   }
+  function submitSoloRanking() {
+    try {
+      var cfg = window.KuroGames && window.KuroGames.config;
+      if (!cfg || !cfg.features || cfg.features.ranking !== true ||
+          !window.KuroGames.ranking || NET.on) return;
+      window.KuroGames.ranking.submit(Math.max(0, Math.round(score)), {
+        mode: 'blockfps-' + MODE,
+        metadata: { kills: ST.kills, heads: ST.heads, waves: G.wave, accuracy: ST.shots ? Math.round(ST.hits / ST.shots * 100) : 0 }
+      }).catch(function (error) { console.warn('ブロックFPSのランキング送信に失敗しました:', error && error.message || error); });
+    } catch (_) {}
+  }
   function gameOver() {
+    if (NET.on) return netFinishMatch(NET.match);
     state = 'over'; mouse.down = false; mouse.right = false; hud.hidden = true;
     flashLight.intensity = 0;
     var modeBest = MODE === 'survival' ? best : (PROF.bests[MODE] || 0);
@@ -3537,6 +3701,7 @@ window.KURO_GAMES_PLATFORM="pc";
     if (record) modeBest = score;
     if (MODE === 'survival' && score > best) { best = score; try { localStorage.setItem('blockfps-best', String(best)); } catch (e) {} }
     var xpText = endRun();
+    submitSoloRanking();
     unlockPointer();
     showOverlay('over', RUN.timeUp ? 'タイムアップ' : 'ゲームオーバー', 'ウェーブ ' + Math.max(1, G.wave) + ' までたどり着いた。もう一回いける?', (record ? '★新記録! ' : '') + 'スコア ' + score + '  ハイスコア ' + modeBest, 'もういちど');
     var acc = ST.shots ? Math.round(ST.hits / ST.shots * 100) : 0, sec = Math.floor(ST.t);
@@ -3549,7 +3714,7 @@ window.KURO_GAMES_PLATFORM="pc";
   $('lockGate').addEventListener('click', function () { lockPointer(); });
   document.addEventListener('pointerlockerror', function () { $('lockGateText').textContent = 'マウスを固定できません。ブラウザでこのファイルを直接開いてください(クリックで再試行)'; });
   document.addEventListener('pointerlockchange', function () { if (document.pointerLockElement === canvas) $('lockGateText').textContent = GATE_TXT; });
-  ['mode', 'skin'].forEach(function (id) { $(id).addEventListener('change', function () { PROF[id] = this.value; saveProf(); if (id === 'skin') applySkin(); if (id === 'mode') updateModeDescription(); }); });
+  ['mode', 'skin', 'perk'].forEach(function (id) { if (!$(id)) return; $(id).addEventListener('change', function () { PROF[id] = this.value; saveProf(); if (id === 'skin') applySkin(); if (id === 'mode') updateModeDescription(); }); });
   drawMenu(); applySkin();
   $('diff').addEventListener('change', function () { try { localStorage.setItem('blockfps-diff', this.value); } catch (e) {} });
   $('go').addEventListener('click', async function () {
@@ -3557,6 +3722,7 @@ window.KURO_GAMES_PLATFORM="pc";
     this.disabled = true;
     try {
       if (ovMode === 'paused') resumeGame();
+      else if (NET.room && !NET.on && ovMode === 'over') showLobby('scrRoom');
       else { await netLeaveRoom(); startGame(); }
     } finally { this.disabled = false; }
   });
