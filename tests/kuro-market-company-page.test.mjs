@@ -468,6 +468,7 @@ test("company share issue form calls the atomic market API", () => {
   assert.match(source, /authorizedShareLimit\(c,k\)/);
   assert.match(html, /function authorizedShareLimit\(company,corp\)/);
   assert.match(html, /k\.auth=authorizedShareLimit\(c,k\)/);
+  assert.match(html, /function defaultCompanyIssuePrice\(company,corp\)/);
   assert.match(source, /発行時の会社入金：0 KCO/);
   assert.match(source, /初めて購入した時点で/);
   assert.match(source, /会社への入金は購入成立時に反映/);
@@ -484,6 +485,18 @@ test("legacy company share limits fall back to the company-creation authorizatio
   assert.equal(sandbox.authorizedShareLimit({ sh: 300000 }, {}), 1200000);
   assert.equal(sandbox.authorizedShareLimit({ sh: 1000 }, { auth: 5000 }), 5000);
   assert.equal(sandbox.authorizedShareLimit({ sh: 1000 }, { auth: 500 }), 1000000);
+});
+
+test("new share issue confirmation can use the prior offer price when the stock has no market quote", () => {
+  const start = html.indexOf("function defaultCompanyIssuePrice(");
+  const end = html.indexOf("function ens(", start + 1);
+  assert.ok(start >= 0 && end > start);
+  const source = html.slice(start, end);
+  const sandbox = {};
+  vm.runInNewContext(source + "; this.defaultCompanyIssuePrice=defaultCompanyIssuePrice;", sandbox);
+  assert.equal(sandbox.defaultCompanyIssuePrice({ p: 150 }, { primaryIssuePrice: 100 }), 150);
+  assert.equal(sandbox.defaultCompanyIssuePrice({ p: null }, { primaryIssuePrice: 100 }), 100);
+  assert.ok(Number.isNaN(sandbox.defaultCompanyIssuePrice({ p: null }, {})));
 });
 
 test("company console exposes an API-backed cancellation form for unsold new shares", () => {
