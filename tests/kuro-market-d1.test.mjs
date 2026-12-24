@@ -2123,6 +2123,32 @@ test("explicit market matching removes cash-unbacked buy orders even when no opp
     "removing an unbacked order advances the public book revision");
 });
 
+test("public snapshot generation is read-only and leaves matching to the mutation path", async () => {
+  const now = new Date().toISOString();
+  const buyer = {
+    user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "snapshot-read-bid", side: "buy", sym: "KRTC", q: 2, lp: 130, createdAtMs: 10 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+  const seller = {
+    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cash: 1000,
+    holdings_json: JSON.stringify({ KRTC: { q: 2, a: 120 } }), wallets_json: "{}",
+    orders_json: JSON.stringify([{ id: "snapshot-read-ask", side: "sell", sym: "KRTC", q: 2, lp: 125, createdAtMs: 20 }]),
+    history_json: "[]", fx_history_json: "[]", version: 1, created_at: now, updated_at: now
+  };
+  const db = fakeDb({ account: buyer, accounts: [seller] });
+  const snapshot = await buildKuroMarketPublicSnapshot(db);
+  assert.equal(snapshot.state.cos[0].p, STATE.cos[0].p);
+  assert.equal(snapshot.state.cos[0].vol, STATE.cos[0].vol);
+  assert.deepEqual(JSON.parse(buyer.orders_json).map(order => order.id), ["snapshot-read-bid"]);
+  assert.deepEqual(JSON.parse(seller.orders_json).map(order => order.id), ["snapshot-read-ask"]);
+  assert.deepEqual(JSON.parse(buyer.history_json), []);
+  assert.deepEqual(JSON.parse(seller.history_json), []);
+  assert.deepEqual(snapshot.orderBook.KRTC.bids, [{ price: 130, quantity: 2, orderCount: 1 }]);
+  assert.deepEqual(snapshot.orderBook.KRTC.asks, [{ price: 125, quantity: 2, orderCount: 1 }]);
+  assert.equal(db.calls.some(call => String(call.sql || "").includes("UPDATE market_shared_state SET state_json=?,version=version+1")), false);
+});
+
 test("canceling a limit order advances the public book revision and returns the empty book", async () => {
   const account = {
     user_id: USER_ID, cash: 1000,
