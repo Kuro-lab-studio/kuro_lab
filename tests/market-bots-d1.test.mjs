@@ -806,6 +806,11 @@ test("hybrid AI autopilot respects per-setting manual locks and records changes"
   assert.equal(hybrid.makerSpreadBps, 120);
   assert.equal(hybrid.traderOrderSizePercent, 150);
   assert.deepEqual(hybrid.changes.map(item => item.key).sort(), ["makerSpreadBps", "strategyLevel", "strategyMode", "traderOrderSizePercent"].sort());
+  const levelLocked = mergeMarketBotAutopilotPlan(
+    settings, normalizeMarketBotAutopilotPlan({ strategyMode: "active" }), "hybrid", ["strategyLevel"]
+  );
+  assert.equal(levelLocked.strategyMode, "active");
+  assert.equal(levelLocked.strategyLevel, 50, "a manual level lock survives an AI strategy switch");
   const automatic = mergeMarketBotAutopilotPlan(settings, plan, "auto", ["activityPercent"]);
   assert.equal(automatic.activityPercent, 800, "full auto mode ignores per-setting locks");
 });
