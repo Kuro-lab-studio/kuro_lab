@@ -68,6 +68,8 @@ test("Turso usage measurement covers market HTTP APIs, scheduled jobs, BOT round
   const usageAdmin = read("kuro-market-turso-usage-admin.js");
   const runner = read("market-bot-runner.js");
   const usageModule = read("kuro-market-turso-usage.js");
+  const snapshotWriter = read("kuro-market-turso.js");
+  const migration = read("market-turso-migration.js");
   assert.match(worker, /withKuroMarketTursoUsage\(request, env, ctx/);
   assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market AI companies"/);
   assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market payroll"/);
@@ -80,9 +82,16 @@ test("Turso usage measurement covers market HTTP APIs, scheduled jobs, BOT round
   assert.match(usageModule, /rowsWritten/);
   assert.match(usageModule, /USAGE_RETENTION_DAYS = 35/);
   assert.match(usageModule, /data\.hours/);
+  assert.match(snapshotWriter, /runTursoPipeline\(env, url, token, requests\)/);
+  assert.match(snapshotWriter, /recordKuroMarketTursoUsage\(env, requests, payload\.results\)/);
+  assert.match(migration, /recordKuroMarketTursoUsage\(env, requests, payload\.results\)/);
   assert.match(usageAdmin, /verifyKuroMarketAdmin/);
   const admin = read("admin/index.html");
   assert.match(admin, /KURO MARKET · Turso DB使用量/);
   assert.match(admin, /marketTursoHourlyUsage/);
   assert.match(admin, /loadMarketTursoUsage\(\)/);
+  const panelStart = admin.indexOf("async function loadMarketTursoUsage(){");
+  const panelEnd = admin.indexOf("\nasync function loadOpsAnalytics(){", panelStart);
+  assert.ok(panelStart >= 0 && panelEnd > panelStart);
+  assert.doesNotThrow(() => new Function(admin.slice(panelStart, panelEnd)));
 });
