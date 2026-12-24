@@ -316,7 +316,7 @@ function emptyMarketAdminState(){
  };
 }
 let marketAccountPage=1,marketAccountTotal=0,marketAccountHasMore=false,marketAccountSearch='';
-let marketBotData={settings:{enabled:false,maxTradesPerTick:3,minIntervalMinutes:5,activityPercent:100,maxOrderValueKco:625000,level:50,strategyMode:'balanced',strategyLevels:{active:500,trend:50,volatility:50,defensive:50,news:50,balanced:50},timingMode:'interval',adaptiveFrequency:true,tradingStartTime:'00:00',tradingEndTime:'23:59'},summary:{},batches:[],trades:[]},marketBotError='';
+let marketBotData={settings:{enabled:false,maxTradesPerTick:3,minIntervalMinutes:5,activityPercent:100,maxOrderValueKco:625000,level:50,strategyMode:'balanced',strategyLevels:{active:500,trend:50,volatility:50,defensive:50,news:50,balanced:50},timingMode:'interval',adaptiveFrequency:true,tradingStartTime:'00:00',tradingEndTime:'23:59',aiControlMode:'manual',aiControlLocks:[],aiControlGoal:'',aiControlIntervalMinutes:5,makerSpreadBps:80,makerQuoteSizePercent:100,traderOrderSizePercent:100},summary:{},batches:[],trades:[]},marketBotError='';
 let marketAiCompanyData={settings:{enabled:false,intervalMinutes:360},summary:{},companies:[],decisions:[]},marketAiCompanyError='';
 const MARKET_ACCOUNT_PAGE_SIZE=100;
 const TABS=[['dash','ダッシュボード'],['co','企業管理'],['ops','市場操作'],['asset','資産管理'],['ord','注文・取引'],['fx','為替'],['news','AIニュース編集部'],['sns','公式SNSアカウント'],['bots','市場BOT'],['aico','AI経営企業'],['sys','ログ・バックアップ']];
@@ -532,6 +532,9 @@ function saveMarketBotSettings(){
   const adaptiveFrequency=$('marketBotAdaptive')?.checked===true;
   const tradingStartTime=$('marketBotStartTime')?.value||'00:00';
   const tradingEndTime=$('marketBotEndTime')?.value||'23:59';
+  const makerSpreadBps=Number($('marketBotMakerSpread')?.value||settings.makerSpreadBps||80);
+  const makerQuoteSizePercent=Number($('marketBotMakerSize')?.value||settings.makerQuoteSizePercent||100);
+  const traderOrderSizePercent=Number($('marketBotTraderSize')?.value||settings.traderOrderSizePercent||100);
   go({
    title:'市場AIエンジンの設定を保存します',ok:'保存する',
    lines:[
@@ -544,18 +547,39 @@ function saveMarketBotSettings(){
     '戦略モード：'+strategyMode,
     '戦略専用レベル：Lv.'+strategyLevels[strategyMode]+' / 1000',
     '取引時間帯：'+tradingStartTime+'〜'+tradingEndTime,
-    '市場状況に応じた頻度調整：'+(adaptiveFrequency?'ON':'OFF')
+    '市場状況に応じた頻度調整：'+(adaptiveFrequency?'ON':'OFF'),
+    'BOT Aスプレッド：'+makerSpreadBps+' bps ／ BOT A注文量：'+makerQuoteSizePercent+'% ／ BOT B注文量：'+traderOrderSizePercent+'%'
    ]
   },()=>{(async()=>{
    try{
     marketBotData=await window.marketAdminApi('POST',{
      action:'settings',enabled:$('marketBotEnabled')?.checked===true,
      maxTradesPerTick:maxTrades,minIntervalMinutes,activityPercent,maxOrderValueKco,
-     level,strategyMode,strategyLevels,timingMode,adaptiveFrequency,tradingStartTime,tradingEndTime
+     level,strategyMode,strategyLevels,timingMode,adaptiveFrequency,tradingStartTime,tradingEndTime,
+     makerSpreadBps,makerQuoteSizePercent,traderOrderSizePercent
     },null,'/api/kuro-market/bots');
     marketBotError='';render();toast('市場AIエンジンの設定を保存しました');
    }catch(error){toast(error?.message||'BOT設定を保存できませんでした',1);}
   })()});
+}
+async function saveMarketBotAiControl(){
+ if(!need())return;
+ const mode=String($('marketBotAiMode')?.value||'manual');
+ const intervalMinutes=Number($('marketBotAiInterval')?.value||5);
+ const goal=String($('marketBotAiGoal')?.value||'').trim();
+ const lockedItems=Array.from(document.querySelectorAll('input[name="marketBotAiLock"]:checked')).map(input=>String(input.value));
+ go({title:'市場BOTのAI運転管理を保存します',ok:'保存する',lines:[
+  '運転モード：'+({manual:'手動運転',auto:'AI自動運転',hybrid:'AI＋手動ロック'})[mode],
+  'AI判断間隔：'+intervalMinutes+'分',
+  '手動ロック：'+(mode==='hybrid'?(lockedItems.length?lockedItems.length+'項目':'なし'):'手動ロックは適用しません'),
+  'AIの運転目標：'+(goal||'指定なし'),
+  'AIは実際の資金・保有株・発行株数・注文照合・市場停止スイッチを変更できません。'
+ ]},()=>{(async()=>{
+  try{
+   marketBotData=await window.marketAdminApi('POST',{action:'ai_control',mode,intervalMinutes,goal,lockedItems},null,'/api/kuro-market/bots');
+   marketBotError='';render();toast('AI運転管理を保存しました');
+  }catch(error){toast(error?.message||'AI運転管理を保存できませんでした',1);}
+ })()});
 }
 async function applyMarketBotInstruction(){
  if(!need())return;
@@ -761,6 +785,28 @@ bots(){
   const aiInstruction=String(settings.aiInstruction||'');
   const aiInstructionActive=settings.aiInstructionActive===true;
   const aiInstructionConfig=settings.aiInstructionConfig&&typeof settings.aiInstructionConfig==='object'?settings.aiInstructionConfig:{};
+  const aiControlMode=['manual','auto','hybrid'].includes(settings.aiControlMode)?settings.aiControlMode:'manual';
+  const aiControlLocks=Array.isArray(settings.aiControlLocks)?settings.aiControlLocks:[];
+  const aiControlFieldLabels={
+    strategyMode:'売買戦略',strategyLevel:'戦略レベル',activityPercent:'取引活動度',
+    minIntervalMinutes:'実行間隔',maxSymbolsPerTick:'対象銘柄数',maxOrderValueKco:'注文金額上限',
+    timingMode:'取引タイミング',adaptiveFrequency:'頻度の自動調整',
+    tradingStartTime:'取引開始時刻',tradingEndTime:'取引終了時刻',
+    makerSpreadBps:'BOT Aスプレッド',makerQuoteSizePercent:'BOT A注文量',traderOrderSizePercent:'BOT B注文量'
+  };
+  const aiControlLastChanges=Array.isArray(settings.aiControlLastChanged)?settings.aiControlLastChanged:[];
+  const aiControlLockChoices=Object.entries(aiControlFieldLabels).map(([key,label])=>
+    '<label class="chk"><input type="checkbox" name="marketBotAiLock" value="'+key+'" '+(aiControlLocks.includes(key)?'checked':'')+'> '+label+'</label>'
+  ).join('');
+  const aiControlChangeRows=aiControlLastChanges.map(item=>
+    '<tr><td>'+esc(aiControlFieldLabels[item.key]||item.key)+'</td><td>'+esc(String(item.before??'—'))+'</td><td>'+esc(String(item.after??'—'))+'</td></tr>'
+  ).join('');
+  const aiControlModeOptions=[['manual','手動運転'],['auto','AI自動運転'],['hybrid','AI＋手動ロック']].map(([value,label])=>
+    '<option value="'+value+'" '+selected(value,aiControlMode)+'>'+label+'</option>'
+  ).join('');
+  const aiControlIntervalOptions=[5,10,15,30,60].map(value=>
+    '<option value="'+value+'" '+selected(value,settings.aiControlIntervalMinutes||5)+'>'+value+'分</option>'
+  ).join('');
   const strategyLabels={active:'活況化',trend:'トレンド追従',volatility:'変動対応',defensive:'資産保護',news:'ニュース反応',balanced:'バランス'};
   const aiInstructionDetails=[
     aiInstructionConfig.strategyMode?'戦略：'+(strategyLabels[aiInstructionConfig.strategyMode]||aiInstructionConfig.strategyMode):'',
@@ -802,6 +848,9 @@ bots(){
   const tradeOptions=[1,3,5,10,15,20,30].map(v=>'<option value="'+v+'" '+selected(v,settings.maxTradesPerTick||3)+'>'+v+'銘柄</option>').join('');
   const activityOptions=[10,25,50,75,100,150,200,300,500,1000].map(v=>'<option value="'+v+'" '+selected(v,settings.activityPercent||100)+'>'+v+'%</option>').join('');
   const orderOptions=[10000,50000,100000,250000,625000,1000000,2500000,5000000,10000000,25000000,50000000].map(v=>'<option value="'+v+'" '+selected(v,settings.maxOrderValueKco||625000)+'>'+f(v,0)+' KCO</option>').join('');
+  const spreadOptions=[5,10,20,40,60,80,100,150,200,300,500].map(v=>'<option value="'+v+'" '+selected(v,settings.makerSpreadBps||80)+'>'+v+' bps</option>').join('');
+  const makerSizeOptions=[10,25,50,75,100,125,150,200].map(v=>'<option value="'+v+'" '+selected(v,settings.makerQuoteSizePercent||100)+'>'+v+'%</option>').join('');
+  const traderSizeOptions=[10,25,50,75,100,125,150,200].map(v=>'<option value="'+v+'" '+selected(v,settings.traderOrderSizePercent||100)+'>'+v+'%</option>').join('');
   const strategyOptions=[['active','活況化'],['trend','トレンド追従'],['volatility','変動対応'],['defensive','資産保護'],['news','ニュース反応'],['balanced','バランス']];
   const strategyModeOptions=strategyOptions.map(([v,label])=>'<option value="'+v+'" '+selected(v,settings.strategyMode||'balanced')+'>'+label+'</option>').join('');
   const currentStrategyLevel=Number(settings.strategyLevels?.[settings.strategyMode||'balanced'])||(settings.strategyMode==='active'?500:50);
@@ -816,6 +865,24 @@ bots(){
   k('直近1分の出来高',f(activity.volume1m||0,0)+' 株','直近5分 '+f(activity.volume5m||0,0)+' 株')+
   k('直近1分の取引銘柄',f(activity.symbols1m||0,0)+' 銘柄','直近5分 '+f(activity.symbols5m||0,0)+' 銘柄')+'</div>'+
   '<div class="grid g2 mt">'+(botCards||'<div class="card body">BOT口座情報を読み込めません。</div>')+'</div>'+
+  '<div class="card mt"><h2>AI運転管理</h2><div class="body">'+
+  '<p class="note">AI自動運転では市場全体の約定・出来高・値動き・BOTの資金と保有状況を定期分析し、売買戦略から注文設計までを調整します。手動運転へいつでも戻せます。</p>'+
+  '<div class="frm mt" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
+  field('運転モード','<select id="marketBotAiMode">'+aiControlModeOptions+'</select>')+
+  field('AIの再評価間隔','<select id="marketBotAiInterval">'+aiControlIntervalOptions+'</select>')+
+  field('AIの運転目標（500文字以内）','<textarea id="marketBotAiGoal" rows="3" maxlength="500" placeholder="例：取引が少ない銘柄も分析し、資金と保有株の範囲で市場全体の流動性を高める。">'+esc(settings.aiControlGoal||'')+'</textarea>')+
+  '</div>'+
+  '<div class="mt"><strong>手動ロック（併用運転時のみ有効）</strong><p class="note">固定したい項目にチェックしてください。AIはロック済み項目を変更しません。</p>'+
+  '<div class="grid g3 mt">'+aiControlLockChoices+'</div></div>'+
+  '<button class="btn mt" onclick="saveMarketBotAiControl()">AI運転設定を保存</button>'+
+  '<div class="card mt body"><div class="sw"><div><strong>AIの状態</strong><p class="note">最終分析：'+(settings.aiControlLastRunAt?esc(new Date(settings.aiControlLastRunAt).toLocaleString('ja-JP')):'まだ実行されていません')+
+  ' ／ 次回目安：'+(settings.aiControlNextReviewAt?esc(new Date(settings.aiControlNextReviewAt).toLocaleString('ja-JP')):'—')+'</p></div><span class="pill '+(aiControlMode==='manual'?'off':'on')+'">'+({manual:'手動',auto:'AI自動',hybrid:'併用'})[aiControlMode]+'</span></div>'+
+  (settings.aiControlLastSummary?'<p class="note mt">直近の判断：'+esc(settings.aiControlLastSummary)+'</p>':'')+
+  (settings.aiControlLastError?'<p class="note mt" style="color:var(--down)">AIエラー：'+esc(settings.aiControlLastError)+'</p>':'')+
+  (aiControlChangeRows?'<div class="scroll mt"><table><thead><tr><th>変更項目</th><th>変更前</th><th>変更後</th></tr></thead><tbody>'+aiControlChangeRows+'</tbody></table></div>':'<p class="note mt">AIによる自動調整履歴はまだありません。</p>')+
+  '</div>'+
+  '<p class="note mt">AIが調整できるのは戦略・活動度・実行頻度・対象銘柄数・注文金額上限・取引時間帯・BOT Aのスプレッドと注文量・BOT Bの注文量です。BOT全体の稼働／停止、現金残高、保有株、株式発行、市場停止、実際の約定照合はAIの管理対象外です。AIの提案が失敗した場合は現在の設定を維持します。</p>'+
+  '</div></div>'+
   '<div class="card mt"><h2>市場BOTへのAI指令</h2><div class="body">'+
   '<p class="note">普段の文章で市場BOTの運転方針を指示できます。AIは指示を一度だけ解析し、戦略・活動度・実行間隔・対象銘柄数などの設定に変換します。実際の売買は既存のBOTエンジンが行います。</p>'+
   '<label for="marketBotInstruction">AIへの指示（600文字以内）</label>'+
@@ -843,6 +910,9 @@ bots(){
   field('取引開始時刻（日本時間）','<input id="marketBotStartTime" type="time" value="'+esc(settings.tradingStartTime||'00:00')+'">')+
   field('取引終了時刻（日本時間）','<input id="marketBotEndTime" type="time" value="'+esc(settings.tradingEndTime||'23:59')+'">')+
   field('頻度の自動調整','<label class="chk"><input type="checkbox" id="marketBotAdaptive" '+(settings.adaptiveFrequency?'checked':'')+'> 市場の値動きに応じて間隔を延長</label>')+
+  field('BOT Aの気配スプレッド','<select id="marketBotMakerSpread">'+spreadOptions+'</select>')+
+  field('BOT Aの注文数量倍率','<select id="marketBotMakerSize">'+makerSizeOptions+'</select>')+
+  field('BOT Bの注文数量倍率','<select id="marketBotTraderSize">'+traderSizeOptions+'</select>')+
   '<button class="btn" style="align-self:end" onclick="saveMarketBotSettings()">設定を保存</button></div>'+
   '<div class="sw mt"><div><span class="pill '+(settings.enabled?'on':'off')+'">'+(settings.enabled?'2体稼働中':'停止中')+'</span><p class="note">'+(settings.enabled?'Aが流動性を供給し、Bが判断して売買します。':'BOT A・Bの自動売買は停止中です。')+'</p></div><button class="btn '+(settings.enabled?'r':'g')+'" onclick="setMarketBotRunState('+(settings.enabled?'false':'true')+')">'+(settings.enabled?'即時停止':'再開')+'</button></div>'+
   '<p class="note mt">取引活動度はBOT Bの売買判断幅・在庫回転と、BOT A・Bの注文目標数量・1分あたりの実行ラウンド数に反映されます。最大活性モードではBOT Aが小幅の両側スプレッドを提示し、BOT Bとの実約定価格に変化が出るようにします。銘柄の選択開始位置はラウンドごとに巡回し、取引先の偏りを抑えます。活況化Lv.900以上かつ活動度900%以上では、BOT Bは保有株がある銘柄を売り、保有がなくなった銘柄を再購入する高回転モードになります。活況化Lv.1,000・活動度1,000%では、Durable Objectのアラームから約3秒ごとに独立した実行を起動し、1分間に最大20ラウンド、各回で最新の価格・残高・保有株・注文板を読み直して注文更新と照合を行います。1分間の注文予算は全ラウンドに分配し、合計最大40件の注文スライスを上限にします。各ラウンドは別々のWorker実行になるため、1回の実行に20回分のDB処理を詰め込みません。成立した取引だけを出来高に計上し、資金・保有株・市場在庫の制限も維持します。初期在庫割当は出来高・約定件数に含めません。初期在庫割当：'+f(summary.inventorySeedTradeCount||0,0)+'回 ／ 現在の最終実行：'+(data.runtime?.lastRunAt?esc(new Date(data.runtime.lastRunAt).toLocaleString('ja-JP')):'未実行')+' ／ 最終バッチ：'+esc(data.runtime?.lastBatchId||'—')+'</p></div></div>'+
