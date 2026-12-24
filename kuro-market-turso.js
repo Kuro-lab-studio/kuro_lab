@@ -29,6 +29,8 @@ const PUBLIC_SNAPSHOT_FORCE_MIN_INTERVAL_MS = 5000;
 const PUBLIC_SNAPSHOT_STALE_MAX_MS = 5 * 60 * 1000;
 let cachedPublicSnapshot = null;
 let cachedPublicSnapshotAt = 0;
+let cachedPublicSnapshotJson = null;
+let cachedPublicSnapshotJsonAt = 0;
 
 function hranaCellText(value) {
   if (typeof value === "string") return value;
@@ -66,18 +68,18 @@ export function getKuroMarketPublicConfig(env) {
   return { ok: true, enabled, transport: "worker-cache" };
 }
 
-export async function readKuroMarketPublicSnapshot(env, options = {}) {
+export async function readKuroMarketPublicSnapshotSerialized(env, options = {}) {
   const force = options?.force === true;
   const now = Date.now();
-  const cacheAge = cachedPublicSnapshot ? Math.max(0, now - cachedPublicSnapshotAt) : Infinity;
+  const cacheAge = cachedPublicSnapshotJson
+    ? Math.max(0, now - cachedPublicSnapshotJsonAt)
+    : Infinity;
 
-  // A forced browser refresh may bypass browser/CDN caches, but it must not
-  // bypass the Worker cache repeatedly during a burst of market writes.
-  if (cachedPublicSnapshot && (
+  if (cachedPublicSnapshotJson && (
     cacheAge < PUBLIC_SNAPSHOT_CACHE_MS ||
     (force && cacheAge < PUBLIC_SNAPSHOT_FORCE_MIN_INTERVAL_MS)
   )) {
-    return cachedPublicSnapshot;
+    return cachedPublicSnapshotJson;
   }
 
   try {
@@ -93,36 +95,58 @@ export async function readKuroMarketPublicSnapshot(env, options = {}) {
     }]);
     const executed = results.find(item => item?.type === "ok" && item.response?.type === "execute");
     const serialized = hranaCellText(executed?.response?.result?.rows?.[0]?.[0]);
-    if (!serialized) {
-      if (cachedPublicSnapshot && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) return cachedPublicSnapshot;
-      return null;
-    }
-    const snapshot = JSON.parse(serialized);
-    if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) {
-      if (cachedPublicSnapshot && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) return cachedPublicSnapshot;
+    if (!serialized || serialized.length > 5_000_000 ||
+        serialized[0] !== "{" || serialized[serialized.length - 1] !== "}") {
+      if (cachedPublicSnapshotJson && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) {
+        return cachedPublicSnapshotJson;
+      }
       return null;
     }
 
+    // Return the persisted JSON verbatim. The Worker HTTP route can wrap it
+    // without parsing and re-stringifying the potentially multi-megabyte chart
+    // payload on every browser request.
+    cachedPublicSnapshotJson = serialized;
+    cachedPublicSnapshotJsonAt = Date.now();
+    return cachedPublicSnapshotJson;
+  } catch (error) {
+    if (cachedPublicSnapshotJson && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) {
+      console.warn("KURO MARKET serving cached serialized snapshot after Turso read failure",
+        String(error?.message || error).slice(0, 160));
+      return cachedPublicSnapshotJson;
+    }
+    throw error;
+  }
+}
+
+export async function readKuroMarketPublicSnapshot(env, options = {}) {
+  const serialized = await readKuroMarketPublicSnapshotSerialized(env, options);
+  if (!serialized) return null;
+  const now = Date.now();
+  const objectAge = cachedPublicSnapshot ? Math.max(0, now - cachedPublicSnapshotAt) : Infinity;
+  try {
+    const snapshot = JSON.parse(serialized);
+    if (!snapshot || !snapshot.state || !Array.isArray(snapshot.state.cos)) {
+      if (cachedPublicSnapshot && objectAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) return cachedPublicSnapshot;
+      return null;
+    }
     // Concurrent reads may complete out of order; retain the newest publication,
     // even when the canonical market version has restarted after a restore.
     if (isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)) {
       cachedPublicSnapshot = snapshot;
     }
-    // A successful storage read also confirms that the retained snapshot is still
-    // the newest available value, even when the stored copy is older than memory.
-    cachedPublicSnapshotAt = Date.now();
+    cachedPublicSnapshotAt = now;
     return cachedPublicSnapshot;
   } catch (error) {
-    // Reads may safely serve a bounded stale public snapshot during a transient
-    // Turso outage. Writes never use this fallback and remain authoritative.
-    if (cachedPublicSnapshot && cacheAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) {
-      console.warn("KURO MARKET serving cached public snapshot after Turso read failure",
+    if (cachedPublicSnapshot && objectAge <= PUBLIC_SNAPSHOT_STALE_MAX_MS) {
+      console.warn("KURO MARKET serving cached object snapshot after parse failure",
         String(error?.message || error).slice(0, 160));
       return cachedPublicSnapshot;
     }
     throw error;
   }
 }
+
 export async function publishKuroMarketPublicSnapshot(env) {
   const url = tursoHttpUrl(env?.TURSO_DATABASE_URL);
   const token = String(env?.TURSO_AUTH_TOKEN || "").trim();
@@ -148,6 +172,8 @@ export async function publishKuroMarketPublicSnapshot(env) {
   if (isKuroMarketSnapshotAtLeastAsFresh(snapshot, cachedPublicSnapshot)) {
     cachedPublicSnapshot = snapshot;
     cachedPublicSnapshotAt = Date.now();
+    cachedPublicSnapshotJson = serialized;
+    cachedPublicSnapshotJsonAt = cachedPublicSnapshotAt;
   }
   return { published: true, version: snapshot.version, bytes: serialized.length };
 }
