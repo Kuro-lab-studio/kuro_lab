@@ -1530,6 +1530,8 @@
     <section class="analytics-card"><h3>API別の使用量</h3><div class="ops-tablewrap" id="marketTursoUsageSources"><div class="empty">計測データを取得しています…</div></div></section>
     <section class="analytics-card"><h3>テーブル別の使用量</h3><div class="ops-tablewrap" id="marketTursoUsageTables"><div class="empty">計測データを取得しています…</div></div></section>
    </div>
+   <div class="toolbar"><div><strong>直近24時間の推移</strong><div class="sns-muted">1時間単位の読み込み行数・書き込み行数</div></div></div>
+   <div class="ops-tablewrap" id="marketTursoHourlyUsage"><div class="empty">時間別データを取得しています…</div></div>
    <div class="ops-meta" id="marketTursoUsageNote">計測準備中…</div>
   </section>
   <section class="panel ops-analytics-panel">
@@ -4444,6 +4446,13 @@ async function loadMarketTursoUsage(){
     tableRows.map(row=>'<tr><td>'+esc(row.name)+'</td><td>'+n(row.rowsRead)+'</td><td>'+n(row.rowsWritten)+'</td><td>'+n(row.statements)+'</td></tr>').join("")+
     '</tbody></table>'
    :'<div class="empty">テーブル別データはまだありません。</div>';
+  const hourlyRows=Array.isArray(data.hourly)?data.hourly.slice(-24).reverse():[];
+  const hourlyTarget=$("#marketTursoHourlyUsage");
+  hourlyTarget.innerHTML=hourlyRows.length
+   ?'<table class="ops-analytics-table"><thead><tr><th>時間（日本時間）</th><th>読み込み</th><th>書き込み</th><th>SQL</th></tr></thead><tbody>'+
+    hourlyRows.map(row=>'<tr><td>'+esc(new Date(row.hour).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit"}))+'</td><td>'+n(row.rowsRead)+'</td><td>'+n(row.rowsWritten)+'</td><td>'+n(row.statements)+'</td></tr>').join("")+
+    '</tbody></table>'
+   :'<div class="empty">直近24時間の実測データはまだありません。</div>';
   note.textContent="集計期間："+days+"日 · 集計開始："+(data.trackingStartedAt?new Date(data.trackingStartedAt).toLocaleString("ja-JP"):"データ未記録")+
    " · Tursoが返したrows_read／rows_writtenの実測値。SQL本文・利用者IDは保存しません。";
  }catch(error){
