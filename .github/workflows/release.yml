@@ -63,7 +63,7 @@ jobs:
               }
               ;;
             rc)
-              [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|1-9][0-9]*)-rc\.(0|[1-9][0-9]*)$ ]] || {
+              [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.(0|[1-9][0-9]*)$ ]] || {
                 echo "::error::Release candidates must use vMAJOR.MINOR.PATCH-rc.N (example: v1.2.3-rc.1)."
                 exit 1
               }
