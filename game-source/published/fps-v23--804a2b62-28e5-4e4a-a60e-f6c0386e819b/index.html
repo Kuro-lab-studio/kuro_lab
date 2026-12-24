@@ -445,7 +445,25 @@ body.touch #qbar { display: none; }
 #useBar { top: auto; bottom: 84px; } body.touch #useBar { bottom: 146px; } @media (max-width: 860px) { body:not(.touch) #useBar { bottom: 214px; } }
 #pickHint { position: absolute; left: 50%; bottom: 122px; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; padding: 3px 10px; background: var(--panel); border: 2px solid var(--yellow); font-size: 12px; font-weight: 700; pointer-events: auto; cursor: pointer; white-space: nowrap; touch-action: none; }
 #pickHint[hidden] { display: none; } #pickHint b { background: var(--yellow); color: var(--ink); padding: 0 6px; font-family: var(--display); }
-body.touch #pickHint { bottom: 186px; }</style><script>window.KURO_GAMES_PLATFORM="pc";</script><!-- JavaScriptをgame.jsへ分離 --><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><!-- CSSをstyle.cssへ分離 --><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><!-- CSSをstyle.cssへ分離 --></head><body>
+body.touch #pickHint { bottom: 186px; }
+/* Main menu actions: keep solo and online entry points visible above settings */
+#overlay .menu-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:4px 0 8px}
+#overlay .menu-actions .btn{align-self:stretch;min-width:0;min-height:62px;padding:13px 16px;text-align:center;font-size:clamp(17px,2.7vw,22px)}
+#overlay .menu-actions .menu-online{background:#2f7de1;color:#fff;box-shadow:5px 5px 0 #000}
+#overlay .menu-actions .menu-online:hover{background:#4a91ed}
+#overlay .menu-actions .sub2{font-family:var(--body);font-size:15px}
+@media(max-width:560px){
+  #overlay{padding:8px}
+  #overlay .card{max-height:calc(100% - 8px);padding:16px;gap:12px}
+  #overlay .menu-actions{grid-template-columns:1fr;gap:9px}
+  #overlay .menu-actions .btn{min-height:54px}
+}
+@media(max-height:520px){
+  #overlay .card{max-height:calc(100% - 8px);padding:12px;gap:9px}
+  #overlay .menu-actions .btn{min-height:48px;padding:8px 12px}
+}
+
+</style><script>window.KURO_GAMES_PLATFORM="pc";</script><!-- JavaScriptをgame.jsへ分離 --><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><!-- CSSをstyle.cssへ分離 --><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><!-- CSSをstyle.cssへ分離 --></head><body>
 <title>ブロックFPS</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -490,6 +508,11 @@ body.touch #pickHint { bottom: 186px; }</style><script>window.KURO_GAMES_PLATFOR
         <h1 id="ovTitle">ブロックFPS</h1>
       </div>
       <p id="ovText">ヘリからパラシュートで降下し、落ちている銃・パーツ・防具・回復薬を重量制のバックパックに詰めてカスタムしながら、ウェーブを生き残れ。突撃兵・重装兵・狙撃兵、そして5ウェーブごとのボスが襲ってくる。ウェーブを越えるたびに自分を強化しよう。</p>
+      <div class="menu-actions" aria-label="プレイモード">
+        <button class="btn menu-primary" id="go" type="button">ソロで遊ぶ</button>
+        <button class="btn menu-online" id="goNet" type="button">オンライン対戦</button>
+        <button class="btn sub2" id="leaveNet" type="button" hidden>ロビーへ戻る</button>
+      </div>
       <div class="stats" id="ovStats"></div>
       <div id="meta">
         <div class="stats" id="lvText"></div><div class="bar"><i id="xpFill"></i></div>
@@ -543,11 +566,7 @@ body.touch #pickHint { bottom: 186px; }</style><script>window.KURO_GAMES_PLATFOR
         <div><dt><kbd title="一時停止"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 5v14M15.500 5v14"/></svg></kbd></dt><dd>一時停止</dd></div>
       </dl>
       <div class="note">赤いレーザーは狙撃の合図。遮蔽物に隠れれば中断できます。しばらく被弾しないと体力が少し回復します。連続キルでスコア倍率アップ。敵を倒すと体力回復と弾薬が落ちます。ロケットは爆風で自分もダメージを受けるので距離に注意。Escで一時停止。ゲーム中はマウスが画面に完全固定され、動かした分だけ視点が回ります(Escで解除・一時停止)。固定が外れたときは画面をクリックしてください(矢印キーでも視点操作できます)。Fキーでも撃てます。Eキー長押しで立体機動装置のフックを撃ち、狙った場所へ高速で巻き取られます(ガスを消費)。Spaceで離脱ジャンプ。PCのキーボードとマウス向けです。</div></details>
-      <div class="lrow" style="align-items:center">
-        <button class="btn" id="go" type="button">ゲーム開始</button>
-        <button class="btn sub2" id="goNet" type="button">オンライン対戦</button>
-        <button class="btn sub2" id="leaveNet" type="button" hidden>ロビーへ戻る</button>
-      </div>
+
     </div>
   </div>
 
