@@ -464,9 +464,25 @@ test("company share issue form calls the atomic market API", () => {
   const source = functionSource(html, "raise", "buyback");
   assert.match(source, /action:'issue'/);
   assert.match(source, /quantity:q,price:pr/);
+  assert.match(source, /go\(\{title:'新株を発行します'/);
+  assert.match(source, /authorizedShareLimit\(c,k\)/);
+  assert.match(html, /function authorizedShareLimit\(company,corp\)/);
   assert.match(source, /発行時の会社入金：0 KCO/);
   assert.match(source, /初めて購入した時点で/);
   assert.match(source, /会社への入金は購入成立時に反映/);
+});
+
+test("legacy company share limits fall back to the company-creation authorization rule", () => {
+  const helperStart = html.indexOf("function authorizedShareLimit(");
+  const helperEnd = html.indexOf("function ens(", helperStart + 1);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  const helper = html.slice(helperStart, helperEnd);
+  const sandbox = {};
+  vm.runInNewContext(helper + "; this.authorizedShareLimit=authorizedShareLimit;", sandbox);
+  assert.equal(sandbox.authorizedShareLimit({ sh: 1000 }, { auth: 0 }), 1000000);
+  assert.equal(sandbox.authorizedShareLimit({ sh: 300000 }, {}), 1200000);
+  assert.equal(sandbox.authorizedShareLimit({ sh: 1000 }, { auth: 5000 }), 5000);
+  assert.equal(sandbox.authorizedShareLimit({ sh: 1000 }, { auth: 500 }), 1000000);
 });
 
 test("company console exposes an API-backed cancellation form for unsold new shares", () => {
