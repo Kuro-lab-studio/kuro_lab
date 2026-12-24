@@ -32,7 +32,7 @@ test("all KURO MARKET Supabase SDK clients send Supabase traffic through the sam
 });
 
 test("public market reads use the same-origin Worker cache without exposing database credentials", () => {
-  assert.match(reader, /fetch\(snapshotUrl/);
+  assert.match(reader, /fetch\(SNAPSHOT_PATH/);
   assert.match(reader, /SNAPSHOT_PATH = "\/api\/kuro-market\/public-snapshot"/);
   assert.match(reader, /credentials:\s*"same-origin"/);
   assert.doesNotMatch(reader, /Authorization|TURSO_|market_public_snapshot/);
@@ -46,8 +46,9 @@ test("KURO MARKET archived trade history is routed through the Worker market API
   assert.match(worker, /handleKuroMarketRequest\(request, scopedEnv\)/);
 });
 
-test("Worker and browser cache public market snapshots for 30 seconds", () => {
-  assert.match(reader, /CACHE_MS = 30000/);
+test("Worker and browser cache public market snapshots briefly and retain validated stale data during outages", () => {
+  assert.match(reader, /CACHE_MS = 5000/);
+  assert.match(reader, /STALE_CACHE_MS = 5 \* 60 \* 1000/);
   assert.match(worker, /"Cache-Control": forceSnapshot \? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0"/);
   assert.match(worker, /readKuroMarketPublicSnapshot/);
   assert.doesNotMatch(worker, /config\.token/);
