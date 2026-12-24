@@ -2104,6 +2104,13 @@ async function guardedBatchWithOptional(db, requiredOperations, optionalOperatio
 async function guardedBatch(db, operations, optionalOperations = []) {
   return guardedBatchWithOptional(db, operations, optionalOperations);
 }
+function isRetryableMarketWriteConflict(error) {
+  const code = String(error?.code || "").toUpperCase();
+  const message = String(error?.message || error);
+  if (code === "SQLITE_BUSY" || code === "SQLITE_LOCKED" ||
+      /database is (?:locked|busy)/i.test(message)) return true;
+  return /market_tx_guard|CHECK constraint failed.*\bok\b/i.test(message);
+}
 function equalValue(left, right) {
   if (left === right || (left == null && right == null)) return true;
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
@@ -6129,7 +6136,7 @@ async function handleMarketExchangeRequest(request, env, db, origin) {
   }, exchange?.status === "completed" ? 200 : 503, origin);
 }
 
-export async function handleKuroMarketRequest(request, env) {
+export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
   const origin = request.headers.get("Origin") || null;
   if (request.method === "OPTIONS") {
     const headers = { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "authorization, content-type, accept, x-kuro-company-session", "Access-Control-Max-Age": "600", "Vary": "Origin" };
@@ -6572,11 +6579,35 @@ export async function handleKuroMarketRequest(request, env) {
           [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates],
           companyCashUpdates
         );
-      } catch (_) {
-        throw Object.assign(new Error("市場価格または口座残高が同時に更新されました。最新データを読み込んで再試行してください。"), { status: 409 });
+      } catch (error) {
+        if (retryAttempt < 2 && isRetryableMarketWriteConflict(error)) {
+          const retryRequest = new Request(request.url, {
+            method: "POST", headers: request.headers, body: raw
+          });
+          return await handleKuroMarketRequest(retryRequest, env, retryAttempt + 1);
+        }
+        if (isRetryableMarketWriteConflict(error)) {
+          throw Object.assign(
+            new Error("取引が集中しています。注文は未保存です。数秒後にもう一度お試しください。"),
+            { status: 409, cause: error }
+          );
+        }
+        console.error("[KURO MARKET] trade transaction failed", String(error?.message || error).slice(0, 220));
+        throw Object.assign(
+          new Error("取引データの保存に失敗しました。時間をおいて再試行してください。"),
+          { status: 503, cause: error }
+        );
       }
       let latestShared = (sharedMarketChanged || orderBookNeedsMatching) ? await getSharedRow(db) : null;
-      if (latestShared) latestShared = await executePendingOrders(db, latestShared);
+      if (latestShared) {
+        try {
+          latestShared = await executePendingOrders(db, latestShared);
+        } catch (error) {
+          // The user's trade/order is already committed. A matcher conflict must
+          // not turn that successful save into a failure response or invite duplicates.
+          console.warn("[KURO MARKET] post-trade matching deferred", String(error?.message || error).slice(0, 180));
+        }
+      }
       const updated = await marketAccountGet(db, auth.user.id);
       const latestState = latestShared ? sharedStateForClient(latestShared) : null;
       const shareInventory = latestState ? await getClientShareInventory(db, latestState.state) : null;
