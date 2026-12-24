@@ -10,8 +10,6 @@ import { handleKuroMarketRequest, handleKuroMarketWorkRequest, handleKuroMarketS
 import { handleKuroMarketShopRequest } from "./kuro-market-shop.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
-import { handleKuroMarketTursoUsageAdmin } from "./kuro-market-turso-usage-admin.js";
-import { createKuroMarketTursoUsageScope, createKuroMarketTursoUsageEnv, snapshotKuroMarketTursoUsageScope } from "./kuro-market-turso-usage.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
@@ -56,45 +54,14 @@ async function publishKuroMarketRealtime(env) {
   return response.json().catch(() => ({ ok: true }));
 }
 
-function queueKuroMarketTursoUsage(ctx, env, scope) {
-  const report = snapshotKuroMarketTursoUsageScope(scope);
-  if (!report) return;
-  const namespace = env?.KURO_MARKET_REALTIME;
-  if (!namespace || typeof namespace.idFromName !== "function") {
-    console.warn("[KURO MARKET TURSO USAGE] Durable Object unavailable", report.source);
-    return;
-  }
-  const id = namespace.idFromName("global-market-feed");
-  const task = namespace.get(id).fetch("https://kuro-market-realtime.internal/turso-usage/record", {
-    method: "POST",
-    headers: {
-      "X-Kuro-Market-Event": "worker-internal",
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(report)
-  }).then(response => {
-    if (!response.ok) throw new Error("HTTP " + response.status);
-  }).catch(error => {
-    console.error("[KURO MARKET TURSO USAGE] persistence failed", String(error?.message || error).slice(0, 160));
-  });
-  if (ctx?.waitUntil) ctx.waitUntil(task);
-  else return task;
+async function withKuroMarketTursoUsageScope(_source, env, _ctx, handler) {
+  // Keep the original env identity so the Turso adapter cache can be reused.
+  // Per-request Durable Object telemetry is intentionally disabled.
+  return handler(env);
 }
 
-// withKuroMarketTursoUsage scopes endpoint and scheduled Market SQL to one measured source.
-async function withKuroMarketTursoUsageScope(source, env, ctx, handler) {
-  const scope = createKuroMarketTursoUsageScope(source);
-  const scopedEnv = createKuroMarketTursoUsageEnv(env, scope);
-  try {
-    return await handler(scopedEnv);
-  } finally {
-    queueKuroMarketTursoUsage(ctx, env, scope);
-  }
-}
-
-async function withKuroMarketTursoUsage(request, env, ctx, handler) {
-  const source = String(request.method || "GET").toUpperCase() + " " + new URL(request.url).pathname;
-  return withKuroMarketTursoUsageScope(source, env, ctx, handler);
+async function withKuroMarketTursoUsage(_request, env, _ctx, handler) {
+  return handler(env);
 }
 
 function queueKuroMarketPublicSnapshot(ctx, env) {
@@ -6064,10 +6031,6 @@ export default {
         console.error("KURO Market company authentication failed", error?.message || error);
         return json({ error: "会社ログインを処理できませんでした。" }, 503);
       }
-    }
-
-    if (url.pathname === "/api/kuro-market/turso-usage") {
-      return await handleKuroMarketTursoUsageAdmin(request, env);
     }
 
     if (url.pathname === "/api/kuro-market/turso-migration") {
