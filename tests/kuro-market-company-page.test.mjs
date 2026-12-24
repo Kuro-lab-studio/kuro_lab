@@ -525,7 +525,7 @@ test("share issuance retries against the latest shared state after market-versio
   assert.ok(source.includes('body.action === "issue"'));
   assert.match(source, /for \(let attempt = 0; attempt < 5; attempt\+\+\)/);
   assert.match(source, /attempt === 0 \? sharedRow : await getSharedRow\(db\)/);
-  assert.match(source, /AND version=\\? AND config_version=\\?/);
+  assert.match(source, /AND version=\? AND config_version=\?/);
   assert.match(source, /company_share_issue/);
   assert.match(source, /市場データの更新が続いているため発行できませんでした/);
 });
