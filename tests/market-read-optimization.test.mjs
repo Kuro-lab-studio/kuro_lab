@@ -62,3 +62,27 @@ test("BOT admin reads share a short resolved-value cache and use index-friendly 
   assert.match(adminRead, /created_at>=\?/);
   assert.doesNotMatch(adminRead, /datetime\(created_at\)/);
 });
+
+
+test("Turso usage measurement covers market HTTP APIs, scheduled jobs, BOT rounds and KUROADMIN", () => {
+  const usageAdmin = read("kuro-market-turso-usage-admin.js");
+  const runner = read("market-bot-runner.js");
+  const usageModule = read("kuro-market-turso-usage.js");
+  assert.match(worker, /withKuroMarketTursoUsage\(request, env, ctx/);
+  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market AI companies"/);
+  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market payroll"/);
+  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market economy"/);
+  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market news"/);
+  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED public snapshot"/);
+  assert.match(runner, /SCHEDULED market BOT round/);
+  assert.match(runner, /persistTursoUsage\(usageScope\)/);
+  assert.match(usageModule, /rowsRead/);
+  assert.match(usageModule, /rowsWritten/);
+  assert.match(usageModule, /USAGE_RETENTION_DAYS = 35/);
+  assert.match(usageModule, /data\.hours/);
+  assert.match(usageAdmin, /verifyKuroMarketAdmin/);
+  const admin = read("admin/index.html");
+  assert.match(admin, /KURO MARKET · Turso DB使用量/);
+  assert.match(admin, /marketTursoHourlyUsage/);
+  assert.match(admin, /loadMarketTursoUsage\(\)/);
+});
