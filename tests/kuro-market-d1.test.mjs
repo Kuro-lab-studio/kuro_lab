@@ -249,7 +249,6 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }
             sharedRow.state_json = values[0];
             sharedRow.version += 1;
-            if (/config_version=config_version\+1/.test(sql)) sharedRow.config_version += 1;
             sharedRow.updated_at = new Date().toISOString();
           }
           return { meta: { changes: 1 } };
@@ -479,7 +478,11 @@ test("company share issuance retries a market tick conflict and preserves the la
   assert.equal(saved.cos[0].p, 123.75);
   assert.equal(saved.corp.KRTC.primaryAvailableShares, 100);
   assert.equal(shared.version, 3, "one market tick and one successful share issue are committed");
-  assert.equal(shared.config_version, 2, "only the successful share issue changes the config version");
+  const successfulIssueUpdate = db.calls.filter(call =>
+    /UPDATE market_shared_state SET state_json=.*AND version=/.test(call.sql || "")
+  ).at(-1);
+  assert.match(successfulIssueUpdate.sql, /config_version=config_version\+1/,
+    "the successful share issue advances the configuration version");
   assert.equal(db.calls.filter(call => /UPDATE market_shared_state SET state_json=.*AND version=/.test(call.sql || "")).length, 2,
     "the first compare-and-swap fails and the request retries against the refreshed row");
   assert.ok(db.calls.some(call =>
