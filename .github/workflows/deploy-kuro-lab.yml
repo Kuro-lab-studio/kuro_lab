@@ -246,6 +246,7 @@ jobs:
           node --check kuro-market-turso-usage.js
           node --check kuro-market-turso-usage-admin.js
           node --check market-turso-migration.js
+          node --check kuro-market-turso-usage-admin.js
           node --check market-bots-d1.js
           node --check market-bot-runner.js
           node --check market-trade-aggregation.js
