@@ -952,9 +952,9 @@ function botInTradingWindow(timestamp,startValue,endValue){
 }
 
 async function readBotAdmin(db){
-  await ensureMarketTradeAggregationSchema(db);
   const cached = botAdminReadCache.get(db);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
+  await ensureMarketTradeAggregationSchema(db);
   const activitySince1m=new Date(Date.now()-60*1000).toISOString();
   const activitySince5m=new Date(Date.now()-5*60*1000).toISOString();
   const [setting,bots,tradeTotals,archivedTradeTotals,activity,trades,batches,runtime]=await Promise.all([
