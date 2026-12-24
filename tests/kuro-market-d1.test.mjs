@@ -447,6 +447,36 @@ test("company POST endpoint accepts cancel_primary_issue and preserves all other
   ), "the cancellation is recorded in the server audit log");
 });
 
+test("company share issuance repairs a missing legacy authorized-share limit", async () => {
+  const companySessionToken = "kuro-company-session-token-for-legacy-share-limit-repair";
+  const companySessionHash = await companySessionHashFor(companySessionToken);
+  const state = structuredClone(STATE);
+  state.cos[0].sh = 1000;
+  state.corp = {
+    KRTC: {
+      cash: 0, treasury: 0,
+      primaryAvailableShares: 0, secondaryAvailableShares: 0,
+      primaryIssueLots: [], log: []
+    }
+  };
+  const db = fakeDb({ state, companySessionHash });
+  await withAuthFetch(async () => {
+    const response = await handleKuroMarketRequest(request("/api/kuro-market/company?symbol=KRTC", "POST", {
+      action: "issue", symbol: "KRTC", quantity: 100, price: 125,
+      configVersion: 1, companySessionToken
+    }), { KURO_BACKEND_DB: db, KURO_ADMIN_DB: db });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.issue.issuedShares, 1100);
+    assert.equal(result.issue.primaryAvailableShares, 100);
+  });
+  const saved = JSON.parse((await db.prepare("SELECT state_json FROM market_shared_state").first()).state_json);
+  assert.equal(saved.corp.KRTC.auth, 1000000);
+  assert.equal(saved.cos[0].sh, 1100);
+  assert.equal(saved.corp.KRTC.primaryAvailableShares, 100);
+  assert.match(saved.corp.KRTC.log[0].a, /発行可能株式総数を補完/);
+});
+
 test("company share issuance retries a market tick conflict and preserves the latest quote", async () => {
   const companySessionToken = "kuro-company-session-token-for-share-issue-race-test";
   const companySessionHash = await companySessionHashFor(companySessionToken);
