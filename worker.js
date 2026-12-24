@@ -54,6 +54,7 @@ async function publishKuroMarketRealtime(env) {
   return response.json().catch(() => ({ ok: true }));
 }
 
+// TURSO_READ_BUDGET_OPTIMIZATION: preserve adapter identity; do not report usage through a DO.
 async function withKuroMarketTursoUsageScope(_source, env, _ctx, handler) {
   // Keep the original env identity so the Turso adapter cache can be reused.
   // Per-request Durable Object telemetry is intentionally disabled.
