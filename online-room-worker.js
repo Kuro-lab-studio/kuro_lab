@@ -8,11 +8,32 @@ import { recordKuroAiRuntimeMetric, isKuroAiCircuitOpen } from "./kuro-ai/metric
 const UNON_GAME_ID = "faa155cb-2143-4361-9a96-dc759d334e46";
 const FPS_GAME_ID = "804a2b62-28e5-4e4a-a60e-f6c0386e819b";
 const FPS_WEAPONS = {
-  0: { cooldownMs: 95, maxDamage: 102, range: 200 },
-  1: { cooldownMs: 200, maxDamage: 135, range: 200 },
-  2: { cooldownMs: 850, maxDamage: 270, range: 120 },
-  3: { cooldownMs: 1200, maxDamage: 420, range: 200 },
+  0: { cooldownMs: 95, maxDamage: 102, range: 200, pelletDamage: 34, pellets: 1, headMultiplier: 3, falloffStart: 28, minFalloff: 0.65 },
+  1: { cooldownMs: 200, maxDamage: 135, range: 200, pelletDamage: 45, pellets: 1, headMultiplier: 3, falloffStart: 28, minFalloff: 0.65 },
+  2: { cooldownMs: 850, maxDamage: 270, range: 120, pelletDamage: 15, pellets: 9, headMultiplier: 2, falloffStart: 10, minFalloff: 0.35 },
+  3: { cooldownMs: 1200, maxDamage: 420, range: 200, pelletDamage: 140, pellets: 1, headMultiplier: 3, falloffStart: 0, minFalloff: 1 },
 };
+
+function fpsRayBoxDistance(origin, direction, player, maxDistance) {
+  const min = [Number(player.x) - 0.44, Number(player.y) + 0.08, Number(player.z) - 0.44];
+  const max = [Number(player.x) + 0.44, Number(player.y) + 2.0, Number(player.z) + 0.44];
+  let near = 0, far = maxDistance;
+  for (let axis = 0; axis < 3; axis++) {
+    const o = origin[axis], d = direction[axis];
+    if (Math.abs(d) < 1e-8) {
+      if (o < min[axis] || o > max[axis]) return null;
+      continue;
+    }
+    let a = (min[axis] - o) / d, b = (max[axis] - o) / d;
+    if (a > b) { const swap = a; a = b; b = swap; }
+    near = Math.max(near, a);
+    far = Math.min(far, b);
+    if (near > far) return null;
+  }
+  if (far < 0 || near > maxDistance) return null;
+  const distance = near >= 0 ? near : far;
+  return Number.isFinite(distance) && distance <= maxDistance ? distance : null;
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_MESSAGE_BYTES = 32 * 1024;
 const MAX_PLAYERS = 35;
@@ -1010,11 +1031,13 @@ export class Room {
       const targetId = String(payload.targetId || "");
       const target = match.players[targetId];
       const weapon = FPS_WEAPONS[Number(payload.weapon)];
-      const damage = Number(payload.damage);
       const shotId = String(payload.shotId || "");
-      if (!targetId || targetId === player.id || !target ||
-          !weapon || !Number.isFinite(damage) || damage < 1 || damage > weapon.maxDamage ||
-          !/^[A-Za-z0-9_-]{1,80}$/.test(shotId)) {
+      const origin = Array.isArray(payload.origin) ? payload.origin.map(Number) : [];
+      const rays = Array.isArray(payload.rays) ? payload.rays : [];
+      if (!targetId || targetId === player.id || !target || !weapon ||
+          !/^[A-Za-z0-9_-]{1,80}$/.test(shotId) ||
+          origin.length !== 3 || !origin.every(Number.isFinite) ||
+          !rays.length || rays.length > weapon.pellets || rays.length > 9) {
         fail("fps_invalid_hit"); return true;
       }
       const now = Date.now();
@@ -1022,12 +1045,50 @@ export class Room {
           own.awaitingRespawn || target.awaitingRespawn) {
         fail("fps_player_not_ready"); return true;
       }
-      const dx = target.x - own.x, dz = target.z - own.z;
-      const distance = Math.hypot(dx, target.y - own.y, dz);
-      if (distance > weapon.range) { fail("fps_hit_out_of_range"); return true; }
-      const horizontal = Math.hypot(dx, dz) || 1;
-      const aimDot = ((-Math.sin(own.yaw) * dx) + (-Math.cos(own.yaw) * dz)) / horizontal;
-      if (aimDot < 0.78) { fail("fps_hit_outside_aim_cone"); return true; }
+      // Camera origin must remain attached to the sender's server-accepted body position.
+      if (Math.hypot(origin[0] - own.x, origin[2] - own.z) > 0.8 ||
+          origin[1] < own.y + 0.85 || origin[1] > own.y + 2.25) {
+        fail("fps_invalid_ray_origin"); return true;
+      }
+      const cp = Math.cos(own.pitch);
+      const forward = [-Math.sin(own.yaw) * cp, Math.sin(own.pitch), -Math.cos(own.yaw) * cp];
+      const rayHits = [];
+      for (const rawRay of rays) {
+        if (!Array.isArray(rawRay) || rawRay.length !== 3) {
+          fail("fps_invalid_ray"); return true;
+        }
+        const vector = rawRay.map(Number);
+        if (!vector.every(Number.isFinite)) { fail("fps_invalid_ray"); return true; }
+        const length = Math.hypot(vector[0], vector[1], vector[2]);
+        if (length < 0.98 || length > 1.02) { fail("fps_invalid_ray"); return true; }
+        const direction = vector.map(value => value / length);
+        // Account for configured weapon spread and small network/input sampling drift.
+        const aimDot = direction[0] * forward[0] + direction[1] * forward[1] + direction[2] * forward[2];
+        if (aimDot < Math.cos(0.16)) {
+          fail("fps_hit_outside_aim_cone"); return true;
+        }
+        let nearestId = null, nearestDistance = Infinity;
+        for (const [candidateId, candidate] of Object.entries(match.players)) {
+          if (candidateId === player.id || !candidate || candidate.awaitingRespawn ||
+              !candidate.stateAt || now - candidate.stateAt > 3000 ||
+              ![candidate.x, candidate.y, candidate.z].every(Number.isFinite)) continue;
+          const hitDistance = fpsRayBoxDistance(origin, direction, candidate, weapon.range);
+          if (hitDistance !== null && hitDistance < nearestDistance) {
+            nearestDistance = hitDistance;
+            nearestId = candidateId;
+          }
+        }
+        if (nearestId !== targetId) {
+          fail(nearestId ? "fps_hit_occluded_by_player" : "fps_hit_ray_missed");
+          return true;
+        }
+        const hitY = origin[1] + direction[1] * nearestDistance;
+        const headshot = hitY >= Number(target.y) + 1.45;
+        const falloff = weapon.falloffStart > 0
+          ? Math.max(weapon.minFalloff, Math.min(1, 1 - (nearestDistance - weapon.falloffStart) / 50))
+          : 1;
+        rayHits.push({ headshot, falloff });
+      }
       if (own.lastShotId !== shotId) {
         if (now - (Number(own.lastShotAt) || 0) < weapon.cooldownMs * 0.9) {
           fail("fps_fire_rate_rejected"); return true;
@@ -1042,7 +1103,10 @@ export class Room {
         fail("fps_duplicate_hit"); return true;
       }
       own.lastShotTargets = (Array.isArray(own.lastShotTargets) ? own.lastShotTargets : []).concat(targetId).slice(0, 8);
-
+      // Ignore client damage claims; derive damage from verified pellet intersections.
+      const damage = Math.min(weapon.maxDamage, Math.max(1, Math.round(rayHits.reduce(
+        (sum, hit) => sum + weapon.pelletDamage * hit.falloff * (hit.headshot ? weapon.headMultiplier : 1), 0
+      ))));
       target.hp = Math.max(0, (Number.isFinite(target.hp) ? target.hp : 100) - damage);
       this.broadcast({
         type: "message",
