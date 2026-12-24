@@ -6443,13 +6443,8 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
           sharedMarketChanged = true;
         } else if (action === "place_limit_order") {
           if (state.halt) throw Object.assign(new Error("市場が停止中のため注文できません。"), { status: 423 });
-          const duplicate = account.ord.find(order =>
-            String(order?.sym || "").toUpperCase() === symbol &&
-            String(order?.side || "").toLowerCase() === side &&
-            // Personal investor orders and company treasury-sale orders are separate inventories.
-            order?.treasurySale !== true
-          );
-          if (duplicate) throw Object.assign(new Error("同じ銘柄・売買区分の注文は1件までです。注文一覧から既存注文を編集または取消してください。"), { status: 409 });
+          // Multiple orders for the same symbol and side are allowed.
+          // getAvailableSellQuantity/getAvailableBuyCash below subtract all existing reservations.
           if (side === "sell") {
             const availableToSell = getAvailableSellQuantity(account, symbol);
             if (q > availableToSell) throw Object.assign(
@@ -6517,12 +6512,8 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
             !Number.isFinite(price * quantity) || !Number.isFinite(price * 100)) {
           throw Object.assign(new Error("数量・指値価格を確認してください。0.01 KCO単位で入力してください。"), { status: 400 });
         }
-        if (account.ord.some(item => item !== order &&
-            String(item?.sym || "").toUpperCase() === symbol &&
-            String(item?.side || "").toLowerCase() === side &&
-            (item?.treasurySale === true) === (order?.treasurySale === true))) {
-          throw Object.assign(new Error("同じ銘柄・売買区分の別注文が存在するため編集できません。重複注文を取消してください。"), { status: 409 });
-        }
+        // Editing one of several same-symbol/same-side orders is supported.
+        // The availability checks below exclude this order and reserve all others.
         if (side === "sell") {
           if (order.treasurySale === true) {
             const treasury = Math.max(0, Math.floor(Number(state.corp?.[symbol]?.treasury) || 0));
