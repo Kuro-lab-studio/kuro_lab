@@ -235,7 +235,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
           }
           if (/INSERT INTO market_news_runtime/.test(sql)) runtimeValue = values[1];
           if (/UPDATE market_shared_state SET state_json=/.test(sql)) {
-            if (simulateMarketTickConflict && /AND version=\\? AND config_version=\\?/.test(sql)) {
+            if (simulateMarketTickConflict && /AND version=\? AND config_version=\?/.test(sql)) {
               simulateMarketTickConflict = false;
               const tickedState = JSON.parse(sharedRow.state_json);
               if (Array.isArray(tickedState.cos) && tickedState.cos[0]) {
@@ -249,7 +249,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
             }
             sharedRow.state_json = values[0];
             sharedRow.version += 1;
-            if (/config_version=config_version\\+1/.test(sql)) sharedRow.config_version += 1;
+            if (/config_version=config_version\+1/.test(sql)) sharedRow.config_version += 1;
             sharedRow.updated_at = new Date().toISOString();
           }
           return { meta: { changes: 1 } };
