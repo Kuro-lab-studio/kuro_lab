@@ -106,3 +106,64 @@ test("Turso batch propagates a failed write and does not report a committed tran
     globalThis.fetch = previousFetch;
   }
 });
+
+
+test("migration status is memoized per Worker env and can be invalidated", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({
+      results: [{
+        type: "ok",
+        response: {
+          type: "execute",
+          result: {
+            cols: [{ name: "status" }],
+            rows: [[{ type: "text", value: "verified" }]]
+          }
+        }
+      }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const env = {
+    TURSO_DATABASE_URL: "https://example-market.turso.io",
+    TURSO_AUTH_TOKEN: "test-token"
+  };
+  try {
+    const first = await getKuroMarketMigrationStatus(env);
+    const second = await getKuroMarketMigrationStatus(env);
+    assert.equal(first.status, "verified");
+    assert.equal(second.status, "verified");
+    assert.equal(calls, 1);
+    clearKuroMarketMigrationStatusCache(env);
+    const third = await getKuroMarketMigrationStatus(env);
+    assert.equal(third.status, "verified");
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("explicit Turso mode avoids migration-ledger reads on DB access", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    throw new Error("unexpected network request");
+  };
+  const env = {
+    TURSO_DATABASE_URL: "https://example-market.turso.io",
+    TURSO_AUTH_TOKEN: "test-token",
+    TURSO_PRIVATE_DATA_KEY: "unused-in-this-test",
+    KURO_MARKET_DB_MODE: "turso"
+  };
+  try {
+    const db = await getKuroMarketDb(env);
+    assert.ok(db);
+    assert.equal(db.__kuroMarketDatabaseSource, "turso");
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
