@@ -64,15 +64,18 @@ test("BOT admin reads share a short resolved-value cache and use index-friendly 
 });
 
 
-test("market API and BOT reuse the original Worker env without per-request DO telemetry", () => {
+test("Turso usage is fetched on demand from the Platform API without per-request Durable Object telemetry", () => {
   const runner = read("market-bot-runner.js");
   const realtime = read("kuro-market-realtime.js");
   const db = read("kuro-market-turso-db.js");
   const snapshotWriter = read("kuro-market-turso.js");
   const migration = read("market-turso-migration.js");
+  const usageAdmin = read("kuro-market-turso-usage-admin.js");
   const admin = read("admin/index.html");
   assert.match(worker, /return handler\(env\)/);
-  assert.doesNotMatch(worker, /createKuroMarketTursoUsageEnv|queueKuroMarketTursoUsage|handleKuroMarketTursoUsageAdmin/);
+  assert.doesNotMatch(worker, /createKuroMarketTursoUsageEnv|queueKuroMarketTursoUsage/);
+  assert.match(worker, /url\.pathname === "\/api\/kuro-market\/turso-usage"/);
+  assert.match(worker, /handleKuroMarketTursoUsageAdmin\(request, env\)/);
   assert.doesNotMatch(runner, /persistTursoUsage|createKuroMarketTursoUsageEnv/);
   assert.match(runner, /handleKuroMarketScheduledBots\(this\.env/);
   assert.doesNotMatch(realtime, /createKuroMarketTursoUsageEnv|snapshotKuroMarketTursoUsageScope/);
@@ -80,9 +83,18 @@ test("market API and BOT reuse the original Worker env without per-request DO te
   assert.doesNotMatch(db, /recordKuroMarketTursoUsage/);
   assert.doesNotMatch(snapshotWriter, /recordKuroMarketTursoUsage/);
   assert.doesNotMatch(migration, /recordKuroMarketTursoUsage/);
-  assert.match(admin, /Cloudflare経由の常時計測は停止しています/);
-  assert.doesNotMatch(admin, /loadMarketTursoUsage\(\)/);
-  assert.doesNotMatch(worker, /api\/kuro-market\/turso-usage/);
+  assert.match(usageAdmin, /https:\/\/api\.turso\.tech\/v1\/organizations/);
+  assert.match(usageAdmin, /TURSO_PLATFORM_API_TOKEN/);
+  assert.match(usageAdmin, /\/usage\?/);
+  assert.match(usageAdmin, /\/stats/);
+  assert.match(usageAdmin, /CACHE_TTL_MS = 60_000/);
+  assert.match(admin, /Turso公式Usage APIの実測値/);
+  assert.match(admin, /loadMarketTursoUsage\(\)/);
+  assert.doesNotMatch(admin, /Cloudflare経由の常時計測は停止しています/);
+  const panelStart = admin.indexOf("async function loadMarketTursoUsage(force=false){");
+  const panelEnd = admin.indexOf("\nasync function loadOpsAnalytics(){", panelStart);
+  assert.ok(panelStart >= 0 && panelEnd > panelStart);
+  assert.doesNotThrow(() => new Function(admin.slice(panelStart, panelEnd)));
 });
 
 test("Turso mode bypasses migration status reads and memoizes fallback status checks", () => {
