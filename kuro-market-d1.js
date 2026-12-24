@@ -3160,6 +3160,7 @@ async function handleKuroMarketCompanyStateSave(db, auth, symbol, body, origin) 
   const updates = [
     { path: companyPath + ".n", value: updatedCompany.n, isJson: false },
     { path: companyPath + ".sec", value: updatedCompany.sec, isJson: false },
+    { path: corpPath + ".auth", value: updatedCorp.auth, isJson: false },
     { path: corpPath + ".info", value: updatedCorp.info, isJson: true },
     { path: corpPath + ".policy", value: updatedCorp.policy, isJson: true },
     { path: corpPath + ".ir", value: updatedCorp.ir, isJson: true },
