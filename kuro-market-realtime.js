@@ -120,7 +120,12 @@ export class KuroMarketRealtime {
       return Response.json({ error: "market_snapshot_unavailable" }, { status: 503 });
     } finally {
       const report = snapshotKuroMarketTursoUsageScope(usageScope);
-      if (report) await storeKuroMarketTursoUsage(this.state, report);
+      if (report) {
+        try { await storeKuroMarketTursoUsage(this.state, report); }
+        catch (usageError) {
+          console.error("[KURO MARKET TURSO USAGE] realtime record failed", String(usageError?.message || usageError).slice(0, 160));
+        }
+      }
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -184,7 +189,12 @@ export class KuroMarketRealtime {
       throw error;
     } finally {
       const report = snapshotKuroMarketTursoUsageScope(usageScope);
-      if (report) await storeKuroMarketTursoUsage(this.state, report);
+      if (report) {
+        try { await storeKuroMarketTursoUsage(this.state, report); }
+        catch (usageError) {
+          console.error("[KURO MARKET TURSO USAGE] alarm record failed", String(usageError?.message || usageError).slice(0, 160));
+        }
+      }
     }
   }
 
