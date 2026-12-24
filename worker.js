@@ -10,6 +10,7 @@ import { handleKuroMarketRequest, handleKuroMarketWorkRequest, handleKuroMarketS
 import { handleKuroMarketShopRequest } from "./kuro-market-shop.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
+import { handleKuroMarketTursoUsageAdmin } from "./kuro-market-turso-usage-admin.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
@@ -6032,6 +6033,10 @@ export default {
         console.error("KURO Market company authentication failed", error?.message || error);
         return json({ error: "会社ログインを処理できませんでした。" }, 503);
       }
+    }
+
+    if (url.pathname === "/api/kuro-market/turso-usage") {
+      return await handleKuroMarketTursoUsageAdmin(request, env);
     }
 
     if (url.pathname === "/api/kuro-market/turso-migration") {
