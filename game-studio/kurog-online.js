@@ -624,7 +624,7 @@ async function connectRoomDurable(roomData, members, session, endpoint) {
       const result = await sendRequest("host-state-update", {
         state: state,
         expectedUpdatedAt: expectedUpdatedAt || null,
-        hostOnly: !!(options && options.hostOnly),
+        hostOnly: true,
       });
       if (result.forbidden) throw new Error("ゲーム状態を更新できるのはルームホストだけです。");
       if (result.invalid) throw new Error("ゲーム状態の形式が正しくありません。");
