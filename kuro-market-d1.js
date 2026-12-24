@@ -6498,8 +6498,12 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
               (!(Number(company.p) > 0) || !(Number(company.o) > 0)))) {
           throw Object.assign(new Error("この銘柄は発行済株式数または初回約定価格が未設定です。初値未成立の場合は指値注文で売買希望を登録してください。"), { status: 409 });
         }
-        const heldShares = await getTotalHeldStockShares(db, symbol);
-        const corp = ensureCompanyShareInventory(state, symbol, heldShares);
+        // Only primary issuance needs a market-wide holdings total to reconcile
+        // company share inventory. Limit/market orders use the user's own account
+        // reservations and must not scan every participant's holdings.
+        const corp = isPrimaryPurchase
+          ? ensureCompanyShareInventory(state, symbol, await getTotalHeldStockShares(db, symbol))
+          : null;
         const issueLotId = isPrimaryPurchase ? String(body.issueLotId || "") : "";
         const issueLot = isPrimaryPurchase
           ? (Array.isArray(corp?.primaryIssueLots) ? corp.primaryIssueLots.find(lot => lot.id === issueLotId) : null)
@@ -6514,7 +6518,10 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
             (action === "place_limit_order" && (!Number.isFinite(price * q) || !Number.isFinite(price * 100)))) {
           throw Object.assign(new Error(isPrimaryPurchase ? "購入できる新株が見つかりません。画面を再読み込みしてください。" : "価格を確認してください。"), { status: 400 });
         }
-        const availableShares = Math.max(0, Math.floor(Number(company.sh) - heldShares - Number(corp?.treasury || 0)));
+        const availableShares = isPrimaryPurchase
+          ? Math.max(0, Math.floor(Number(company.sh) -
+              (await getTotalHeldStockShares(db, symbol)) - Number(corp?.treasury || 0)))
+          : Infinity;
         if (isPrimaryPurchase) {
           if (state.halt) throw Object.assign(new Error("現在、取引は停止されています。"), { status: 423 });
           const result = applyStockTrade(account, state, "buy", symbol, q, price, availableShares, "primary", issueLotId);
