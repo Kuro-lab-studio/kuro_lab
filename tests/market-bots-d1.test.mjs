@@ -9,6 +9,7 @@ import {
   handleKuroMarketScheduledBots,
   normalizeMarketBotInstructionPlan,
   normalizeMarketBotAutopilotPlan,
+  parseMarketBotInstructionModelOutput,
   mergeMarketBotAutopilotPlan,
   resolveMarketBotInstructionSettings,
   rankAggregateCompanies,
@@ -722,6 +723,13 @@ test("scheduled timing mode only executes on configured minute boundaries", asyn
 });
 
 
+test("market BOT AI parser accepts Workers AI JSON Mode object and text envelopes", () => {
+  const objectResponse = { response: { allowed: true, summary: "市場全体の取引を活性化", strategyMode: "active", strategyLevel: 850, activityPercent: 800 } };
+  assert.deepEqual(parseMarketBotInstructionModelOutput(objectResponse), objectResponse.response);
+  assert.deepEqual(parseMarketBotInstructionModelOutput({ response: '{"allowed":true,"summary":"安定運転","strategyMode":"defensive"}' }), { allowed: true, summary: "安定運転", strategyMode: "defensive" });
+  assert.throws(() => parseMarketBotInstructionModelOutput({ response: "I cannot return valid JSON." }), error => error.status === 502);
+  assert.match(botSource, /response_format:\s*\{\s*type:\s*"json_object"/);
+});
 test("market BOT AI instructions are normalized to bounded strategy controls", () => {
   const plan = normalizeMarketBotInstructionPlan({
     allowed: true,
