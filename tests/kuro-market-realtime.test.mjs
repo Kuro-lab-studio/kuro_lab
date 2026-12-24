@@ -84,7 +84,7 @@ test("market realtime event coalesces notifications and broadcasts one current s
   assert.equal(sent[0].fx[0].v, 1.2);
   assert.deepEqual(sent[0].trades.AAA.map(item => item.v), [2, 3]);
   assert.ok(Math.abs(values.get("lastPublishedAt") - sent[0].timestamp) < 1000, "the event cursor stays within the published second");
-  assert.equal(values.get("alarm"), values.get("market-public-snapshot-refresh").requestedAt + 5000, "the realtime DO schedules one coalesced snapshot refresh, not a polling loop");
+  assert.equal(values.get("alarm"), values.get("market-public-snapshot-refresh").requestedAt + 8000, "the realtime DO schedules one coalesced snapshot refresh, not a polling loop");
 });
 
 test("market realtime event does not query Turso when no browser sockets are connected", async () => {
@@ -124,7 +124,7 @@ test("public snapshot refresh requests are coalesced even with no connected clie
   // The first short alarm only arms the five-second coalescing deadline.
   await state.storage.deleteAlarm();
   await realtime.alarm();
-  assert.equal(values.get("alarm"), values.get("market-public-snapshot-refresh").requestedAt + 5000);
+  assert.equal(values.get("alarm"), values.get("market-public-snapshot-refresh").requestedAt + 8000);
   assert.equal(values.get("market-public-snapshot-refresh").sequence, 2);
   assert.equal(dbCalls.reads, 0, "no-socket snapshot refresh waits without an extra database query");
 });
@@ -173,6 +173,42 @@ test("internal Turso usage routes aggregate measured reports without exposing th
   assert.equal(data.tables[0].name, "market_shared_state");
 });
 
+
+test("a slow snapshot rebuild does not block live quote delivery and is retried with backoff", async () => {
+  const sent = [];
+  const socket = { send(value) { sent.push(JSON.parse(value)); }, close() {} };
+  const { state, values, calls } = makeRealtimeState([socket]);
+  const marketState = {
+    cos: [{ s: "AAA", p: 12, o: 10 }],
+    fx: [],
+    priceHistory: { AAA: [[1500, 12, 1]] }
+  };
+  values.set("market-public-snapshot-refresh", {
+    sequence: 4,
+    requestedAt: Date.now() - 20000
+  });
+  const env = {
+    KURO_BACKEND_DB: {
+      prepare(sql) {
+        if (/FROM market_shared_state/.test(sql)) {
+          return { async first() { return { state_json: JSON.stringify(marketState), version: 11 }; } };
+        }
+        return { async all() { throw new Error("snapshot account scan temporarily unavailable"); } };
+      }
+    }
+  };
+  const realtime = new KuroMarketRealtime(state, env);
+
+  await realtime.alarm();
+
+  assert.equal(sent.length, 1, "the current market tick is sent before snapshot rebuilding");
+  assert.equal(sent[0].version, 11);
+  assert.equal(values.get("market-public-snapshot-refresh").sequence, 4,
+    "a failed rebuild keeps its invalidation queued");
+  assert.ok(calls.alarms.at(-1) >= Date.now() + 14900,
+    "failed snapshot work backs off instead of immediately hammering Turso");
+});
+
 test("market realtime responds to ping messages", () => {
   let message = "";
   new KuroMarketRealtime({}, {}).webSocketMessage({ send(value) { message = value; } }, "ping");
@@ -182,6 +218,8 @@ test("market realtime responds to ping messages", () => {
 
 test("market realtime is event-driven and has no periodic self-rescheduling poll", () => {
   assert.match(realtimeSource, /EVENT_DEBOUNCE_MS = 120/);
+  assert.match(realtimeSource, /SNAPSHOT_DEBOUNCE_MS = 8000/);
+  assert.ok(realtimeSource.indexOf("realtime tick delivery failed") < realtimeSource.indexOf("public snapshot refresh deferred"));
   assert.match(realtimeSource, /setAlarm\(Date\.now\(\) \+ EVENT_DEBOUNCE_MS\)/);
   assert.doesNotMatch(realtimeSource, /setAlarm\(Date\.now\(\) \+ 1000\)/);
   assert.match(workerSource, /async function publishKuroMarketRealtime\(env\)/);
