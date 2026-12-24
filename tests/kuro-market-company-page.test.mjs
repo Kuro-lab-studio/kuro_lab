@@ -478,13 +478,16 @@ test("company console exposes an API-backed cancellation form for unsold new sha
   assert.match(worker, /body\.action === "cancel_primary_issue"/);
 });
 
-test("ordinary company saves do not scan every shareholder account or alter issued-share count", () => {
-  const start = worker.indexOf('if (body.action === "save") {');
-  const end = worker.indexOf('if (body.action === "split") {', start + 1);
-  assert.notEqual(start, -1, "company save route exists");
-  assert.notEqual(end, -1, "company split route follows save route");
-  const source = worker.slice(start, end);
-  assert.doesNotMatch(source, /marketAccountAll\(db\)/);
+test("ordinary company saves update only the selected company without scanning shareholder accounts", () => {
+  const route = workerFunction("handleKuroMarketCompanyRequest", "ensureCompanyWorkSchema");
+  assert.match(route, /if \(body\.action === "save"\)\s*\{\s*return await handleKuroMarketCompanyStateSave\(db, auth, symbol, body, origin\);/);
+  const save = workerFunction("handleKuroMarketCompanyStateSave", "handleKuroMarketCompanyRequest");
+  assert.match(save, /json_extract\(state_json,'\$\.cos'\)/);
+  assert.match(save, /json_extract\(state_json,'\$\.corp\.' \+\+ \?\)/);
+  assert.match(save, /json_set\(state_json/);
+  assert.match(save, /AND config_version=\?/);
+  assert.doesNotMatch(save, /marketAccountAll\(db\)/);
+  assert.doesNotMatch(save, /sharedStateForClient\(await getSharedRow\(db\)\)/);
   const validation = workerFunction("validateCompanyState", "handleKuroMarketCompanyRequest");
   assert.match(validation, /発行済株式数は株式管理の専用操作/);
   assert.match(validation, /if \(!equalValue\(before\?\.sh, after\?\.sh\)\)/);
