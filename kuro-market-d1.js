@@ -2105,6 +2105,7 @@ async function guardedBatch(db, operations, optionalOperations = []) {
   return guardedBatchWithOptional(db, operations, optionalOperations);
 }
 function equalValue(left, right) {
+  if (left === right || (left == null && right == null)) return true;
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 }
 function applyCompanyShareIssue(state, symbol, quantity, price, timestamp = new Date().toLocaleString("ja-JP")) {
@@ -2487,7 +2488,13 @@ function createCompanyEarningsStatement(corp, body, symbol, now = new Date().toI
   return record;
 }
 function mergeCompanyScopedState(submitted, current, symbol) {
-  const next = JSON.parse(JSON.stringify(current));
+  // Company writes touch only one company. Keep market-wide data and other
+  // company records by reference instead of cloning the full market state.
+  const next = {
+    ...current,
+    cos: Array.isArray(current.cos) ? current.cos.slice() : [],
+    corp: { ...(current.corp || {}) }
+  };
   const submittedCompany = submitted.cos.find(item => item.s === symbol);
   if (!submittedCompany) {
     throw Object.assign(new Error("会社情報が見つかりません。"), { status: 400 });
@@ -2513,7 +2520,7 @@ function mergeCompanyScopedState(submitted, current, symbol) {
   // Financial statements are append-only and may only be registered through the
   // dedicated server action. Generic company saves cannot add, edit, or remove them.
   submittedCorp.fin = Array.isArray(currentCorp.fin)
-    ? JSON.parse(JSON.stringify(currentCorp.fin)) : [];
+    ? currentCorp.fin : [];
   const currentBusiness = currentCorp.business && typeof currentCorp.business === "object"
     ? currentCorp.business : {};
   const submittedBusiness = submittedCorp.business && typeof submittedCorp.business === "object"
@@ -2533,15 +2540,26 @@ function mergeCompanyScopedState(submitted, current, symbol) {
   return next;
 }
 function validateCompanyState(next, current, symbol) {
-  if (next.cos.length !== current.cos.length || !equalValue(next.cos.map(x => x.s), current.cos.map(x => x.s))) {
+  const currentCompanies = Array.isArray(current.cos) ? current.cos : [];
+  const nextCompanies = Array.isArray(next.cos) ? next.cos : [];
+  if (nextCompanies.length !== currentCompanies.length) {
     throw Object.assign(new Error("会社管理から他社の上場・上場廃止はできません。"), { status: 403 });
   }
-  const before = current.cos.find(x => x.s === symbol);
-  const after = next.cos.find(x => x.s === symbol);
-  for (const oldItem of current.cos) {
-    const newItem = next.cos.find(x => x.s === oldItem.s);
+  const nextCompaniesBySymbol = new Map();
+  for (const item of nextCompanies) {
+    const key = String(item?.s || "");
+    if (!key || nextCompaniesBySymbol.has(key)) {
+      throw Object.assign(new Error("会社管理から他社の上場・上場廃止はできません。"), { status: 403 });
+    }
+    nextCompaniesBySymbol.set(key, item);
+  }
+  const before = currentCompanies.find(x => x.s === symbol);
+  const after = nextCompaniesBySymbol.get(symbol);
+  for (const oldItem of currentCompanies) {
+    const newItem = nextCompaniesBySymbol.get(oldItem.s);
+    if (!newItem) throw Object.assign(new Error("会社管理から他社の上場・上場廃止はできません。"), { status: 403 });
     if (oldItem.s !== symbol) {
-      if (!equalValue(oldItem, newItem)) throw Object.assign(new Error("他社の情報は変更できません。"), { status: 403 });
+      if (oldItem !== newItem && !equalValue(oldItem, newItem)) throw Object.assign(new Error("他社の情報は変更できません。"), { status: 403 });
     } else {
       if (!equalValue(before?.sh, after?.sh)) {
         throw Object.assign(new Error(
@@ -2577,8 +2595,9 @@ function validateCompanyState(next, current, symbol) {
       Number(current.fxUpdatedAt || 0) !== Number(next.fxUpdatedAt || 0)) {
     throw Object.assign(new Error("市場全体の設定は市場管理者だけが変更できます。"), { status: 403 });
   }
-  for (const key of new Set([...Object.keys(current.corp), ...Object.keys(next.corp)])) {
-    if (key !== symbol && !equalValue(current.corp[key], next.corp[key])) {
+  for (const key of new Set([...Object.keys(current.corp || {}), ...Object.keys(next.corp || {})])) {
+    if (key !== symbol && current.corp?.[key] !== next.corp?.[key] &&
+        !equalValue(current.corp?.[key], next.corp?.[key])) {
       throw Object.assign(new Error("他社の会社情報は変更できません。"), { status: 403 });
     }
   }
@@ -3095,6 +3114,111 @@ async function renameMarketCompanySymbol(db, authDb, sharedRow, current, company
   };
 }
 
+async function handleKuroMarketCompanyStateSave(db, auth, symbol, body, origin) {
+  // Read only the company list and this company's record. Market price bars,
+  // news articles, and other companies stay inside Turso while one company is edited.
+  const currentRow = await db.prepare(
+    "SELECT json_extract(state_json,'$.cos') AS cos_json," +
+    "json_extract(state_json,'$.corp.' || ?) AS corp_json," +
+    "version,config_version,updated_at FROM market_shared_state WHERE id=1 LIMIT 1"
+  ).bind(symbol).first();
+  if (!currentRow?.cos_json) {
+    throw Object.assign(new Error("市場データを取得できませんでした。"), { status: 503 });
+  }
+
+  const cos = parseJson(currentRow.cos_json, []);
+  const companyIndex = Array.isArray(cos)
+    ? cos.findIndex(item => String(item?.s || "").toUpperCase() === symbol)
+    : -1;
+  if (companyIndex < 0) {
+    throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
+  }
+  const currentCorp = parseJson(currentRow.corp_json, {});
+  const current = { cos, corp: { [symbol]: currentCorp } };
+  const submittedState = body?.state && typeof body.state === "object" &&
+    !Array.isArray(body.state) ? body.state : {};
+  const submittedCompany = Array.isArray(submittedState.cos)
+    ? submittedState.cos.find(item => String(item?.s || "").toUpperCase() === symbol)
+    : null;
+  const submittedCorp = submittedState.corp?.[symbol];
+  if (!submittedCompany || !submittedCorp || typeof submittedCorp !== "object" ||
+      Array.isArray(submittedCorp)) {
+    throw Object.assign(new Error("会社情報が見つかりません。"), { status: 400 });
+  }
+
+  const submitted = {
+    cos: [initCompany(submittedCompany)],
+    corp: { [symbol]: submittedCorp }
+  };
+  const next = mergeCompanyScopedState(submitted, current, symbol);
+  validateCompanyState(next, current, symbol);
+
+  const updatedCompany = next.cos[companyIndex];
+  const updatedCorp = next.corp[symbol];
+  const companyPath = "$.cos[" + companyIndex + "]";
+  const corpPath = "$.corp." + symbol;
+  const updates = [
+    { path: companyPath + ".n", value: updatedCompany.n, isJson: false },
+    { path: companyPath + ".sec", value: updatedCompany.sec, isJson: false },
+    { path: corpPath + ".info", value: updatedCorp.info, isJson: true },
+    { path: corpPath + ".policy", value: updatedCorp.policy, isJson: true },
+    { path: corpPath + ".ir", value: updatedCorp.ir, isJson: true },
+    { path: corpPath + ".log", value: updatedCorp.log, isJson: true },
+    { path: corpPath + ".business.offers", value: updatedCorp.business.offers, isJson: true }
+  ];
+  if (updatedCorp.site !== undefined) {
+    updates.push({ path: corpPath + ".site", value: updatedCorp.site, isJson: true });
+  }
+
+  const setArguments = [];
+  const bindings = [];
+  for (const item of updates) {
+    setArguments.push("?");
+    bindings.push(item.path);
+    if (item.isJson) {
+      setArguments.push("json(?)");
+      bindings.push(JSON.stringify(item.value));
+    } else {
+      setArguments.push("?");
+      bindings.push(item.value);
+    }
+  }
+  const now = new Date().toISOString();
+  const expectedOffers = currentCorp?.business?.offers === undefined
+    ? "null" : JSON.stringify(currentCorp.business.offers);
+  const updateSql =
+    "UPDATE market_shared_state SET state_json=json_set(state_json," +
+    setArguments.join(",") + ")," +
+    "version=version+1,config_version=config_version+1,updated_at=?,updated_by=? " +
+    "WHERE id=1 AND config_version=? " +
+    "AND COALESCE(json_extract(state_json, ?),'null')=json(?)";
+  const result = await db.prepare(updateSql).bind(
+    ...bindings,
+    now,
+    auth.user.id,
+    Number(currentRow.config_version || 1),
+    corpPath + ".business.offers",
+    expectedOffers
+  ).run();
+  if (Number(result?.meta?.changes || 0) !== 1) {
+    throw Object.assign(new Error(
+      "会社データが同時に更新されました。最新情報を読み込んでから再度保存してください。"
+    ), { status: 409 });
+  }
+
+  await adminAudit(db, auth.user.id, "company_update", null, {
+    symbol, message: String(body.message || "会社情報を更新").slice(0, 200)
+  });
+  return json({
+    ok: true,
+    state: { cos: [updatedCompany], corp: { [symbol]: updatedCorp } },
+    version: Number(currentRow.version || 1) + 1,
+    configVersion: Number(currentRow.config_version || 1) + 1,
+    updatedAt: now,
+    source: "cloudflare-turso"
+  }, 200, origin);
+}
+
 async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   const url = new URL(request.url);
   let body = {};
@@ -3170,6 +3294,9 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
   }
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
   await verifyCompanySession(env, auth.user, symbol, String(body.companySessionToken || ""));
+  if (body.action === "save") {
+    return await handleKuroMarketCompanyStateSave(db, auth, symbol, body, origin);
+  }
   const sharedRow = await ensureSharedState(db);
   const current = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   const company = current.cos.find(item => item.s === symbol);
