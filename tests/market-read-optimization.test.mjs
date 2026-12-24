@@ -70,7 +70,8 @@ test("market trade requests skip chart normalization and order-book-only writes 
   assert.ok(tradeStart >= 0 && tradeEnd > tradeStart);
   const trade = marketApi.slice(tradeStart, tradeEnd);
   assert.match(trade, /orderBookOnlyAction = \["place_limit_order", "cancel_order", "edit_order"\]\.includes\(action\)/);
-  assert.match(trade, /skipChartHistory: true/);
+  assert.match(trade, /const skipChartHistory = orderBookOnlyAction \|\|\s*\["stock_trade", "primary_stock_trade", "fx_trade"\]\.includes\(action\)/);
+  assert.match(trade, /skipChartHistory: true|skipChartHistory\s*\}/);
   assert.match(trade, /const heldShares = isPrimaryPurchase \? await getTotalHeldStockShares\(db, symbol\) : 0/);
   assert.match(trade, /const corp = isPrimaryPurchase[\s\S]*ensureCompanyShareInventory\(state, symbol, heldShares\)/);
   assert.match(trade, /const marketVersionOperation = sharedMarketChanged/);
