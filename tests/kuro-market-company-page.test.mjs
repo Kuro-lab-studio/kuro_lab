@@ -516,15 +516,18 @@ test("company state validation rejects direct issued-share count changes", () =>
   );
 });
 
-test("share issuance uses a version-guarded server update", () => {
+test("share issuance retries against the latest shared state after market-version conflicts", () => {
   const start = worker.indexOf('if (body.action === "issue") {');
   const end = worker.indexOf('if (body.action === "save") {', start + 1);
   assert.notEqual(start, -1, "share issue API route exists");
   assert.notEqual(end, -1, "company save route follows share issue route");
   const source = worker.slice(start, end);
   assert.ok(source.includes('body.action === "issue"'));
-  assert.match(source, /AND version=\? AND config_version=\?/);
+  assert.match(source, /for \(let attempt = 0; attempt < 5; attempt\+\+\)/);
+  assert.match(source, /attempt === 0 \? sharedRow : await getSharedRow\(db\)/);
+  assert.match(source, /AND version=\\? AND config_version=\\?/);
   assert.match(source, /company_share_issue/);
+  assert.match(source, /市場データの更新が続いているため発行できませんでした/);
 });
 
 test("company console exposes a treasury share sale form and submits it through the company API", () => {
