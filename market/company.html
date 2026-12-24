@@ -181,7 +181,7 @@ function authorizedShareLimit(company,corp){
 }
 function ens(s,sym){const c=s.cos.find(x=>x.s===sym);if(!c)return null;let k=s.corp[sym];
  if(!k)k=s.corp[sym]={info:{legal:c.n+' 株式会社',ceo:'',founded:'',hq:'',biz:'',emp:0,url:''},policy:{vision:'',mid:'',div:'none',payout:0,ret:''},cash:0,treasury:0,auth:0,fin:[],ir:[],log:[]};
- k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.site.iconImageUrl=String(k.site.iconImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=Number(k.auth)||0;return k}
+ k.info=k.info||{};k.policy=k.policy||{};k.fin=k.fin||[];k.ir=k.ir||[];k.log=k.log||[];k.business=k.business&&typeof k.business==='object'?k.business:{offers:[]};k.business.offers=Array.isArray(k.business.offers)?k.business.offers:[];k.site=k.site&&typeof k.site==='object'?k.site:{};k.site.heroImageUrl=String(k.site.heroImageUrl||'').slice(0,1200);k.site.iconImageUrl=String(k.site.iconImageUrl||'').slice(0,1200);k.treasury=Number(k.treasury)||0;k.auth=authorizedShareLimit(c,k);return k}
 let S=null,SYM=sessionStorage.getItem(SKS)||'',tab='dash',marketSharedVersion=1,companySaveQueue=Promise.resolve();
 let myEmploymentBySymbol=new Map();
 let companyWorkData={viewerUserId:'',employees:[],invites:[],payroll:[]},companyWorkSearchResults=[],companyWorkQuery='';
