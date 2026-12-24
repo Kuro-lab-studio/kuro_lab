@@ -75,7 +75,8 @@ test("market trade requests skip chart normalization and order-book-only writes 
   assert.match(trade, /const corp = isPrimaryPurchase[\s\S]*ensureCompanyShareInventory\(state, symbol, heldShares\)/);
   assert.match(trade, /const marketVersionOperation = sharedMarketChanged/);
   assert.match(trade, /SET version=version\+1,updated_at=\?,updated_by=\? WHERE id=1 AND version=\?/);
-  assert.match(trade, /sharedMarketChanged \? db\.prepare\([\s\S]*SET state_json=\?/);
+  assert.match(trade, /const marketVersionOperation = sharedMarketChanged\s*\? db\.prepare\(/);
+  assert.match(trade, /UPDATE market_shared_state SET state_json=\?,version=version\+1/);
 
   const matchingStart = marketApi.indexOf("async function executePendingOrders(");
   const matchingEnd = marketApi.indexOf("\nasync function matchAggregateBotOrders", matchingStart);
