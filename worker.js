@@ -8,7 +8,7 @@ import { handleKuroD1AdminActivity, handleKuroD1AdminCheck, handleKuroD1Security
 import { handleKuroMarketCompanyAuth } from "./kuro-market-company-auth-d1.js";
 import { handleKuroMarketRequest, handleKuroMarketWorkRequest, handleKuroMarketScheduledPayroll, handleKuroMarketScheduledNews, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration } from "./kuro-market-d1.js";
 import { handleKuroMarketShopRequest } from "./kuro-market-shop.js";
-import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
+import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshotSerialized, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
@@ -6070,9 +6070,11 @@ export default {
       const forceSnapshot = url.searchParams.get("force") === "1";
       try {
         return await withKuroMarketTursoUsage(request, env, ctx, async scopedEnv => {
-        const snapshot = await readKuroMarketPublicSnapshot(scopedEnv, { force: forceSnapshot });
-        if (!snapshot) return json({ ok: false, error: "market_snapshot_unavailable" }, 503);
-        return new Response(JSON.stringify({ ok: true, snapshot }), {
+        const snapshotJson = await readKuroMarketPublicSnapshotSerialized(scopedEnv, { force: forceSnapshot });
+        if (!snapshotJson) return json({ ok: false, error: "market_snapshot_unavailable" }, 503);
+        // The payload is already validated/persisted JSON. Avoid parsing and
+        // re-stringifying its large OHLCV history in the request Worker.
+        return new Response('{"ok":true,"snapshot":' + snapshotJson + '}', {
           status: 200,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
