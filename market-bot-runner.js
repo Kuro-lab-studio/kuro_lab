@@ -1,3 +1,8 @@
+import {
+  createKuroMarketTursoUsageScope,
+  createKuroMarketTursoUsageEnv,
+  snapshotKuroMarketTursoUsageScope
+} from "./kuro-market-turso-usage.js";
 import { handleKuroMarketScheduledBots } from "./market-bots-d1.js";
 
 const ROUND_INTERVAL_MS = 3000;
@@ -16,6 +21,27 @@ export class KuroMarketBotRunner {
   constructor(state, env) {
     this.state = state;
     this.env = env;
+  }
+
+  async persistTursoUsage(scope) {
+    const report = snapshotKuroMarketTursoUsageScope(scope);
+    if (!report) return;
+    const namespace = this.env?.KURO_MARKET_REALTIME;
+    if (!namespace || typeof namespace.idFromName !== "function") return;
+    try {
+      const id = namespace.idFromName("global-market-feed");
+      const response = await namespace.get(id).fetch("https://kuro-market-realtime.internal/turso-usage/record", {
+        method: "POST",
+        headers: {
+          "X-Kuro-Market-Event": "worker-internal",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(report)
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+    } catch (error) {
+      console.error("[KURO MARKET BOT RUNNER] Turso usage save failed", String(error?.message || error).slice(0, 160));
+    }
   }
 
   async publishRealtimeEvent() {
@@ -122,8 +148,10 @@ export class KuroMarketBotRunner {
     await this.state.storage.put(RUN_STORAGE_KEY, claimed);
 
     let result;
+    const usageScope = createKuroMarketTursoUsageScope("SCHEDULED market BOT round " + (roundIndex + 1));
+    const usageEnv = createKuroMarketTursoUsageEnv(this.env, usageScope);
     try {
-      result = await handleKuroMarketScheduledBots(this.env, {
+      result = await handleKuroMarketScheduledBots(usageEnv, {
         scheduledTime: Number(run.scheduledAt) + roundIndex * ROUND_INTERVAL_MS,
         batchScheduledTime: Number(run.scheduledAt),
         roundIndex
@@ -138,6 +166,8 @@ export class KuroMarketBotRunner {
         roundIndex,
         error: result.error
       });
+    } finally {
+      await this.persistTursoUsage(usageScope);
     }
 
     // A BOT round may commit order/portfolio changes before returning an error.
