@@ -3168,21 +3168,7 @@ window.KURO_GAMES_PLATFORM="pc";
     if (!finished) return;
     NET.matchEndPending = true;
     try {
-      var snapshot = await NET.connection.getDurableState();
-      var current = snapshot && snapshot.state || NET.match;
-      if (!current || current.phase !== 'playing') return;
-      var winner = rows[0] || null;
-      var next = Object.assign({}, current, {
-        phase: 'finished',
-        finishedAt: Date.now(),
-        finishReason: rules.mode,
-        winnerId: winner && winner.id || null,
-        winnerName: winner && winner.name || null,
-        fpsStats: rows.map(function (p) { return { id: p.id, name: p.name, k: p.k, d: p.d }; })
-      });
-      var result = await NET.connection.updateHostState(next, snapshot && snapshot.updatedAt || null);
-      if (result && result.conflict) NET.matchEndPending = false;
-      else if (result && result.forbidden) throw new Error('試合を終了できるのはホストだけです。');
+      await NET.connection.send('fps-finish', { reason: rules.mode });
     } catch (error) {
       NET.matchEndPending = false;
       console.warn('KURO FPS match finish failed:', error && error.message || error);
@@ -3442,6 +3428,8 @@ window.KURO_GAMES_PLATFORM="pc";
       $('mainName').textContent = NET.name;
       try { localStorage.setItem('bfps-net', JSON.stringify({ n: NET.name })); } catch (e) {}
       setLobbyConnected(true);
+      if (window.KuroGames.config && window.KuroGames.config.features &&
+          window.KuroGames.config.features.cloudSave === true) void loadCloudProfile();
       setMsg('lbMsg', 'KUROアカウントに接続しました。');
       showLobby('scrMain');
       await netRefreshRooms();
@@ -3472,7 +3460,7 @@ window.KURO_GAMES_PLATFORM="pc";
       var result = await NET.connection.updateHostState(next, snapshot && snapshot.updatedAt || null);
       if (result && result.forbidden) throw new Error('ゲームを開始できるのはホストだけです。');
       if (result && result.conflict) throw new Error('対戦状態が更新されました。もう一度開始してください。');
-      netStart(next);
+      netStart(result && result.state || next);
     } catch (error) {
       setMsg('rmStatus', error && error.message || 'ゲームを開始できませんでした。');
     }
