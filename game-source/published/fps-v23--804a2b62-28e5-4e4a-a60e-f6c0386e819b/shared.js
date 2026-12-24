@@ -3489,7 +3489,6 @@ window.KURO_GAMES_PLATFORM="pc";
     if (NET.sendT > 0.066) { NET.sendT = 0; netSend({ t: 'st' }); }
     var second = Math.floor(Date.now() / 1000);
     if (NET.lastHudSecond !== second) { NET.lastHudSecond = second; updateNetHud(); }
-    netTryFinishMatch();
     var k = Math.min(1, dt * 12);
     Object.keys(NET.remotes).forEach(function (id) {
       var r = NET.remotes[id]; if (r.tx === undefined) return;
