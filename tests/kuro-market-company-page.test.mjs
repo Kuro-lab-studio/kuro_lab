@@ -483,7 +483,7 @@ test("ordinary company saves update only the selected company without scanning s
   assert.match(route, /if \(body\.action === "save"\)\s*\{\s*return await handleKuroMarketCompanyStateSave\(db, auth, symbol, body, origin\);/);
   const save = workerFunction("handleKuroMarketCompanyStateSave", "handleKuroMarketCompanyRequest");
   assert.match(save, /json_extract\(state_json,'\$\.cos'\)/);
-  assert.match(save, /json_extract\(state_json,'\$\.corp\.' \+\+ \?\)/);
+  assert.match(save, /json_extract\(state_json,'\$\.corp\.' \|\| \?\)/);
   assert.match(save, /json_set\(state_json/);
   assert.match(save, /AND config_version=\?/);
   assert.doesNotMatch(save, /marketAccountAll\(db\)/);
