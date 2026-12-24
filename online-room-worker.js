@@ -975,8 +975,12 @@ export class Room {
           own.awaitingRespawn || target.awaitingRespawn) {
         fail("fps_player_not_ready"); return true;
       }
-      const distance = Math.hypot(own.x - target.x, own.z - target.z, own.y - target.y);
+      const dx = target.x - own.x, dz = target.z - own.z;
+      const distance = Math.hypot(dx, target.y - own.y, dz);
       if (distance > weapon.range) { fail("fps_hit_out_of_range"); return true; }
+      const horizontal = Math.hypot(dx, dz) || 1;
+      const aimDot = ((-Math.sin(own.yaw) * dx) + (-Math.cos(own.yaw) * dz)) / horizontal;
+      if (aimDot < 0.78) { fail("fps_hit_outside_aim_cone"); return true; }
       if (own.lastShotId !== shotId) {
         if (now - (Number(own.lastShotAt) || 0) < weapon.cooldownMs * 0.9) {
           fail("fps_fire_rate_rejected"); return true;
@@ -1019,6 +1023,43 @@ export class Room {
         });
         await this.updateFpsScoreboard();
       }
+      return true;
+    }
+
+    if (eventType === "fps-finish") {
+      if (!player.isHost) { fail("fps_host_required"); return true; }
+      const rules = state.rules && typeof state.rules === "object" ? state.rules : { mode: "free", limit: 0 };
+      const roster = Array.isArray(state.players) ? state.players : [];
+      const rows = roster.map(item => {
+        const entry = match.players && match.players[item.id] || {};
+        return {
+          id: String(item.id),
+          name: String(item.name || "プレイヤー").slice(0, 24),
+          k: Math.max(0, Number(entry.kills) || 0),
+          d: Math.max(0, Number(entry.deaths) || 0),
+        };
+      }).sort((a, b) => b.k - a.k || a.d - b.d);
+      if (rules.mode === "frag" && !rows.some(row => row.k >= Number(rules.limit || 20))) {
+        fail("fps_frag_limit_not_reached"); return true;
+      }
+      if (rules.mode === "time" && Date.now() < Number(state.startedAt || Date.now()) + Number(rules.limit || 300) * 1000) {
+        fail("fps_time_limit_not_reached"); return true;
+      }
+      const top = rows[0] || null;
+      const tie = !!top && rows.filter(row => row.k === top.k).length > 1;
+      const nextState = {
+        ...state,
+        phase: "finished",
+        finishedAt: Date.now(),
+        finishReason: rules.mode,
+        winnerId: top && !tie ? top.id : null,
+        winnerName: top && !tie ? top.name : null,
+        fpsStats: rows,
+      };
+      this.data.state = nextState;
+      this.data.updatedAt = Math.max(Date.now(), (Number(this.data.updatedAt) || 0) + 1);
+      await this.save();
+      this.broadcast({ type: "state", state: nextState, updatedAt: this.data.updatedAt, from: player.id });
       return true;
     }
 
@@ -1149,6 +1190,12 @@ export class Room {
       }
       let nextState = message.state;
       const currentState = this.data.state;
+      if (this.gameId === FPS_GAME_ID && currentState && currentState.phase === "playing" &&
+          this.data.fpsGame && this.data.fpsGame.matchId === currentState.matchId) {
+        this.send(ws, { type: "state-result", requestId,
+          result: { state: currentState, updatedAt: this.data.updatedAt, conflict: false, forbidden: true } });
+        return;
+      }
       if (this.gameId === FPS_GAME_ID && nextState.phase === "playing" &&
           typeof nextState.matchId === "string" && nextState.matchId.length <= 100 &&
           (!this.data.fpsGame || this.data.fpsGame.matchId !== nextState.matchId)) {
