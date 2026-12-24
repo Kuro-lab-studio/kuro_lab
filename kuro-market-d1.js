@@ -3617,13 +3617,35 @@ async function handleKuroMarketCompanyRequest(request, env, db, origin) {
     return json({ ok: true, placement: { recipientUserId, quantity, price, amount, fee }, ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1" }, 200, origin);
   }
   if (body.action === "issue") {
-    const issue = applyCompanyShareIssue(current, symbol, body.quantity, body.price);
-    const now = new Date().toISOString();
-    const update = await db.prepare(
-      "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
-    ).bind(JSON.stringify(current), now, auth.user.id, Number(sharedRow.version || 1), Number(sharedRow.config_version || 1)).run();
-    if (Number(update?.meta?.changes || 0) === 0) {
-      throw Object.assign(new Error("市場データが同時に更新されました。最新データを再読み込みしてから再度発行してください。"), { status: 409 });
+    // Market ticks also advance the shared row version. Re-apply this narrow
+    // company operation to the newest state instead of rejecting a harmless tick
+    // or writing an old quote/history snapshot over the latest market data.
+    let issue = null;
+    let issued = false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const latestRow = attempt === 0 ? sharedRow : await getSharedRow(db);
+      if (!latestRow?.state_json) {
+        throw Object.assign(new Error("最新の市場データを取得できませんでした。"), { status: 503 });
+      }
+      const latestState = normalizeMarketState(parseJson(latestRow.state_json, {}));
+      if (!latestState.cos.some(item => item.s === symbol)) {
+        throw Object.assign(new Error("この企業は上場していません。"), { status: 404 });
+      }
+      issue = applyCompanyShareIssue(latestState, symbol, body.quantity, body.price);
+      const now = new Date().toISOString();
+      const update = await db.prepare(
+        "UPDATE market_shared_state SET state_json=?,version=version+1,config_version=config_version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND config_version=?"
+      ).bind(
+        JSON.stringify(latestState), now, auth.user.id,
+        Number(latestRow.version || 1), Number(latestRow.config_version || 1)
+      ).run();
+      if (Number(update?.meta?.changes || 0) === 1) {
+        issued = true;
+        break;
+      }
+    }
+    if (!issued) {
+      throw Object.assign(new Error("市場データの更新が続いているため発行できませんでした。少し待って再度お試しください。"), { status: 409 });
     }
     await adminAudit(db, auth.user.id, "company_share_issue", null, { symbol, ...issue });
     return json({ ok: true, issue, ...sharedStateForClient(await getSharedRow(db)), source: "cloudflare-d1" }, 200, origin);
