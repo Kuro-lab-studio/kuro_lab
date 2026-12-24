@@ -780,7 +780,9 @@ test("market BOT autopilot normalizes every supported control inside hard bounds
   assert.equal(plan.makerQuoteSizePercent, 200);
   assert.equal(plan.traderOrderSizePercent, 10);
   assert.equal(plan.tradingStartTime, "09:00");
-  assert.throws(() => normalizeMarketBotAutopilotPlan({ summary: "no setting" }), error => error.status === 422);
+  const unchanged = normalizeMarketBotAutopilotPlan({ summary: "調整不要" });
+  assert.equal(unchanged.summary, "調整不要");
+  assert.equal(unchanged.activityPercent, null);
   assert.throws(() => normalizeMarketBotAutopilotPlan({ timingMode: "instant", activityPercent: 100 }), error => error.status === 502);
   assert.throws(() => normalizeMarketBotAutopilotPlan({ tradingStartTime: "9:00", activityPercent: 100 }), error => error.status === 502);
 });
