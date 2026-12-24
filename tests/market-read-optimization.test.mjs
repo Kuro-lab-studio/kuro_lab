@@ -39,7 +39,7 @@ test("market writes debounce expensive public snapshot rebuilding through one Du
   assert.match(realtime, /SNAPSHOT_DEBOUNCE_MS = 5000/);
   assert.match(realtime, /SNAPSHOT_REFRESH_KEY/);
   assert.match(realtime, /url\.pathname === "\/snapshot-refresh"/);
-  assert.match(realtime, /publishKuroMarketPublicSnapshot\(usageEnv\)/);
+  assert.match(realtime, /publishKuroMarketPublicSnapshot\(this\.env\)/);
   assert.match(worker, /kuro-market-realtime\.internal\/snapshot-refresh/);
   assert.doesNotMatch(worker, /await publishKuroMarketPublicSnapshot\(env\);\s*\/\/ The Durable Object/);
 });
@@ -64,34 +64,46 @@ test("BOT admin reads share a short resolved-value cache and use index-friendly 
 });
 
 
-test("Turso usage measurement covers market HTTP APIs, scheduled jobs, BOT rounds and KUROADMIN", () => {
-  const usageAdmin = read("kuro-market-turso-usage-admin.js");
+test("market API and BOT reuse the original Worker env without per-request DO telemetry", () => {
   const runner = read("market-bot-runner.js");
-  const usageModule = read("kuro-market-turso-usage.js");
+  const realtime = read("kuro-market-realtime.js");
+  const db = read("kuro-market-turso-db.js");
   const snapshotWriter = read("kuro-market-turso.js");
   const migration = read("market-turso-migration.js");
-  assert.match(worker, /withKuroMarketTursoUsage\(request, env, ctx/);
-  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market AI companies"/);
-  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market payroll"/);
-  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market economy"/);
-  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED market news"/);
-  assert.match(worker, /withKuroMarketTursoUsageScope\("SCHEDULED public snapshot"/);
-  assert.match(runner, /SCHEDULED market BOT round/);
-  assert.match(runner, /persistTursoUsage\(usageScope\)/);
-  assert.match(usageModule, /rowsRead/);
-  assert.match(usageModule, /rowsWritten/);
-  assert.match(usageModule, /USAGE_RETENTION_DAYS = 35/);
-  assert.match(usageModule, /data\.hours/);
-  assert.match(snapshotWriter, /runTursoPipeline\(env, url, token, requests\)/);
-  assert.match(snapshotWriter, /recordKuroMarketTursoUsage\(env, requests, payload\.results\)/);
-  assert.match(migration, /recordKuroMarketTursoUsage\(env, requests, payload\.results\)/);
-  assert.match(usageAdmin, /verifyKuroMarketAdmin/);
   const admin = read("admin/index.html");
-  assert.match(admin, /KURO MARKET · Turso DB使用量/);
-  assert.match(admin, /marketTursoHourlyUsage/);
-  assert.match(admin, /loadMarketTursoUsage\(\)/);
-  const panelStart = admin.indexOf("async function loadMarketTursoUsage(){");
-  const panelEnd = admin.indexOf("\nasync function loadOpsAnalytics(){", panelStart);
-  assert.ok(panelStart >= 0 && panelEnd > panelStart);
-  assert.doesNotThrow(() => new Function(admin.slice(panelStart, panelEnd)));
+  assert.match(worker, /return handler\(env\)/);
+  assert.doesNotMatch(worker, /createKuroMarketTursoUsageEnv|queueKuroMarketTursoUsage|handleKuroMarketTursoUsageAdmin/);
+  assert.doesNotMatch(runner, /persistTursoUsage|createKuroMarketTursoUsageEnv/);
+  assert.match(runner, /handleKuroMarketScheduledBots\(this\.env/);
+  assert.doesNotMatch(realtime, /createKuroMarketTursoUsageEnv|snapshotKuroMarketTursoUsageScope/);
+  assert.match(realtime, /getKuroMarketDb\(this\.env\)/);
+  assert.doesNotMatch(db, /recordKuroMarketTursoUsage/);
+  assert.doesNotMatch(snapshotWriter, /recordKuroMarketTursoUsage/);
+  assert.doesNotMatch(migration, /recordKuroMarketTursoUsage/);
+  assert.match(admin, /Cloudflare経由の常時計測は停止しています/);
+  assert.doesNotMatch(admin, /loadMarketTursoUsage\(\)/);
+  assert.doesNotMatch(worker, /api\/kuro-market\/turso-usage/);
+});
+
+test("Turso mode bypasses migration status reads and memoizes fallback status checks", () => {
+  const db = read("kuro-market-turso-db.js");
+  assert.match(db, /if \(env\?\.KURO_MARKET_DB_MODE === "turso"\) return createKuroMarketTursoDb\(env\)/);
+  assert.match(db, /const migrationStatusCache = new WeakMap\(\)/);
+  assert.match(db, /MIGRATION_STATUS_CACHE_MS = 15000/);
+  assert.match(db, /clearKuroMarketMigrationStatusCache\(env\)/);
+});
+
+test("BOT admin cache short-circuits schema inspection", () => {
+  const bot = read("market-bots-d1.js");
+  const start = bot.indexOf("async function readBotAdmin(db)");
+  const end = bot.indexOf("\nexport async function handleKuroMarketBotsRequest", start);
+  const block = bot.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.ok(block.indexOf("botAdminReadCache.get(db)") < block.indexOf("ensureMarketTradeAggregationSchema(db)"));
+});
+
+test("company page uses the shared browser snapshot cache", () => {
+  const site = read("market/company-site.html");
+  assert.match(site, /KuroMarketPublicData\.load\(\)/);
+  assert.doesNotMatch(site, /KuroMarketPublicData\.load\(\{force:true\}\)/);
 });

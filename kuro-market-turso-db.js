@@ -1,10 +1,15 @@
-import { recordKuroMarketTursoUsage } from "./kuro-market-turso-usage.js";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const VAULT_TABLE = "market_user_accounts_vault";
 const PROGRESS_TABLE = "market_turso_migration_progress";
 const PAGE_SIZE = 400;
 const adapters = new WeakMap();
+const migrationStatusCache = new WeakMap();
+const MIGRATION_STATUS_CACHE_MS = 15000;
+
+export function clearKuroMarketMigrationStatusCache(env) {
+  if (env && typeof env === "object") migrationStatusCache.delete(env);
+}
 
 function pipelineUrl(value) {
   const raw = String(value || "").trim();
@@ -95,7 +100,6 @@ async function postPipeline(env, requests) {
   if (!response.ok || !payload || !Array.isArray(payload.results)) {
     throw Object.assign(new Error("Turso HTTP request failed (" + response.status + ")"), { status: 503 });
   }
-  recordKuroMarketTursoUsage(env, requests, payload.results);
   return payload.results;
 }
 function buildStatement(sql, args = [], wantRows = true) {
@@ -334,14 +338,20 @@ export function createKuroMarketTursoDb(env) {
 }
 export async function getKuroMarketMigrationStatus(env) {
   if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN) return { status: "not_configured" };
+  const cached = migrationStatusCache.get(env);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
   try {
     const db = createKuroMarketTursoDb(env);
-    return await db.prepare(
+    const value = await db.prepare(
       "SELECT status,table_index,last_rowid,migrated_rows,completed_tables,current_table,last_error FROM " +
       PROGRESS_TABLE + " WHERE id=1 LIMIT 1"
     ).first() || { status: "not_started" };
+    migrationStatusCache.set(env, { value, expiresAt: Date.now() + MIGRATION_STATUS_CACHE_MS });
+    return value;
   } catch (error) {
-    return { status: "unavailable", error: String(error?.message || error).slice(0, 140) };
+    const value = { status: "unavailable", error: String(error?.message || error).slice(0, 140) };
+    migrationStatusCache.set(env, { value, expiresAt: Date.now() + 1000 });
+    return value;
   }
 }
 async function marketTursoReady(env) {
@@ -352,8 +362,9 @@ async function marketTursoReady(env) {
 export async function getKuroMarketDb(env) {
   const d1 = env?.KURO_BACKEND_DB;
   if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN || !env?.TURSO_PRIVATE_DATA_KEY) return d1 || null;
+  if (env?.KURO_MARKET_DB_MODE === "turso") return createKuroMarketTursoDb(env);
   const status = await getKuroMarketMigrationStatus(env);
-  if (String(status?.status || "") === "verified" || env?.KURO_MARKET_DB_MODE === "turso") {
+  if (String(status?.status || "") === "verified") {
     return createKuroMarketTursoDb(env);
   }
   if (["copied", "finalizing", "resetting", "prepared", "tested"].includes(String(status?.status || ""))) return null;
@@ -362,8 +373,9 @@ export async function getKuroMarketDb(env) {
 export async function getKuroMarketAuthDb(env) {
   const d1 = env?.KURO_ADMIN_DB;
   if (!env?.TURSO_DATABASE_URL || !env?.TURSO_AUTH_TOKEN || !env?.TURSO_PRIVATE_DATA_KEY) return d1 || null;
+  if (env?.KURO_MARKET_DB_MODE === "turso") return createKuroMarketTursoDb(env);
   const status = await getKuroMarketMigrationStatus(env);
-  if (String(status?.status || "") === "verified" || env?.KURO_MARKET_DB_MODE === "turso") {
+  if (String(status?.status || "") === "verified") {
     return createKuroMarketTursoDb(env);
   }
   if (["copied", "finalizing", "resetting", "prepared", "tested"].includes(String(status?.status || ""))) return null;

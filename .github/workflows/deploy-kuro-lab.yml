@@ -83,7 +83,7 @@ jobs:
               .github/workflows/deploy-kuro-lab.yml)
                 ;;
               worker.js)
-                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- worker.js | grep -Eq '^\+        // MARKET_(BOT_PRIORITY_SCHEDULER|BACKGROUND_SCHEDULER_LANES_V2):|^\+.*(KURO_MARKET_BOT_RUNNER|KuroMarketBotRunner|KURO_MARKET_TRADE_ARCHIVE_V1|withKuroMarketTursoUsage|snapshotKuroMarketTursoUsageScope|handleKuroMarketTursoUsageAdmin)'; then
+                if git diff --unified=0 "$event_base" "$GITHUB_SHA" -- worker.js | grep -Eq '^\+        // MARKET_(BOT_PRIORITY_SCHEDULER|BACKGROUND_SCHEDULER_LANES_V2):|^\+.*(KURO_MARKET_BOT_RUNNER|KuroMarketBotRunner|KURO_MARKET_TRADE_ARCHIVE_V1|withKuroMarketTursoUsage|snapshotKuroMarketTursoUsageScope|handleKuroMarketTursoUsageAdmin|TURSO_READ_BUDGET_OPTIMIZATION)'; then
                   has_market_change=true
                 else
                   market_only=false

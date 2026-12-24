@@ -54,7 +54,8 @@ test("public company pages automatically reflect registered company information"
   assert.match(html, /iconImageUrl/);
   assert.match(html, /company-link-icon/);
   assert.match(html, /company-identity-icon/);
-  assert.match(html, /KuroMarketPublicData\.load\(\{force:true\}\)/);
+  assert.match(html, /KuroMarketPublicData\.load\(\)/);
+  assert.doesNotMatch(html, /load\(\{force:true\}\)/);
   assert.match(html, /company-product-videos/);
   assert.match(html, /controls playsinline preload="metadata"/);
 });

@@ -1517,22 +1517,10 @@
   </div>
   <section class="panel ops-analytics-panel" id="marketTursoUsagePanel">
    <div class="toolbar">
-    <div><strong>KURO MARKET · Turso DB使用量</strong><div class="sns-muted">Turso SQLの実測値 · API別／テーブル別 · 最大30日</div></div>
-    <div class="filters"><select id="marketTursoUsageDays" class="mode-select" aria-label="計測期間"><option value="7">過去7日</option><option value="30" selected>過去30日</option></select><button class="btn" id="marketTursoUsageRefresh" type="button">更新</button></div>
+    <div><strong>KURO MARKET · Turso DB使用量</strong><div class="sns-muted">Cloudflare経由の常時計測は停止しています。最新のRows Read／Rows WrittenはTurso公式ダッシュボードで確認してください。</div></div>
+    <a class="btn" href="https://turso.tech/app" target="_blank" rel="noopener noreferrer">Turso公式ダッシュボード</a>
    </div>
-   <div class="ops-analytics-grid">
-    <div class="ops-metric"><small>読み込み行数（rows_read）</small><strong id="marketTursoRowsRead">—</strong></div>
-    <div class="ops-metric"><small>書き込み行数（rows_written）</small><strong id="marketTursoRowsWritten">—</strong></div>
-    <div class="ops-metric"><small>SQL実行数</small><strong id="marketTursoStatements">—</strong></div>
-    <div class="ops-metric"><small>SQL実行時間</small><strong id="marketTursoDuration">—</strong></div>
-   </div>
-   <div class="ops-analytics-columns">
-    <section class="analytics-card"><h3>API別の使用量</h3><div class="ops-tablewrap" id="marketTursoUsageSources"><div class="empty">計測データを取得しています…</div></div></section>
-    <section class="analytics-card"><h3>テーブル別の使用量</h3><div class="ops-tablewrap" id="marketTursoUsageTables"><div class="empty">計測データを取得しています…</div></div></section>
-   </div>
-   <div class="toolbar"><div><strong>直近24時間の推移</strong><div class="sns-muted">1時間単位の読み込み行数・書き込み行数</div></div></div>
-   <div class="ops-tablewrap" id="marketTursoHourlyUsage"><div class="empty">時間別データを取得しています…</div></div>
-   <div class="ops-meta" id="marketTursoUsageNote">計測準備中…</div>
+   <div class="ops-meta">この画面はTursoへ計測用リクエストを送信しません。過去に保存されたWorker計測値は最新値ではありません。</div>
   </section>
   <section class="panel ops-analytics-panel">
    <div class="toolbar"><div><strong>定着率</strong><div class="sns-muted">登録後1日・7日・30日以内に再訪した割合。計測開始後に登録したユーザーが対象です。</div></div></div>
@@ -4412,59 +4400,7 @@ async function loadOpsLogs(initial=false){
   $("#opsLogsOutput").insertAdjacentHTML("beforeend",'<div class="ops-log-line is-error"><time>'+esc(new Date().toLocaleTimeString("ja-JP"))+'</time><span class="ops-log-level">ERROR</span><span class="ops-log-service">ADMIN API</span><span class="ops-log-message">'+esc(e.message)+'</span></div>');
  }
 }
-async function loadMarketTursoUsage(){
- const note=$("#marketTursoUsageNote"),sources=$("#marketTursoUsageSources"),tables=$("#marketTursoUsageTables");
- if(!note||!sources||!tables)return;
- note.textContent="Tursoの実測値を取得しています…";
- try{
-  const current=await db.auth.getSession();
-  if(current.error)throw current.error;
-  const token=current.data?.session?.access_token;
-  if(!token)throw new Error("KUROADMINのログイン状態を確認できません。");
-  const days=Math.max(1,Math.min(30,Number($("#marketTursoUsageDays")?.value)||30));
-  const response=await fetch("/api/kuro-market/turso-usage?days="+days,{
-   method:"GET",credentials:"same-origin",cache:"no-store",
-   headers:{Authorization:"Bearer "+token,Accept:"application/json"}
-  });
-  const data=await response.json().catch(()=>null);
-  if(!response.ok||!data?.ok)throw new Error(data?.error||"Turso使用量を取得できませんでした。");
-  const n=value=>Number(value||0).toLocaleString("ja-JP");
-  const totals=data.totals||{};
-  $("#marketTursoRowsRead").textContent=n(totals.rowsRead);
-  $("#marketTursoRowsWritten").textContent=n(totals.rowsWritten);
-  $("#marketTursoStatements").textContent=n(totals.statements);
-  $("#marketTursoDuration").textContent=n(Math.round(Number(totals.durationMs)||0))+" ms";
-  const sourceRows=Array.isArray(data.sources)?data.sources:[];
-  sources.innerHTML=sourceRows.length
-   ?'<table class="ops-analytics-table"><thead><tr><th>API／処理</th><th>要求</th><th>読み込み</th><th>書き込み</th><th>SQL</th></tr></thead><tbody>'+
-    sourceRows.map(row=>'<tr><td>'+esc(row.source)+'</td><td>'+n(row.requests)+'</td><td>'+n(row.rowsRead)+'</td><td>'+n(row.rowsWritten)+'</td><td>'+n(row.statements)+'</td></tr>').join("")+
-    '</tbody></table>'
-   :'<div class="empty">計測データはまだありません。Tursoを使う市場APIが実行されると記録されます。</div>';
-  const tableRows=Array.isArray(data.tables)?data.tables:[];
-  tables.innerHTML=tableRows.length
-   ?'<table class="ops-analytics-table"><thead><tr><th>テーブル</th><th>読み込み</th><th>書き込み</th><th>SQL</th></tr></thead><tbody>'+
-    tableRows.map(row=>'<tr><td>'+esc(row.name)+'</td><td>'+n(row.rowsRead)+'</td><td>'+n(row.rowsWritten)+'</td><td>'+n(row.statements)+'</td></tr>').join("")+
-    '</tbody></table>'
-   :'<div class="empty">テーブル別データはまだありません。</div>';
-  const hourlyRows=Array.isArray(data.hourly)?data.hourly.slice(-24).reverse():[];
-  const hourlyTarget=$("#marketTursoHourlyUsage");
-  hourlyTarget.innerHTML=hourlyRows.length
-   ?'<table class="ops-analytics-table"><thead><tr><th>時間（日本時間）</th><th>読み込み</th><th>書き込み</th><th>SQL</th></tr></thead><tbody>'+
-    hourlyRows.map(row=>'<tr><td>'+esc(new Date(row.hour).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit"}))+'</td><td>'+n(row.rowsRead)+'</td><td>'+n(row.rowsWritten)+'</td><td>'+n(row.statements)+'</td></tr>').join("")+
-    '</tbody></table>'
-   :'<div class="empty">直近24時間の実測データはまだありません。</div>';
-  note.textContent="集計期間："+days+"日 · 集計開始："+(data.trackingStartedAt?new Date(data.trackingStartedAt).toLocaleString("ja-JP"):"データ未記録")+
-   " · Tursoが返したrows_read／rows_writtenの実測値。SQL本文・利用者IDは保存しません。";
- }catch(error){
-  $("#marketTursoRowsRead").textContent="—";$("#marketTursoRowsWritten").textContent="—";
-  $("#marketTursoStatements").textContent="—";$("#marketTursoDuration").textContent="—";
-  sources.innerHTML='<div class="error">'+esc(error.message)+'</div>';
-  tables.innerHTML='<div class="empty">データを表示できません。</div>';
-  note.textContent="Turso使用量の取得に失敗しました。";
- }
-}
 async function loadOpsAnalytics(){
- loadMarketTursoUsage();
  $("#opsActiveChart").innerHTML='<div class="empty">集計中…</div>';
  try{
   const data=await opsInvoke({action:"get_usage_analytics"});
@@ -4743,8 +4679,6 @@ $("#opsAiPermanentPoolsBody").addEventListener("click",event=>{
  selectOpsAiPermanentPool(button.dataset.aiPoolSelect);
 });
 $("#opsAnalyticsRefresh").addEventListener("click",loadOpsAnalytics);
- $("#marketTursoUsageRefresh").addEventListener("click",loadMarketTursoUsage);
- $("#marketTursoUsageDays").addEventListener("change",loadMarketTursoUsage);
 $("#opsOverviewRefresh").addEventListener("click",loadOpsOverview);
 $("#opsRealtimeRefresh").addEventListener("click",loadOpsRealtime);
 $("#opsLogsRefresh").addEventListener("click",()=>loadOpsLogs());

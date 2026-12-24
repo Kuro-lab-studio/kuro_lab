@@ -214,7 +214,7 @@ footer{border-top:1px solid var(--line);background:#fafbfc}
  async function load(){
   if(typeof window.KuroMarketPublicData?.load!=="function"){status("企業データの読み込み機能を利用できません。ページを再読み込みしてください。",true);return}
   try{
-   const snapshot=await window.KuroMarketPublicData.load({force:true});
+   const snapshot=await window.KuroMarketPublicData.load();
    const state=snapshot?.state;
    if(!state||!Array.isArray(state.cos)){status("企業データを取得できませんでした。",true);return}
    if(!validSymbol){directory(state.cos.map(item=>({symbol:item.s,company:item,site:state.corp?.[item.s]?.site||{}})));return}
