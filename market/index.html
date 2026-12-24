@@ -127,6 +127,9 @@ canvas{width:100%;display:block;touch-action:pan-y;cursor:grab;user-select:none;
 .depth-value{position:relative;z-index:1;font-weight:800}
 .board.depth-board .sec{position:relative;z-index:1;display:inline-block;margin-left:4px;font-size:9px;color:var(--sub)}
 .board.depth-board tr.best-ask td,.board.depth-board tr.best-bid td{font-weight:900}
+.board.depth-board tr.issuer-offer-row td{border-top:1px dashed var(--line);background:color-mix(in srgb,var(--brand) 5%,var(--panel))}
+.board.depth-board tr.issuer-offer-row .issuer-buy{display:block;margin:4px 0 0 auto;padding:2px 7px;color:var(--brand);border-color:var(--brand)}
+.board.depth-board tr.issuer-offer-row td.p.sell{color:var(--brand)}
 .board.depth-board tr.best-ask td.p.sell{background:color-mix(in srgb,var(--down) 9%,var(--panel))}
 .board.depth-board tr.best-bid td.p.buy{background:color-mix(in srgb,var(--up) 9%,var(--panel))}
 .board.depth-board .cur td{padding:9px 8px;text-align:center}
@@ -767,6 +770,9 @@ function mBoard(c){
  // The Worker returns the best 10 levels: lowest ask first and highest bid first.
  const asks=levelList(book.asks).sort((a,b)=>a.price-b.price).slice(0,10);
  const bids=levelList(book.bids).sort((a,b)=>b.price-a.price).slice(0,10);
+ // Public primary issues are visible as issuer offers, but stay separate
+ // from ordinary limit orders and their spread/depth calculations.
+ const issuerOffers=primaryOffers(c).slice().sort((a,b)=>b.price-a.price);
  const sumLevels=levels=>levels.reduce((sum,item)=>sum+item.quantity,0);
  const sumOrders=levels=>levels.reduce((sum,item)=>sum+item.orderCount,0);
  const askTotal=Number.isFinite(Number(book.askTotal))?Math.max(0,Number(book.askTotal)):sumLevels(asks);
@@ -782,6 +788,15 @@ function mBoard(c){
  const askCum=new Map(),bidCum=new Map();
  asks.forEach(item=>{askRunning+=item.quantity;askCum.set(item.price.toFixed(2),askRunning)});
  bids.forEach(item=>{bidRunning+=item.quantity;bidCum.set(item.price.toFixed(2),bidRunning)});
+ const issuerRows=issuerOffers.map(offer=>{
+  const width=Math.min(100,Math.max(3,offer.quantity/maxLevel*100));
+  return `<tr class="issuer-offer-row">
+   <td class="cum">—</td>
+   <td class="q sell depth-quantity"><span class="depth-fill ask" style="width:${width}%"></span><span class="depth-value">${f(offer.quantity,0)}</span><span class="sec">企業新株・板外</span><button type="button" class="mini issuer-buy" onclick="openPrimaryOffer('${esc(offer.id)}')">購入</button></td>
+   <td class="p sell">${f(offer.price)} <small>KCO</small><br><small>発行価格</small></td>
+   <td class="p"></td><td class="q"></td><td class="cum"></td>
+  </tr>`;
+ }).join("");
  const sellRows=asks.slice().reverse().map(item=>{
   const width=Math.max(3,item.quantity/maxLevel*100),best=item.price===bestAsk?.price;
   return `<tr class="${best?'best-ask':''}">
@@ -816,12 +831,12 @@ function mBoard(c){
   <div class="book-pressure-label"><span class="buy">買い数量比率 ${f(bidShare,1)}%</span><span class="sell">売り数量比率 ${f(100-bidShare,1)}%</span></div>
   <div class="book-pressure-track" role="img" aria-label="買い板 ${f(bidShare,1)}パーセント、売り板 ${f(100-bidShare,1)}パーセント"><span class="buy-fill" style="width:${bidShare}%"></span><span class="sell-fill" style="width:${100-bidShare}%"></span></div>
  </div>`;
- const empty=!asks.length&&!bids.length?`<tr><td colspan="6" class="note" style="text-align:center;padding:18px">現在、未約定の指値注文はありません。</td></tr>`:"";
+ const empty=!asks.length&&!bids.length&&!issuerOffers.length?`<tr><td colspan="6" class="note" style="text-align:center;padding:18px">現在、未約定の指値注文・企業新株募集はありません。</td></tr>`:"";
  const crossed=spread!==null&&spread<0;
  return `${summary}<div class="scroll"><table class="board depth-board"><thead><tr>
   <th>売累計<br>株数</th><th>売数量<br>（件数）</th><th class="sell-heading">売気配値</th><th class="buy-heading">買気配値</th><th>買数量<br>（件数）</th><th>買累計<br>株数</th>
- </tr></thead><tbody>${sellRows}<tr class="cur"><td colspan="6"><span>現在値</span><strong class="num">${Number(c.p)>0?f(c.p)+' KCO':'—'}</strong>${crossed?'<small class="sell">気配が交差しています</small>':''}</td></tr>${buyRows}${empty}</tbody></table></div>
- <div class="note">各価格の数量・件数を集計しています。累計は表示中の上位10価格帯、板合計は全価格帯が対象です。板は未約定の指値注文で、売買成立済みの取引とは別です。</div>`
+ </tr></thead><tbody>${issuerRows}${sellRows}<tr class="cur"><td colspan="6"><span>現在値</span><strong class="num">${Number(c.p)>0?f(c.p)+' KCO':'—'}</strong>${crossed?'<small class="sell">気配が交差しています</small>':''}</td></tr>${buyRows}${empty}</tbody></table></div>
+ <div class="note">「企業新株・板外」は会社が発行した未購入株式です。購入すると発行価格で会社から直接取得し、購入代金が会社資金に入ります。通常の指値注文・スプレッド・板合計とは別管理です。その他の売買板は未約定の指値注文で、売買成立済みの取引とは別です。</div>`
 }
 function mTradeHistory(c){
  const raw=Array.isArray(S.priceHistory?.[c.s])?S.priceHistory[c.s]:[];
@@ -886,6 +901,14 @@ function primaryOffers(c){
   offers.unshift({id:`legacy-${c.s}`,quantity:available-recorded,price:fallbackPrice,createdAt:'',legacy:true});
  }
  return offers;
+}
+function openPrimaryOffer(id){
+ setBuyType('primary');
+ const selector=$('p_lot');
+ if(selector)selector.value=String(id||'');
+ primaryEstimate();
+ $('primary_order_panel')?.scrollIntoView({behavior:'smooth',block:'center'});
+ $('p_q')?.focus({preventScroll:true});
 }
 function primaryOfferOptions(c){
  const offers=primaryOffers(c);
