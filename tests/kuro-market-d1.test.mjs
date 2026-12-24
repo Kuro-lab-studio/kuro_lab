@@ -61,6 +61,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
     calls,botPortfolioRows,botTradeRows,
     prepare(sql) {
       const make = values => ({
+        sql,
         async first() {
           calls.push({ sql, values, method: "first" });
           if (/FROM market_shared_state/.test(sql)) return sharedRow;
@@ -1161,7 +1162,7 @@ test("market trade retries a transient transaction guard conflict before saving 
     assert.equal(result.account.ord[0].side, "sell");
     assert.equal(result.account.ord[0].q, 2);
     assert.equal(db.calls.filter(call => call.method === "batch").length, 3,
-      "one initial schema batch, one failed save attempt, then one successful retry");
+      "the guarded save fails once and the request succeeds on its single retry");
   });
 });
 
