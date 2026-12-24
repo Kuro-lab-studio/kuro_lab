@@ -687,6 +687,13 @@ function match(){let hit=false;S.ord=S.ord.filter(o=>{const c=S.cos.find(x=>x.s=
 async function tick(){await syncServerMarketState(true)}
 const pv=()=>Object.entries(S.hold).reduce((t,[k,h])=>t+h.q*(S.cos.find(c=>c.s===k)?.p||0),0);
 const pvOpen=()=>Object.entries(S.hold).reduce((t,[k,h])=>t+h.q*(S.cos.find(c=>c.s===k)?.o||0),0);
+const reservedBuyCash=()=>S.ord.reduce((total,order)=>{
+ if(String(order?.side||'').toLowerCase()!=='buy')return total;
+ const q=Math.floor(Number(order?.q)),price=Number(order?.lp);
+ return Number.isSafeInteger(q)&&q>0&&Number.isFinite(price)&&price>0
+  ?total+q*price*(1+FEE):total;
+},0);
+const spendableCash=()=>Math.max(0,Number(S.cash||0)-reservedBuyCash());
 /* ===== ティッカー（流れる） ===== */
 function buildTape(){const sp=(a,t)=>`<span ${a}>${t} <b class="num"></b> <span></span></span>`;
  const it=sp('data-i="1"','KURO平均')+S.cos.map(c=>sp(`data-s="${c.s}"`,c.n)).join('')+S.fx.map(x=>sp(`data-f="${x.k}"`,x.k)).join('');
@@ -750,8 +757,8 @@ function chartTools(id,options={}){
 }
 const hintTxt='<div class="hint">ドラッグで過去へ移動 ／ ホイールまたは＋－で拡大・縮小 ／ カーソルで四本値を表示</div>';
 function marketClockHtml(){return '<div class="market-clock" aria-label="日本時間の現在時刻"><div class="market-clock-main"><span class="market-clock-label">現在時刻 JST</span><strong class="market-clock-time" data-market-clock-time>--:--:--</strong><span class="market-clock-date" data-market-clock-date>----</span></div><span class="market-clock-status" data-market-clock-status>同期中</span></div>'}
-function homeKpi(){const v=pv(),d=v-pvOpen(),tot=v+S.cash+fxv(),ap=avgP(),ao=avgO(),ac=ap!==null&&ao!==null?(ap/ao-1)*100:null;
- return`<div class="card kpi body"><small>総資産</small><div class="big num">${f(tot)}<span class="unit">KCO</span></div><small>現金 ${f(S.cash,0)} ／ 株式 ${f(v,0)} ／ 通貨 ${f(fxv(),0)}</small></div>
+function homeKpi(){const v=pv(),d=v-pvOpen(),reserved=reservedBuyCash(),available=spendableCash(),ap=avgP(),ao=avgO(),ac=ap!==null&&ao!==null?(ap/ao-1)*100:null;
+ return`<div class="card kpi body"><small>完全な資金（現金残高）</small><div class="big num">${f(S.cash,0)}<span class="unit">KCO</span></div><small>新規取引に使える現金 ${f(available,0)} ／ 未約定買い注文の予約 ${f(reserved,0)}</small></div>
  <div class="card kpi body"><small>本日の損益（保有株式）</small><div class="big num ${cls(d)}">${sg(d)}<span class="unit">KCO</span></div><span class="${cls(d)} num">${v?sg(d/(v-d||1)*100)+'%':'—'}</span></div>
  <div class="card kpi body"><small>KURO平均株価</small><div class="big num ${cls(ac)}">${f(ap)}<span class="unit">KCO</span></div><small>${ap===null?'実際の株式約定データはまだありません':`対象：実際に約定した銘柄 ／ 前日比 ${sg(ap-ao)}（${sg(ac)}%）`}</small></div>`}
 function homeMov(){const all=tradedCompanies(),L=[...all].filter(c=>pct(c)!==null).sort((a,b)=>pct(a)-pct(b)),u=L.filter(c=>pct(c)>0).length,dn=L.filter(c=>pct(c)<0).length;
@@ -1318,7 +1325,7 @@ const fxRows=()=>S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr class="row" onc
 Object.assign(views,{
 fxmkt(){const v=fxv(),cs=fxcost(),pl=v-cs;
  const fxNews=(S.news||[]).filter(item=>Array.isArray(item)&&item.length>=2);
- return`<div class="grid g3"><div class="card kpi body"><small>総資産（KCO換算）</small><div class="big num">${f(S.cash+pv()+v)}<span class="unit">KCO</span></div><small>現金 ${f(S.cash,0)} ／ 株式 ${f(pv(),0)} ／ 通貨 ${f(v,0)}</small></div>
+ return`<div class="grid g3"><div class="card kpi body"><small>完全な資金（現金残高）</small><div class="big num">${f(S.cash,0)}<span class="unit">KCO</span></div><small>新規取引に使える現金 ${f(spendableCash(),0)} ／ 未約定買い注文の予約 ${f(reservedBuyCash(),0)}</small></div>
  <div class="card kpi body"><small>保有通貨の評価額</small><div class="big num">${f(v)}<span class="unit">KCO</span></div><small>取得額 ${f(cs)} KCO</small></div>
  <div class="card kpi body"><small>為替の評価損益</small><div class="big num ${cls(pl)}">${sg(pl)}<span class="unit">KCO</span></div><span class="${cls(pl)} num">${sg(cs?pl/cs*100:0)}%</span></div></div>
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>為替レート<span class="pill">実レート</span></h2><div class="scroll"><table>${fxhead}<tbody>${fxRows()}</tbody></table></div><p class="note">${fxStatus()}　1 KCO あたりの外貨レートです。実際の法定通貨とは交換できません。</p></div>
