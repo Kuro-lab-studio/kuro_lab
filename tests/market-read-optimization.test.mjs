@@ -56,7 +56,7 @@ test("market order submission is single-flight and uses a stable idempotency key
   assert.match(marketApi, /idempotentReplay:\s*true/);
 });
 
-test("market order-book-only actions skip chart normalization and avoid rewriting shared market JSON", () => {
+test("market trade requests skip chart normalization and order-book-only writes avoid rewriting shared market JSON", () => {
   const stateNormalizer = marketApi.slice(
     marketApi.indexOf("function normalizeMarketState(value"),
     marketApi.indexOf("\nfunction ", marketApi.indexOf("function normalizeMarketState(value") + 20)
@@ -70,7 +70,7 @@ test("market order-book-only actions skip chart normalization and avoid rewritin
   assert.ok(tradeStart >= 0 && tradeEnd > tradeStart);
   const trade = marketApi.slice(tradeStart, tradeEnd);
   assert.match(trade, /orderBookOnlyAction = \["place_limit_order", "cancel_order", "edit_order"\]\.includes\(action\)/);
-  assert.match(trade, /skipChartHistory: orderBookOnlyAction/);
+  assert.match(trade, /skipChartHistory: true/);
   assert.match(trade, /const marketVersionOperation = sharedMarketChanged/);
   assert.match(trade, /SET version=version\+1,updated_at=\?,updated_by=\? WHERE id=1 AND version=\?/);
   assert.match(trade, /sharedMarketChanged \? db\.prepare\([\s\S]*SET state_json=\?/);
