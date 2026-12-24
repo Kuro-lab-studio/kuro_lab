@@ -265,11 +265,16 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
     async batch(statements) {
       batchCalls++;
       calls.push({ method: "batch", count: statements.length });
-      if (simulateMarketTradeWriteConflict && batchCalls === 2) {
+      const sqlText = statements.map(statement => String(statement?.sql || "")).join("\n");
+      const isUserTradeCommit =
+        /UPDATE market_shared_state SET state_json=\?,version=version\+1,updated_at=\?,updated_by=\? WHERE id=1 AND version=\?/.test(sqlText) &&
+        /UPDATE market_user_accounts SET cash=\?,holdings_json=\?,wallets_json=/.test(sqlText);
+      const isPendingMatcherCommit = /last_tick_ms=CASE WHEN \?=1 THEN \? ELSE last_tick_ms END/.test(sqlText);
+      if (simulateMarketTradeWriteConflict && isUserTradeCommit) {
         simulateMarketTradeWriteConflict = false;
         throw Object.assign(new Error("CHECK constraint failed: ok = 1"), { code: "SQLITE_CONSTRAINT_CHECK" });
       }
-      if (simulatePendingMatcherFailure && batchCalls === 3) {
+      if (simulatePendingMatcherFailure && isPendingMatcherCommit) {
         simulatePendingMatcherFailure = false;
         throw new Error("simulated pending matcher lock");
       }
