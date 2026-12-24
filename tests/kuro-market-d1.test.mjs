@@ -1148,7 +1148,7 @@ test("market trade retries a transient transaction guard conflict before saving 
     };
     const db = fakeDb({
       account: seller, accounts: [seller],
-      state: { ...STATE, orderPolicyVersion: 1 },
+      state: { ...STATE, orderPolicyVersion: 1, legacyOrderCleanupVersion: 1 },
       marketTradeWriteConflictOnce: true
     });
     const response = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", {
