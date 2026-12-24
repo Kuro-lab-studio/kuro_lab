@@ -19,7 +19,7 @@ test("BOT portfolio rows are only persisted when their generated state changes",
   assert.match(botSource, /if\(makerChanged\)addBotUpdate\(roundMakerRow,makerAccount,seedTrades\)/);
   assert.match(botSource, /if\(traderChanged\)addBotUpdate\(roundTraderRow,traderAccount,\[\]\)/);
   assert.match(botSource, /portfolioWrites\+=\(makerChanged\?1:0\)\+\(traderChanged\?1:0\)/);
-  assert.doesNotMatch(botSource, /addBotUpdate\(roundMakerRow,makerAccount,seedTrades\);\s*if\(traderChanged\)/);
+  assert.doesNotMatch(botSource, /^\s*addBotUpdate\(roundMakerRow,makerAccount,seedTrades\);$/m);
 });
 
 test("KURO MARKET high-activity scheduler stays within platform resource limits without custom overrides", () => {
