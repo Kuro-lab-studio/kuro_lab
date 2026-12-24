@@ -320,7 +320,7 @@ async function runMarketBotAutopilot(db, env, setting, state, botRows, scheduled
       mode,summary:plan.summary,changed:merged.changes,before:snapshot.current,after:config
     });
   } catch(error) {
-    const message=String(error?.message||error).replace(/[\\u0000-\\u001f<>]/g," ").slice(0,180);
+    const message=String(error?.message||error).replace(/[\x00-\x1f<>]/g," ").replace(/\s+/g," ").trim().slice(0,180);
     await db.prepare("UPDATE market_bot_settings SET ai_control_last_run_at=?,ai_control_next_review_at=?,ai_control_last_error=?,ai_control_lock_until=0 WHERE id=1 AND ai_control_lock_until=?")
       .bind(now,nextReview,message,lockUntil).run().catch(()=>{});
     Object.assign(setting,{ai_control_last_run_at:now,ai_control_next_review_at:nextReview,ai_control_last_error:message});
