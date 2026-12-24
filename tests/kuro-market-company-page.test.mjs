@@ -793,7 +793,7 @@ test("treasury share retirement is verified and committed by the server", () => 
 
 test("publicly issued shares appear as separately labelled issuer offers in the stock order book", () => {
   const start = marketHtml.indexOf("function mBoard(c){");
-  const end = marketHtml.indexOf("\\nfunction mTradeHistory(", start);
+  const end = marketHtml.indexOf("\nfunction mTradeHistory(", start);
   assert.ok(start >= 0 && end > start);
   const source = marketHtml.slice(start, end);
   assert.ok(source.includes("issuerOffers=primaryOffers(c)"));
