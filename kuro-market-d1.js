@@ -6501,8 +6501,9 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
         // Only primary issuance needs a market-wide holdings total to reconcile
         // company share inventory. Limit/market orders use the user's own account
         // reservations and must not scan every participant's holdings.
+        const heldShares = isPrimaryPurchase ? await getTotalHeldStockShares(db, symbol) : 0;
         const corp = isPrimaryPurchase
-          ? ensureCompanyShareInventory(state, symbol, await getTotalHeldStockShares(db, symbol))
+          ? ensureCompanyShareInventory(state, symbol, heldShares)
           : null;
         const issueLotId = isPrimaryPurchase ? String(body.issueLotId || "") : "";
         const issueLot = isPrimaryPurchase
@@ -6519,8 +6520,7 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
           throw Object.assign(new Error(isPrimaryPurchase ? "購入できる新株が見つかりません。画面を再読み込みしてください。" : "価格を確認してください。"), { status: 400 });
         }
         const availableShares = isPrimaryPurchase
-          ? Math.max(0, Math.floor(Number(company.sh) -
-              (await getTotalHeldStockShares(db, symbol)) - Number(corp?.treasury || 0)))
+          ? Math.max(0, Math.floor(Number(company.sh) - heldShares - Number(corp?.treasury || 0)))
           : Infinity;
         if (isPrimaryPurchase) {
           if (state.halt) throw Object.assign(new Error("現在、取引は停止されています。"), { status: 423 });
