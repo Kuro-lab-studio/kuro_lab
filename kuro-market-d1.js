@@ -176,6 +176,30 @@ async function marketAccountWithOpenOrders(db) {
   ));
 }
 
+// Match only accounts that have an outstanding order for the changed symbol.
+// This avoids parsing and sorting every unrelated account on each order mutation.
+async function marketAccountsWithOpenOrdersForSymbol(db, symbol) {
+  const target = String(symbol || "").trim().toUpperCase();
+  if (!target) return [];
+  return getAll(db.prepare(
+    "SELECT account.user_id,account.cash,account.holdings_json,account.wallets_json,account.orders_json," +
+    "account.history_json,account.fx_history_json,account.version,account.created_at,account.updated_at " +
+    "FROM market_user_accounts AS account " +
+    "WHERE EXISTS (" +
+      "SELECT 1 FROM json_each(CASE WHEN json_valid(account.orders_json)=1 THEN account.orders_json ELSE '[]' END) AS pending " +
+      "WHERE UPPER(COALESCE(json_extract(pending.value,'$.sym'),''))=?" +
+    ")"
+  ).bind(target));
+}
+
+// Public order-book rendering needs no private wallet or transaction-history JSON.
+async function marketAccountsWithOpenOrdersForBook(db) {
+  return getAll(db.prepare(
+    "SELECT user_id,cash,holdings_json,orders_json FROM market_user_accounts " +
+    "WHERE orders_json IS NOT NULL AND orders_json <> '' AND orders_json <> '[]'"
+  ));
+}
+
 async function marketBotPortfolioWithOpenOrders(db) {
   try {
     const rows = await getAll(db.prepare(
@@ -1112,19 +1136,25 @@ async function executeImmediateMarketOrder(db, state, buyerOrSeller, userId, sid
   };
 }
 
-async function executePendingOrders(db, sharedRow) {
+async function executePendingOrders(db, sharedRow, targetSymbol = "") {
   if (!sharedRow) return sharedRow;
   const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, sharedRow);
   sharedRow = staleOrderRepair.sharedRow || sharedRow;
   const state = normalizeMarketState(parseJson(sharedRow.state_json, {}));
   if (state.halt) return sharedRow;
 
-  // Read every account with an open order. The public book aggregates all accounts;
-  // truncating this list would leave visible orders permanently outside the matcher.
-  // Matching is price-time priority: best bid/highest first, best ask/lowest first,
-  // then oldest order.
-  const rows = await marketAccountWithOpenOrders(db);
-  const botRows = await marketBotPortfolioWithOpenOrders(db);
+  // An order mutation only needs to match the changed symbol. Keep the full-book
+  // mode for scheduled/maintenance callers that intentionally reconcile all symbols.
+  const target = String(targetSymbol || "").trim().toUpperCase();
+  const rows = target
+    ? await marketAccountsWithOpenOrdersForSymbol(db, target)
+    : await marketAccountWithOpenOrders(db);
+  const allBotRows = await marketBotPortfolioWithOpenOrders(db);
+  const botRows = target
+    ? allBotRows.filter(row => parseJson(row?.orders_json, []).some(order =>
+        String(order?.sym || "").trim().toUpperCase() === target
+      ))
+    : allBotRows;
   const participantRows = [...rows, ...botRows];
   if (!participantRows.length) return sharedRow;
 
@@ -1158,21 +1188,38 @@ async function executePendingOrders(db, sharedRow) {
       });
     });
   }
+  const entriesBySymbol = new Map();
+  for (const entry of entries) {
+    if (target && entry.symbol !== target) continue;
+    let group = entriesBySymbol.get(entry.symbol);
+    if (!group) {
+      group = { bids: [], asks: [] };
+      entriesBySymbol.set(entry.symbol, group);
+    }
+    group[entry.side === "buy" ? "bids" : "asks"].push(entry);
+  }
+
   let executed = false;
-  const symbols = [...new Set(entries.map(item => item.symbol))];
-  for (const symbol of symbols) {
+  for (const [symbol, group] of entriesBySymbol) {
     const company = state.cos.find(item => item.s === symbol);
     if (!company || !(Number(company.sh) > 0)) continue;
-    const bids = entries.filter(item => item.symbol === symbol && item.side === "buy")
-      .sort((a, b) => b.price - a.price || a.time - b.time || a.index - b.index);
-    const asks = entries.filter(item => item.symbol === symbol && item.side === "sell")
-      .sort((a, b) => a.price - b.price || a.time - b.time || a.index - b.index);
+    const bids = group.bids.sort((a, b) => b.price - a.price || a.time - b.time || a.index - b.index);
+    const asks = group.asks.sort((a, b) => a.price - b.price || a.time - b.time || a.index - b.index);
+    // For each buyer, cache the asks that cannot cause self-execution. Bids are
+    // processed in descending price order, so each buyer's ask cursor only moves forward.
+    const eligibleAsksByBuyer = new Map();
 
     for (const bid of bids) {
+      let eligible = eligibleAsksByBuyer.get(bid.userId);
+      if (!eligible) {
+        eligible = { items: asks.filter(item => item.userId !== bid.userId), cursor: 0 };
+        eligibleAsksByBuyer.set(bid.userId, eligible);
+      }
       while (bid.remaining > 0) {
-        const ask = asks.find(item => item.remaining > 0 &&
-          item.price <= bid.price && item.userId !== bid.userId);
-        if (!ask) break;
+        while (eligible.cursor < eligible.items.length &&
+            eligible.items[eligible.cursor].remaining <= 0) eligible.cursor++;
+        const ask = eligible.items[eligible.cursor];
+        if (!ask || ask.price > bid.price) break;
 
         const treasuryAsk = ask.order?.treasurySale === true;
         const sellerHolding = ask.participant.account.hold?.[symbol];
@@ -1184,6 +1231,7 @@ async function executePendingOrders(db, sharedRow) {
           ask.remaining = 0;
           ask.changed = true;
           ask.participant.changed = true;
+          eligible.cursor++;
           continue;
         }
 
@@ -1280,6 +1328,7 @@ async function executePendingOrders(db, sharedRow) {
           ask.changed = true;
           ask.participant.changed = true;
         }
+        if (ask.remaining <= 0) eligible.cursor++;
       }
     }
   }
@@ -1636,9 +1685,9 @@ async function getClientShareInventory(db, state) {
   return inventory;
 }
 async function getClientOrderBook(db, state) {
-  // Aggregate from each user's actual holdings and orders so a share already
-  // transferred to company treasury can never remain represented as a public ask.
-  const rows = await marketAccountWithOpenOrders(db);
+  // This read path only needs cash, holdings and open orders. Avoid parsing
+  // private wallets and up to 100 recent history entries for every open account.
+  const rows = await marketAccountsWithOpenOrdersForBook(db);
   const botRows = await marketBotPortfolioWithOpenOrders(db);
   const orderRows = [...rows, ...botRows];
   const grouped = {};
@@ -1648,7 +1697,11 @@ async function getClientOrderBook(db, state) {
     if (symbol) grouped[symbol] = { asks: [], bids: [] };
   }
   for (const row of orderRows) {
-    const account = accountFromRow(row);
+    const account = {
+      cash: Number(row?.cash) || 0,
+      hold: parseJson(row?.holdings_json, {}),
+      ord: parseJson(row?.orders_json, [])
+    };
     // Only display bids that remain fully backed by unreserved account cash.
     // This is a read-time safeguard; executePendingOrders persists the same cleanup.
     trimBuyOrdersToCash(account);
@@ -1663,15 +1716,22 @@ async function getClientOrderBook(db, state) {
           Math.max(0, Number(b.order?.createdAtMs) || b.index) ||
         a.index - b.index
       );
+    const treasuryAvailableBySymbol = new Map();
+    for (const order of orders) {
+      if (order?.treasurySale !== true) continue;
+      const symbol = String(order?.sym || "").trim().toUpperCase();
+      const quantity = Math.max(0, Math.floor(Number(order?.q) || 0));
+      if (symbol && quantity > 0) {
+        treasuryAvailableBySymbol.set(symbol, (treasuryAvailableBySymbol.get(symbol) || 0) + quantity);
+      }
+    }
     const remainingBySymbol = new Map();
     const allowedByIndex = new Map();
     for (const { order, index } of sellEntries) {
       const symbol = String(order?.sym || "").trim().toUpperCase();
       if (!symbol || !grouped[symbol]) continue;
       if (!remainingBySymbol.has(symbol)) {
-        const treasuryAvailable = orders
-          .filter(item => item?.treasurySale === true && String(item?.sym || "").toUpperCase() === symbol)
-          .reduce((sum, item) => sum + Math.max(0, Math.floor(Number(item?.q) || 0)), 0);
+        const treasuryAvailable = treasuryAvailableBySymbol.get(symbol) || 0;
         remainingBySymbol.set(symbol, Math.max(0, Math.floor(Number(account.hold?.[symbol]?.q) || 0)) + treasuryAvailable);
       }
       const quantity = Math.floor(Number(order?.q));
