@@ -382,7 +382,10 @@ async function marketTradeAction(payload){
   body:JSON.stringify(payload)
  });
  const data=await response.json().catch(()=>null);
- if(!response.ok||!data?.ok)return{error:data?.error||"取引を保存できませんでした。"};
+ if(!response.ok||!data?.ok){
+   const statusLabel=response.status?("（HTTP "+response.status+"）"):"";
+   return{error:data?.error||("取引APIが正常な保存応答を返しませんでした"+statusLabel+"。画面を再読み込みして再試行してください。")};
+  }
  const marketVersion=Number(data.marketVersion);
  if(Number.isSafeInteger(marketVersion)&&marketVersion>0)S.marketVersion=marketVersion;
  applyMarketAccount(data.account);
