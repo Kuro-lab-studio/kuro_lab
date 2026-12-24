@@ -1108,6 +1108,10 @@ window.KURO_GAMES_PLATFORM="pc";
     if (!owns(P.w)) { setT(el.wname, '素手'); setT(el.ammo, '-'); setT(el.reserve, '-'); setT(el.reload, ''); }
     for (var oi = 0; oi < WEAPONS.length; oi++) WEAPONS[oi].slot.classList.toggle('none', !owns(oi));
     if (shownW !== P.w) { shownW = P.w; WEAPONS.forEach(function (x, i) { x.slot.className = 'slot' + (i === P.w ? ' on' : ''); }); }
+    if (NET && NET.on) {
+      WEAPONS[4].slot.classList.add('none');
+      WEAPONS[4].slot.title = 'オンライン対戦では未対応';
+    } else WEAPONS[4].slot.title = '';
     var hp = Math.max(0, Math.round(P.hp));
     setT(el.hpnum, String(hp));
     el.hpfill.style.width = Math.min(100, hp / M.maxHp * 100) + '%';
@@ -2653,6 +2657,7 @@ window.KURO_GAMES_PLATFORM="pc";
   function switchWeapon(i) {
     var dir = i < P.w ? -1 : 1, stepping = Math.abs(i - P.w) === 1;
     i = (i + WEAPONS.length) % WEAPONS.length;
+    if (NET && NET.on && i === 4) return;
     if (OWN && !OWN[i]) {
       if (!stepping) return;
       for (var n = 0; n < WEAPONS.length && !OWN[i]; n++) i = (i + dir + WEAPONS.length) % WEAPONS.length;
@@ -2665,7 +2670,7 @@ window.KURO_GAMES_PLATFORM="pc";
   var raycaster = new THREE.Raycaster(); raycaster.far = 200;
   var tmpD = new THREE.Vector3(), tmpO = new THREE.Vector3();
   function playerShoot() {
-    if (P.drop) return false;
+    if (P.drop || (NET && NET.on && P.w === 4)) return false;
     if (P.use) cancelUse();
     if (!owns(P.w)) return punch();
     var w = wstat(P.w), s = ws[P.w];
