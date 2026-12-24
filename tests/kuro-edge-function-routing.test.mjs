@@ -184,9 +184,11 @@ test("KURO Admin user list renders profile and equipped store avatars with a saf
   const economy = read("kuro-economy-d1.js");
   assert.ok(edge.includes('select("id,username,display_name,avatar_url").in("id", ids)'));
   assert.ok(edge.includes("avatar_url: profile?.avatar_url || null"));
-  assert.ok(page.includes('"https://api.kurogame.cc.cd/api/kuro-economy/public-cosmetics?userIds="'));
+  assert.ok(page.includes('fetch("/api/kurogame-public/public-cosmetics?userIds="'),
+    "equipped cosmetics should use the current same-origin public API");
   assert.ok(page.includes("data-user-avatar-host"));
-  assert.ok(page.includes('https://api.kurogame.cc.cd/api/kuro-storage-relay?resource='));
+  assert.ok(page.includes('/api/kuro-storage-relay?resource='),
+    "avatar images should use the same-origin Storage Relay");
   assert.ok(page.includes('"/api/supabase-proxy/storage/v1/object/public/"'), "legacy KURO SNS avatar proxy URLs should be normalized to the public Storage Relay");
   assert.ok(page.includes("opsRenderUserAvatar(host,user)"));
   assert.ok(page.includes("ops-user-avatar-fallback"));
