@@ -106,7 +106,9 @@ test("snapshot ordering accepts a fresh post-reset revision and rejects delayed 
   assert.ok(worker.includes('const forceSnapshot = url.searchParams.get("force") === "1"'));
   assert.ok(worker.includes('readKuroMarketPublicSnapshot(scopedEnv, { force: forceSnapshot })'));
   assert.ok(worker.includes('forceSnapshot ? "no-store"'));
-  assert.ok(reader.includes('SNAPSHOT_PATH + (force ? "?force=1" : "")'));
+  assert.ok(reader.includes('const SNAPSHOT_PATH = "/api/kuro-market/public-snapshot"'));
+  assert.doesNotMatch(reader, /\\?force=1/);
+  assert.match(reader, /cachedSnapshot && cacheAge <= STALE_CACHE_MS/);
 });
 
 test("public Worker config never reveals database URL or access tokens", () => {
