@@ -9,6 +9,10 @@ const STATE = "market_trade_archive_state";
 const RETENTION_DAYS = 30;
 const BATCH_SIZE = 50;
 const schemaReady = new WeakMap();
+// Turso database wrappers are created per request. Cache successful DDL setup by
+// the private database URL as well, so a warm Worker isolate does not repeat the
+// full CREATE TABLE/INDEX/TRIGGER batch for every trade request.
+const schemaReadyByTursoUrl = new Map();
 const encoder = new TextEncoder();
 
 function resultRows(value) {
@@ -48,8 +52,15 @@ async function compressJson(value) {
 
 export async function ensureMarketTradeAggregationSchema(db) {
   if (!db || typeof db.prepare !== "function") throw new Error("KURO MARKET database is unavailable");
-  const existing = schemaReady.get(db);
-  if (existing) return existing;
+  const tursoDatabaseUrl = db?.__kuroMarketDatabaseSource === "turso"
+    ? String(db?.env?.TURSO_DATABASE_URL || "").trim()
+    : "";
+  const existing = schemaReady.get(db) ||
+    (tursoDatabaseUrl ? schemaReadyByTursoUrl.get(tursoDatabaseUrl) : null);
+  if (existing) {
+    schemaReady.set(db, existing);
+    return existing;
+  }
 
   const setup = (async () => {
     const statements = [
@@ -203,11 +214,15 @@ export async function ensureMarketTradeAggregationSchema(db) {
   })();
 
   schemaReady.set(db, setup);
+  if (tursoDatabaseUrl) schemaReadyByTursoUrl.set(tursoDatabaseUrl, setup);
   try {
     await setup;
     return true;
   } catch (error) {
     schemaReady.delete(db);
+    if (tursoDatabaseUrl && schemaReadyByTursoUrl.get(tursoDatabaseUrl) === setup) {
+      schemaReadyByTursoUrl.delete(tursoDatabaseUrl);
+    }
     throw error;
   }
 }
