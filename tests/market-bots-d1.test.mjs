@@ -820,6 +820,7 @@ test("scheduled BOT runner loads and invokes AI autopilot outside micro-round co
   assert.match(botSource, /if\(!isContinuation\)await runMarketBotAutopilot\(db,env,setting,state,botRows,scheduledAt\)/);
   assert.match(botSource, /ai_control_last_changed_json/);
   assert.match(botSource, /ai_control_lock_until/);
+  assert.match(botSource, /max_trades_per_tick=\?,cooldown_seconds=\?/);
   assert.match(botSource, /Math\.max\(120000, Math\.min\(300000, intervalMinutes \* 60000\)\)/);
 });
 
