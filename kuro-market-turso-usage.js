@@ -16,11 +16,11 @@ function singleTableForSql(sql) {
   const value = String(sql || "");
   const names = new Set();
   const patterns = [
-    /\\bFROM\\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
-    /\\bJOIN\\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
-    /\\bUPDATE\\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
-    /\\bINTO\\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
-    /\\bCREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?\\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi
+    /\bFROM\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
+    /\bJOIN\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
+    /\bUPDATE\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
+    /\bINTO\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi,
+    /\bCREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+["'`[]?([a-zA-Z_][a-zA-Z0-9_]*)/gi
   ];
   for (const pattern of patterns) {
     let match;
