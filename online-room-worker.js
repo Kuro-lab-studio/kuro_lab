@@ -6,6 +6,13 @@ import { readKuroAiRuntimeSettings, getKuroAiGameSettings, reserveKuroAiRoom, se
 import { recordKuroAiRuntimeMetric, isKuroAiCircuitOpen } from "./kuro-ai/metrics.mjs";
 
 const UNON_GAME_ID = "faa155cb-2143-4361-9a96-dc759d334e46";
+const FPS_GAME_ID = "804a2b62-28e5-4e4a-a60e-f6c0386e819b";
+const FPS_WEAPONS = {
+  0: { cooldownMs: 95, maxDamage: 102, range: 200 },
+  1: { cooldownMs: 200, maxDamage: 135, range: 200 },
+  2: { cooldownMs: 850, maxDamage: 270, range: 120 },
+  3: { cooldownMs: 1200, maxDamage: 420, range: 200 },
+};
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_MESSAGE_BYTES = 32 * 1024;
 const MAX_PLAYERS = 35;
@@ -212,7 +219,7 @@ export class Room {
     this.tail = Promise.resolve();
     this.lifecycleTail = Promise.resolve();
     this.loaded = false;
-    this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [] };
+    this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null };
     this.unonPrivateKey = null;
     this.unonCryptoPromise = null;
   }
@@ -226,7 +233,7 @@ export class Room {
   async load() {
     if (this.loaded) return;
     const saved = await this.state.storage.get("room-state");
-    if (saved && typeof saved === "object") this.data = { unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], ...saved };
+    if (saved && typeof saved === "object") this.data = { unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null, ...saved };
     this.loaded = true;
   }
   async save() {
@@ -878,13 +885,177 @@ export class Room {
         this.loaded = false;
         this.unonPrivateKey = null;
         this.unonCryptoPromise = null;
-        this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [] };
+        this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null };
         console.info("[kuro-online-room] cleared storage after idle timeout");
         return;
       }
       await this.scheduleAlarm();
     });
   }
+
+  async updateFpsScoreboard() {
+    const match = this.data.fpsGame;
+    if (!match || !this.data.state) return;
+    const roster = Array.isArray(this.data.state.players) ? this.data.state.players : [];
+    const stats = roster.map(item => {
+      const entry = match.players && match.players[item.id] || {};
+      return {
+        id: String(item.id),
+        name: String(item.name || "プレイヤー").slice(0, 24),
+        k: Math.max(0, Number(entry.kills) || 0),
+        d: Math.max(0, Number(entry.deaths) || 0),
+      };
+    });
+    this.data.state = { ...this.data.state, fpsStats: stats };
+    this.data.updatedAt = Math.max(Date.now(), (Number(this.data.updatedAt) || 0) + 1);
+    await this.save();
+    this.broadcast({
+      type: "message",
+      message: {
+        id: crypto.randomUUID(),
+        from: "server",
+        type: "fps-scoreboard",
+        data: { players: stats, matchId: match.matchId },
+        at: this.data.updatedAt,
+      },
+    });
+  }
+
+  async handleFpsMessage(ws, player, eventType, payload) {
+    const fail = error => this.send(ws, { type: "error", error });
+    if (this.gameId !== FPS_GAME_ID) { fail("fps_game_not_enabled"); return true; }
+    const state = this.data.state && typeof this.data.state === "object" ? this.data.state : null;
+    const match = this.data.fpsGame;
+    if (!state || state.phase !== "playing" || !match || match.matchId !== state.matchId) {
+      fail("fps_match_not_active"); return true;
+    }
+    const own = match.players && match.players[player.id];
+    if (!own) { fail("fps_player_not_in_match"); return true; }
+    payload = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+
+    if (eventType === "fps-state") {
+      const values = [payload.x, payload.y, payload.z, payload.yaw, payload.pitch].map(Number);
+      if (!values.every(Number.isFinite)) { fail("fps_invalid_position"); return true; }
+      const [x, y, z, yaw, pitch] = values;
+      if (Math.abs(x) > 47.5 || Math.abs(z) > 47.5 || y < -1 || y > 60 ||
+          Math.abs(yaw) > 100000 || Math.abs(pitch) > 1.6) {
+        fail("fps_position_out_of_bounds"); return true;
+      }
+      const now = Date.now();
+      if (own.stateAt && !own.awaitingRespawn) {
+        const elapsed = Math.max(0.05, Math.min(1, (now - own.stateAt) / 1000));
+        const horizontal = Math.hypot(x - own.x, z - own.z);
+        const vertical = Math.abs(y - own.y);
+        if (horizontal > 52 * elapsed + 5 || vertical > 55 * elapsed + 6) {
+          fail("fps_movement_rejected"); return true;
+        }
+      }
+      own.x = x; own.y = y; own.z = z; own.yaw = yaw; own.pitch = pitch; own.stateAt = now;
+      this.broadcast({
+        type: "message",
+        message: { id: crypto.randomUUID(), from: player.id, type: "fps-state",
+          data: { x, y, z, yaw, pitch }, at: now },
+      }, player.id);
+      return true;
+    }
+
+    if (eventType === "fps-hit") {
+      const targetId = String(payload.targetId || "");
+      const target = match.players[targetId];
+      const weapon = FPS_WEAPONS[Number(payload.weapon)];
+      const damage = Number(payload.damage);
+      const shotId = String(payload.shotId || "");
+      if (!targetId || targetId === player.id || !target ||
+          !weapon || !Number.isFinite(damage) || damage < 1 || damage > weapon.maxDamage ||
+          !/^[A-Za-z0-9_-]{1,80}$/.test(shotId)) {
+        fail("fps_invalid_hit"); return true;
+      }
+      const now = Date.now();
+      if (!own.stateAt || !target.stateAt || now - own.stateAt > 3000 || now - target.stateAt > 3000 ||
+          own.awaitingRespawn || target.awaitingRespawn) {
+        fail("fps_player_not_ready"); return true;
+      }
+      const distance = Math.hypot(own.x - target.x, own.z - target.z, own.y - target.y);
+      if (distance > weapon.range) { fail("fps_hit_out_of_range"); return true; }
+      if (own.lastShotId !== shotId) {
+        if (now - (Number(own.lastShotAt) || 0) < weapon.cooldownMs * 0.9) {
+          fail("fps_fire_rate_rejected"); return true;
+        }
+        own.lastShotId = shotId;
+        own.lastShotAt = now;
+        own.lastShotTargets = [];
+      } else if (now - (Number(own.lastShotAt) || 0) > 250) {
+        fail("fps_shot_expired"); return true;
+      }
+      if (Array.isArray(own.lastShotTargets) && own.lastShotTargets.includes(targetId)) {
+        fail("fps_duplicate_hit"); return true;
+      }
+      own.lastShotTargets = (Array.isArray(own.lastShotTargets) ? own.lastShotTargets : []).concat(targetId).slice(0, 8);
+
+      target.hp = Math.max(0, (Number.isFinite(target.hp) ? target.hp : 100) - damage);
+      this.broadcast({
+        type: "message",
+        message: {
+          id: crypto.randomUUID(),
+          from: player.id,
+          type: "fps-hit",
+          data: { targetId, damage, sourceX: own.x, sourceZ: own.z, remainingHp: target.hp },
+          at: now,
+        },
+      });
+      if (target.hp <= 0 && !target.awaitingRespawn) {
+        target.awaitingRespawn = true;
+        target.deaths = (Number(target.deaths) || 0) + 1;
+        own.kills = (Number(own.kills) || 0) + 1;
+        this.broadcast({
+          type: "message",
+          message: {
+            id: crypto.randomUUID(),
+            from: targetId,
+            type: "fps-died",
+            data: { killerId: player.id },
+            at: now,
+          },
+        });
+        await this.updateFpsScoreboard();
+      }
+      return true;
+    }
+
+    if (eventType === "fps-respawn") {
+      if (!own.awaitingRespawn) { fail("fps_respawn_not_allowed"); return true; }
+      own.awaitingRespawn = false;
+      own.hp = 100;
+      own.x = own.y = own.z = null;
+      own.stateAt = 0;
+      own.lastShotAt = 0;
+      own.lastShotId = "";
+      own.lastShotTargets = [];
+      return true;
+    }
+
+    if (eventType === "fps-shot") {
+      const validVector = value => Array.isArray(value) && value.length === 3 &&
+        value.every(v => Number.isFinite(Number(v)) && Math.abs(Number(v)) <= 260);
+      if (!validVector(payload.a) || !validVector(payload.b)) { fail("fps_invalid_shot_visual"); return true; }
+      const ax = Number(payload.a[0]), ay = Number(payload.a[1]), az = Number(payload.a[2]);
+      const bx = Number(payload.b[0]), by = Number(payload.b[1]), bz = Number(payload.b[2]);
+      if (Math.hypot(bx - ax, by - ay, bz - az) > 205) { fail("fps_shot_visual_out_of_range"); return true; }
+      this.broadcast({
+        type: "message",
+        message: { id: crypto.randomUUID(), from: player.id, type: "fps-shot",
+          data: { a: [ax, ay, az], b: [bx, by, bz] }, at: Date.now() },
+      }, player.id);
+      return true;
+    }
+
+    if (eventType === "fps-died") {
+      fail("fps_death_is_server_managed"); return true;
+    }
+    fail("fps_event_not_supported");
+    return true;
+  }
+
   async onMessage(ws, player, raw) {
     if (!this.sockets.has(ws)) return;
     if (typeof raw !== "string" || encoder.encode(raw).byteLength > MAX_MESSAGE_BYTES) {
@@ -978,6 +1149,34 @@ export class Room {
       }
       let nextState = message.state;
       const currentState = this.data.state;
+      if (this.gameId === FPS_GAME_ID && nextState.phase === "playing" &&
+          typeof nextState.matchId === "string" && nextState.matchId.length <= 100 &&
+          (!this.data.fpsGame || this.data.fpsGame.matchId !== nextState.matchId)) {
+        const roster = Array.isArray(nextState.players) ? nextState.players : [];
+        const fpsPlayers = Object.create(null);
+        roster.forEach(item => {
+          if (item && typeof item.id === "string" && item.id.length <= 128) {
+            fpsPlayers[item.id] = {
+              x: null, y: null, z: null, yaw: 0, pitch: 0, stateAt: 0,
+              hp: 100, kills: 0, deaths: 0, awaitingRespawn: false,
+              lastShotAt: 0, lastShotId: "", lastShotTargets: [],
+            };
+          }
+        });
+        const suppliedRules = nextState.rules && typeof nextState.rules === "object" ? nextState.rules : {};
+        const mode = ["free", "frag", "time"].includes(suppliedRules.mode) ? suppliedRules.mode : "free";
+        const limit = mode === "frag"
+          ? Math.max(5, Math.min(100, Math.floor(Number(suppliedRules.limit) || 20)))
+          : mode === "time"
+            ? Math.max(60, Math.min(1800, Math.floor(Number(suppliedRules.limit) || 300)))
+            : 0;
+        this.data.fpsGame = { matchId: nextState.matchId, players: fpsPlayers };
+        nextState = {
+          ...nextState,
+          rules: { mode, limit },
+          fpsStats: roster.map(item => ({ id: String(item.id), name: String(item.name || "プレイヤー"), k: 0, d: 0 })),
+        };
+      }
       // A host roster refresh must not erase votes already accepted by the server.
       // New members have no previous entry, so they still start with false votes.
       if (currentState && currentState.phase === "lobby" && nextState.phase === "lobby" &&
@@ -1120,6 +1319,10 @@ export class Room {
       const eventType = String(message.messageType || "data");
       if (!/^[A-Za-z0-9_-]{1,40}$/.test(eventType)) {
         this.send(ws, { type: "error", error: "invalid_event_type" });
+        return;
+      }
+      if (eventType.indexOf("fps-") === 0) {
+        await this.handleFpsMessage(ws, player, eventType, message.data);
         return;
       }
       if (eventType === "kuro-ai-opponent-added" && player.isHost !== true) {
