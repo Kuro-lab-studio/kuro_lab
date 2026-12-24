@@ -6468,8 +6468,11 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       const staleOrderRepair = await repairConfirmedStaleCoatOrder(db, sharedRow);
       sharedRow = staleOrderRepair.sharedRow || sharedRow;
       const orderBookOnlyAction = ["place_limit_order", "cancel_order", "edit_order"].includes(action);
+      // Every trade request preserves chart arrays as-is. Quote/history mutations
+      // append only the current fill; normalizing all retained OHLCV bars on each
+      // POST was needlessly consuming the Worker CPU budget.
       const state = normalizeMarketState(parseJson(sharedRow.state_json, {}), {
-        skipChartHistory: orderBookOnlyAction
+        skipChartHistory: true
       });
       const userRow = await ensureUserAccount(db, auth.user.id);
       const account = accountFromRow(userRow);
