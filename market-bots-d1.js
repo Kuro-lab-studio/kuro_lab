@@ -814,7 +814,7 @@ export function buildAggregateMarketMakerOrders(
     const totalSpread = maxActivityMode
       ? 0.006 + spreadWave * Math.max(0.001, makerSpreadBps / 20000) + Math.min(0.002, move * 0.02)
       : strategyMode === "active"
-        ? Math.max(0.001, makerSpreadBps / 10000 * (1 - levelSkill))
+        ? Math.max(0, makerSpreadBps / 10000 * (1 - levelSkill))
         : Math.min(0.05, Math.max(0.005, makerSpreadBps / 10000 + move * 0.15));
     const halfSpread = totalSpread / 2;
     let bidPrice = totalSpread <= 1e-9
