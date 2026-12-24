@@ -2338,7 +2338,7 @@ test("confirmed stale coat sell order is removed once without changing account a
   });
 });
 
-test("market refuses immediate sells and duplicate limit sells that use already reserved shares", async () => {
+test("market allows multiple limit sell orders up to remaining shares", async () => {
   await withAuthFetch(async () => {
     const account = {
       user_id: USER_ID, cash: 10000,
@@ -2361,15 +2361,64 @@ test("market refuses immediate sells and duplicate limit sells that use already 
     assert.equal(immediate.status, 400);
     assert.match(immediateResult.error, /売却可能株数/);
 
-    const duplicate = await handleKuroMarketRequest(
+    const additional = await handleKuroMarketRequest(
       request("/api/kuro-market/trade", "POST", {
         action: "place_limit_order", side: "sell", symbol: "KRTC", quantity: 1, limitPrice: 127
       }),
       { KURO_BACKEND_DB: db }
     );
-    const duplicateResult = await duplicate.json();
-    assert.equal(duplicate.status, 409);
-    assert.match(duplicateResult.error, /1件まで/);
+    const additionalResult = await additional.json();
+    assert.equal(additional.status, 200, JSON.stringify(additionalResult));
+    assert.equal(JSON.parse(account.orders_json).length, 2,
+      "a second sell order for the same symbol is retained independently");
+
+    const overReserved = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "sell", symbol: "KRTC", quantity: 3, limitPrice: 128
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const overReservedResult = await overReserved.json();
+    assert.equal(overReserved.status, 400);
+    assert.match(overReservedResult.error, /今回売却可能 2 株/);
+    assert.equal(JSON.parse(account.orders_json).length, 2,
+      "a third order cannot reserve shares already committed to the first two orders");
+  });
+});
+
+test("market allows multiple limit buy orders while reserving cash across all orders", async () => {
+  await withAuthFetch(async () => {
+    const account = {
+      user_id: USER_ID, cash: 5000, holdings_json: "{}", wallets_json: "{}",
+      orders_json: JSON.stringify([
+        { id: "bid-open", side: "buy", sym: "KRTC", q: 1, lp: 1000, createdAtMs: 10 }
+      ]),
+      history_json: "[]", fx_history_json: "[]", version: 1,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({ account, accounts: [account] });
+    const additional = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "buy", symbol: "KRTC", quantity: 1, limitPrice: 3000
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const additionalResult = await additional.json();
+    assert.equal(additional.status, 200, JSON.stringify(additionalResult));
+    assert.equal(JSON.parse(account.orders_json).length, 2,
+      "a second buy order for the same symbol is retained independently");
+
+    const overReserved = await handleKuroMarketRequest(
+      request("/api/kuro-market/trade", "POST", {
+        action: "place_limit_order", side: "buy", symbol: "KRTC", quantity: 1, limitPrice: 1500
+      }),
+      { KURO_BACKEND_DB: db }
+    );
+    const overReservedResult = await overReserved.json();
+    assert.equal(overReserved.status, 400);
+    assert.match(overReservedResult.error, /買い注文に必要な資金が不足/);
+    assert.equal(JSON.parse(account.orders_json).length, 2,
+      "additional bids cannot reserve more than the remaining cash");
   });
 });
 
