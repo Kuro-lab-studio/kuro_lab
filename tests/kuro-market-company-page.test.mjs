@@ -774,7 +774,7 @@ test("company Worker accepts a new product queued for AI metrics and rejects cli
 
 
 test("market detail combines all market participants into one holding total", () => {
-  assert.match(marketHtml, /市場購入可能株数/);
+  assert.match(marketHtml, /市場売り板残数/);
   assert.match(marketHtml, /新規発行残数/);
   assert.match(marketHtml, /participantHeldShares/);
   assert.match(marketHtml, /市場参加者保有（全体）/);
@@ -783,7 +783,9 @@ test("market detail combines all market participants into one holding total", ()
   assert.match(marketHtml, /S\.orderBook/);
   assert.match(marketHtml, /売り板合計/);
   assert.match(marketHtml, /買い板合計/);
-  assert.match(marketHtml, /市場で購入できる残数/);
+  assert.match(marketHtml, /市場売り板残数/);
+  assert.match(marketHtml, /book\.askTotal/);
+  assert.doesNotMatch(marketHtml, /inventory\.secondaryAvailableShares/);
   assert.match(marketHtml, /新株発行・募集の残数/);
 });
 
