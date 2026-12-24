@@ -34,7 +34,11 @@ test("market BOT settings schema supports cadence, activity, order sizing, timin
  for(const column of [
   "min_interval_seconds","max_symbols_per_tick","activity_percent","max_order_value_kco",
   "level","strategy_mode","strategy_levels_json","timing_mode","adaptive_frequency","trading_start_minute","trading_end_minute",
-  "ai_instruction","ai_instruction_config_json","ai_instruction_active","ai_instruction_updated_at"
+  "ai_instruction","ai_instruction_config_json","ai_instruction_active","ai_instruction_updated_at",
+  "ai_control_mode","ai_control_locks_json","ai_control_goal","ai_control_interval_minutes",
+  "ai_control_last_run_at","ai_control_next_review_at","ai_control_last_summary","ai_control_last_error",
+  "ai_control_last_config_json","ai_control_last_changed_json","ai_control_lock_until",
+  "maker_spread_bps","maker_quote_size_percent","trader_order_size_percent"
  ])assert.ok(settings.createSql.includes(column),"missing setting column "+column);
 });
 
