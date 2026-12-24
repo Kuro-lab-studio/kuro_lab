@@ -562,7 +562,7 @@ body.touch #pickHint { bottom: 186px; }
     <div id="scope" hidden></div>
     <div id="hitm"></div>
     <div id="vig"></div>
-    <div id="netHud" class="panel" hidden><span id="nhRoom"></span><span id="nhKd"></span></div>
+    <div id="netHud" class="panel" hidden><span id="nhRoom"></span><span id="nhKd"></span><span id="nhTime"></span></div>
     <div id="sb" class="card" hidden style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(460px,92%)"><div class="big2">スコアボード</div><div class="rooms" id="sbBody"></div></div>
     <div id="banner"></div>
     <div id="pops"></div>
@@ -600,6 +600,7 @@ body.touch #pickHint { bottom: 186px; }
         <div class="stats" id="lvText"></div><div class="bar"><i id="xpFill"></i></div>
         <div class="lrow">
           <label class="fld">武器スキン<select id="skin"></select></label>
+          <label class="fld">初期特典<select id="perk"></select></label>
         </div>
         <details><summary id="achSum">実績</summary><div id="achList"></div></details>
       </div>
@@ -753,6 +754,13 @@ body.touch #pickHint { bottom: 186px; }
         <div class="room-status msg" id="rmStatus" aria-live="polite"></div>
         <div class="lab">参加プレイヤー</div>
         <ul class="plist" id="rmPlayers"></ul>
+        <label class="fld" id="fpsRuleField">対戦ルール
+          <select id="fpsRule">
+            <option value="free">フリー対戦</option>
+            <option value="frag">キル数制（20キル）</option>
+            <option value="time">時間制（5分）</option>
+          </select>
+        </label>
         <div class="lrow room-actions">
           <button class="btn" id="rmStart" type="button">ゲーム開始</button>
           <button class="btn sub2" id="rmLeave" type="button">ルームを退出</button>
