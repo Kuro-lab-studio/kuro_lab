@@ -1,5 +1,6 @@
 const USAGE_KEY = "market-turso-usage-v1";
 const USAGE_RETENTION_DAYS = 35;
+const USAGE_HOURLY_RETENTION_HOURS = 72;
 const MAX_TABLES_PER_REPORT = 24;
 
 function safeNumber(value) {
@@ -171,7 +172,7 @@ export async function storeKuroMarketTursoUsage(state, report) {
   for (const oldDay of Object.keys(data.days)) {
     if (oldDay < minimum) delete data.days[oldDay];
   }
-  const minimumHour = new Date(now - USAGE_RETENTION_DAYS * 86400000).toISOString().slice(0, 13);
+  const minimumHour = new Date(now - USAGE_HOURLY_RETENTION_HOURS * 3600000).toISOString().slice(0, 13);
   for (const oldHour of Object.keys(data.hours)) {
     if (oldHour < minimumHour) delete data.hours[oldHour];
   }
