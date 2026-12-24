@@ -154,8 +154,8 @@ export function normalizeMarketBotAutopilotPlan(value) {
     makerQuoteSizePercent: integerSetting("makerQuoteSizePercent", 10, 200),
     traderOrderSizePercent: integerSetting("traderOrderSizePercent", 10, 200)
   };
-  if (!MARKET_BOT_AI_CONTROL_FIELDS.some(key => plan[key] !== null)) {
-    throw Object.assign(new Error("AIが変更可能な運転設定を返しませんでした。"), { status: 422 });
+  if (!MARKET_BOT_AI_CONTROL_FIELDS.some(key => plan[key] !== null) && !plan.summary) {
+    plan.summary = "現在の設定を維持します。";
   }
   return plan;
 }
