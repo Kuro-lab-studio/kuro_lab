@@ -1518,7 +1518,7 @@ export async function handleKuroMarketBotsRequest(request, env) {
       if (!MARKET_BOT_AI_CONTROL_INTERVALS.has(intervalMinutes)) throw Object.assign(new Error("AI判断間隔は5・10・15・30・60分から選択してください。"), { status: 400 });
       const locks = Array.isArray(body.lockedItems) ? [...new Set(body.lockedItems.map(String))] : [];
       if (locks.some(key => !MARKET_BOT_AI_CONTROL_FIELDS.includes(key))) throw Object.assign(new Error("手動ロック項目が正しくありません。"), { status: 400 });
-      const goal = String(body.goal || "").replace(/[\\u0000-\\u001f]/g, " ").replace(/\\s+/g, " ").trim();
+      const goal = String(body.goal || "").replace(/[\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim();
       if (goal.length > 500) throw Object.assign(new Error("AI運転目標は500文字以内で入力してください。"), { status: 413 });
       await db.prepare(
         "UPDATE market_bot_settings SET ai_control_mode=?,ai_control_locks_json=?,ai_control_goal=?,ai_control_interval_minutes=?," +
