@@ -978,7 +978,8 @@ let issueInProgress=false;
 function raise(){const c=cur(),k=K(),q=Math.floor(inp('r_q')),pp=txt('r_p'),pr=pp?+pp:c.p;if(issueInProgress)return;if(!(q>0)||!(pr>0)||!Number.isFinite(pr))return toast('発行株数と発行価格を正しく入力してください',1);
  if(c.sh+q>k.auth)return toast(`発行可能株式総数（${f(k.auth,0)}株）を超えます。先に定款変更で上限を引き上げてください`,1);
  const dil=q/(c.sh+q)*100;
- go({title:'新株を発行します',danger:dil>=10,ok:'発行する',lines:[`${f(q,0)}株を1株 ${f(pr)} KCO で発行`,'発行時の会社入金：0 KCO（会社資金は変わりません）','投資家が新株を初めて購入した時点で、実際の購入金額が会社資金へ入金されます。','初回購入後の投資家同士の売買では会社資金は増えません。',`発行済株式数：${f(c.sh,0)} → ${f(c.sh+q,0)}（既存株主の希薄化 ${f(dil)}%）`,'市場一覧の発行済株式数・時価総額・経済ニュースに反映されます。','株価自体は発行価格に合わせて自動変更しません。']},
+ go({title:'新株を発行します',danger:dil>=10,ok:'発行する',lines:[`${f(q,0)}株を1株 ${f(pr)} KCO で発行`,'発行時の会社入金：0 KCO（会社資金は変わりません）','投資家が新株を初めて購入した時点で、実際の購入金額が会社資金へ入金されます。','初回購入後の投資家同士の売買では会社資金は増えません。',`発行済株式数：${f(c.sh,0)} → ${f(c.sh+q,0)}（既存株主の希薄化 ${f(dil)}%）`,'市場一覧の発行済株式数・時価総額・経済ニュースに反映されます。',
+  '銘柄詳細の売買板に「企業新株・板外」として表示し、「購入」から発行価格で取得できます。','株価自体は発行価格に合わせて自動変更しません。']},
   ()=>{if(issueInProgress)return;issueInProgress=true;void(async()=>{
    try{
     const result=await window.kuroMarketCompanyApi('POST',{action:'issue',symbol:SYM,quantity:q,price:pr,configVersion:marketSharedVersion});
