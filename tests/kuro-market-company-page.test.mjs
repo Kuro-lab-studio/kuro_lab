@@ -796,16 +796,16 @@ test("publicly issued shares appear as separately labelled issuer offers in the 
   const end = marketHtml.indexOf("\\nfunction mTradeHistory(", start);
   assert.ok(start >= 0 && end > start);
   const source = marketHtml.slice(start, end);
-  assert.match(source, /issuerOffers=primaryOffers\\(c\\)/);
-  assert.match(source, /issuer-offer-row/);
-  assert.match(source, /企業新株・板外/);
-  assert.match(source, /openPrimaryOffer/);
-  assert.match(source, /!asks.length&&!bids.length&&!issuerOffers.length/);
-  assert.match(source, /通常の指値注文・スプレッド・板合計とは別管理/);
+  assert.ok(source.includes("issuerOffers=primaryOffers(c)"));
+  assert.ok(source.includes("issuer-offer-row"));
+  assert.ok(source.includes("企業新株・板外"));
+  assert.ok(source.includes("openPrimaryOffer"));
+  assert.ok(source.includes("!asks.length&&!bids.length&&!issuerOffers.length"));
+  assert.ok(source.includes("通常の指値注文・スプレッド・板合計とは別管理"));
   const openSource = functionSource(marketHtml, "openPrimaryOffer", "primaryOfferOptions");
-  assert.match(openSource, /setBuyType\\('primary'\\)/);
-  assert.match(openSource, /selector\\.value=String\\(id\\|\\|''\\)/);
-  assert.match(openSource, /primaryEstimate\\(\\)/);
+  assert.ok(openSource.includes("setBuyType('primary')"));
+  assert.ok(openSource.includes("selector.value=String(id||'')"));
+  assert.ok(openSource.includes("primaryEstimate()"));
 });
 
 test("stock order book is placed immediately below the selected stock chart", () => {
