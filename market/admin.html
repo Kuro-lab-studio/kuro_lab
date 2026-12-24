@@ -557,6 +557,47 @@ function saveMarketBotSettings(){
    }catch(error){toast(error?.message||'BOT設定を保存できませんでした',1);}
   })()});
 }
+async function applyMarketBotInstruction(){
+ if(!need())return;
+ const instruction=String($('marketBotInstruction')?.value||'').trim();
+ if(!instruction){toast('AIへの指示を入力してください',1);return;}
+ go({title:'市場BOT AIに指示を解析させます',ok:'解析して適用',lines:[
+  instruction.slice(0,180),
+  'Cloudflare Workers AIで一度だけ解析し、許可されたBOT設定に変換します。',
+  '現金・保有株・注文上限・市場の停止条件などは変更しません。'
+ ]},()=>{(async()=>{
+  try{
+   marketBotData=await window.marketAdminApi('POST',{action:'instruction',instruction},null,'/api/kuro-market/bots');
+   marketBotError='';render();toast('AI指令を適用しました');
+  }catch(error){toast(error?.message||'AI指令を適用できませんでした',1);}
+ })()});
+}
+function setMarketBotInstructionActive(active){
+ if(!need())return;
+ const enabled=active===true;
+ go({title:enabled?'AI指令を再開します':'AI指令を一時停止します',ok:enabled?'再開する':'一時停止する',lines:[
+  enabled?'保存済みのAI指令を次のBOT判断から再び適用します。':'AI指令の上書きだけを停止し、保存した文章と解釈結果は残します。',
+  '基本の市場BOT設定はそのまま利用します。'
+ ]},()=>{(async()=>{
+  try{
+   marketBotData=await window.marketAdminApi('POST',{action:'instruction_toggle',enabled},null,'/api/kuro-market/bots');
+   marketBotError='';render();toast(enabled?'AI指令を再開しました':'AI指令を一時停止しました');
+  }catch(error){toast(error?.message||'AI指令の状態を変更できませんでした',1);}
+ })()});
+}
+function clearMarketBotInstruction(){
+ if(!need())return;
+ go({title:'AI指令を解除します',ok:'解除する',danger:true,word:'解除',lines:[
+  '保存した指示文とAIの解釈結果を削除します。',
+  '通常の市場BOT設定に戻ります。'
+ ]},()=>{(async()=>{
+  try{
+   marketBotData=await window.marketAdminApi('POST',{action:'instruction_clear'},null,'/api/kuro-market/bots');
+   marketBotError='';render();toast('AI指令を解除しました');
+  }catch(error){toast(error?.message||'AI指令を解除できませんでした',1);}
+ })()});
+}
+
 async function loadMarketAiCompanies(){
  try{marketAiCompanyData=await window.marketAdminApi('GET',null,null,'/api/kuro-market/ai-companies');marketAiCompanyError='';}
  catch(error){marketAiCompanyError=error?.message||'AI経営企業を読み込めませんでした';}
@@ -717,6 +758,18 @@ bots(){
   const trades=Array.isArray(data.trades)?data.trades:[];
   const bots=Array.isArray(data.bots)?data.bots:[];
   const batches=Array.isArray(data.batches)?data.batches:[];
+  const aiInstruction=String(settings.aiInstruction||'');
+  const aiInstructionActive=settings.aiInstructionActive===true;
+  const aiInstructionConfig=settings.aiInstructionConfig&&typeof settings.aiInstructionConfig==='object'?settings.aiInstructionConfig:{};
+  const strategyLabels={active:'活況化',trend:'トレンド追従',volatility:'変動対応',defensive:'資産保護',news:'ニュース反応',balanced:'バランス'};
+  const aiInstructionDetails=[
+    aiInstructionConfig.strategyMode?'戦略：'+(strategyLabels[aiInstructionConfig.strategyMode]||aiInstructionConfig.strategyMode):'',
+    aiInstructionConfig.strategyLevel?'戦略レベル：Lv.'+aiInstructionConfig.strategyLevel:'',
+    aiInstructionConfig.activityPercent?'活動度：'+aiInstructionConfig.activityPercent+'%':'',
+    aiInstructionConfig.minIntervalMinutes?'実行間隔：'+aiInstructionConfig.minIntervalMinutes+'分':'',
+    aiInstructionConfig.maxSymbolsPerTick?'対象銘柄数：'+aiInstructionConfig.maxSymbolsPerTick:'',
+    typeof aiInstructionConfig.adaptiveFrequency==='boolean'?'頻度自動調整：'+(aiInstructionConfig.adaptiveFrequency?'ON':'OFF'):''
+  ].filter(Boolean).join(' ／ ');
   const k=(label,value,sub)=>'<div class="card kpi body"><small>'+label+'</small><div class="big num">'+value+'</div><small>'+sub+'</small></div>';
   const selected=(value,current)=>String(value)===String(current)?'selected':'';
   const botCards=bots.map(bot=>{
@@ -763,6 +816,18 @@ bots(){
   k('直近1分の出来高',f(activity.volume1m||0,0)+' 株','直近5分 '+f(activity.volume5m||0,0)+' 株')+
   k('直近1分の取引銘柄',f(activity.symbols1m||0,0)+' 銘柄','直近5分 '+f(activity.symbols5m||0,0)+' 銘柄')+'</div>'+
   '<div class="grid g2 mt">'+(botCards||'<div class="card body">BOT口座情報を読み込めません。</div>')+'</div>'+
+  '<div class="card mt"><h2>市場BOTへのAI指令</h2><div class="body">'+
+  '<p class="note">普段の文章で市場BOTの運転方針を指示できます。AIは指示を一度だけ解析し、戦略・活動度・実行間隔・対象銘柄数などの設定に変換します。実際の売買は既存のBOTエンジンが行います。</p>'+
+  '<label for="marketBotInstruction">AIへの指示（600文字以内）</label>'+
+  '<textarea id="marketBotInstruction" rows="4" maxlength="600" placeholder="例：市場全体をもっと活発にして。取引が少ない銘柄も監視し、資金と保有株の範囲内で売買機会を増やして。">'+esc(aiInstruction)+'</textarea>'+
+  '<div class="sw mt"><div><span class="pill '+(aiInstruction?aiInstructionActive?'on':'off':'')+'">'+(aiInstruction?(aiInstructionActive?'AI指令 有効':'AI指令 一時停止中'):'AI指令 未設定')+'</span>'+
+  '<p class="note">'+(aiInstructionConfig.summary?esc(aiInstructionConfig.summary):'指示を適用すると、AIが解釈した内容をここに表示します。')+'</p>'+
+  (aiInstructionDetails?'<p class="note">反映する設定：'+esc(aiInstructionDetails)+'</p>':'')+
+  (settings.aiInstructionUpdatedAt?'<p class="note">指令更新：'+esc(new Date(settings.aiInstructionUpdatedAt).toLocaleString('ja-JP'))+'</p>':'')+
+  '</div><div class="tabs"><button class="btn" onclick="applyMarketBotInstruction()">AIに解釈させて適用</button>'+
+  (aiInstruction?'<button class="btn o" onclick="setMarketBotInstructionActive('+(aiInstructionActive?'false':'true')+')">'+(aiInstructionActive?'一時停止':'指令を再開')+'</button><button class="btn r" onclick="clearMarketBotInstruction()">指令を解除</button>':'')+
+  '</div></div>'+
+  '<p class="note">安全制約：AI指令では個別銘柄の価格操作、買い占め、売り崩しは指定できません。BOTの現金・保有株・注文上限・市場停止・取引時間・約定ルールは常に優先されます。指令の停止・解除後は通常設定に戻ります。</p></div></div>'+
   '<div class="card mt"><h2>2体の市場BOT設定</h2><div class="body">'+
   '<p class="note">BOT Aは保有株・資金の範囲で買い注文と売り注文を提示します。BOT Bは価格変動・保有損益・ニュースを判断して方向性注文を出します。両者は独立した資金・保有株を持ち、同じ注文板・約定エンジンを利用します。BOT間取引は利用者との取引と区別して記録します。</p>'+
   '<div class="frm mt" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
