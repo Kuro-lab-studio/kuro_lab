@@ -802,10 +802,10 @@ bots(){
     '<tr><td>'+esc(aiControlFieldLabels[item.key]||item.key)+'</td><td>'+esc(String(item.before??'—'))+'</td><td>'+esc(String(item.after??'—'))+'</td></tr>'
   ).join('');
   const aiControlModeOptions=[['manual','手動運転'],['auto','AI自動運転'],['hybrid','AI＋手動ロック']].map(([value,label])=>
-    '<option value="'+value+'" '+selected(value,aiControlMode)+'>'+label+'</option>'
+    '<option value="'+value+'" '+(value===aiControlMode?'selected':'')+'>'+label+'</option>'
   ).join('');
   const aiControlIntervalOptions=[5,10,15,30,60].map(value=>
-    '<option value="'+value+'" '+selected(value,settings.aiControlIntervalMinutes||5)+'>'+value+'分</option>'
+    '<option value="'+value+'" '+(value===Number(settings.aiControlIntervalMinutes||5)?'selected':'')+'>'+value+'分</option>'
   ).join('');
   const strategyLabels={active:'活況化',trend:'トレンド追従',volatility:'変動対応',defensive:'資産保護',news:'ニュース反応',balanced:'バランス'};
   const aiInstructionDetails=[
