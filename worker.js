@@ -10,6 +10,8 @@ import { handleKuroMarketRequest, handleKuroMarketWorkRequest, handleKuroMarketS
 import { handleKuroMarketShopRequest } from "./kuro-market-shop.js";
 import { getKuroMarketPublicConfig, readKuroMarketPublicSnapshot, publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
 import { getKuroMarketDb, getKuroMarketMigrationStatus } from "./kuro-market-turso-db.js";
+import { handleKuroMarketTursoUsageAdmin } from "./kuro-market-turso-usage-admin.js";
+import { createKuroMarketTursoUsageScope, createKuroMarketTursoUsageEnv, snapshotKuroMarketTursoUsageScope } from "./kuro-market-turso-usage.js";
 import { handleKuroMarketBotsRequest, handleKuroMarketScheduledBots } from "./market-bots-d1.js";
 import { handleKuroMarketAiCompaniesRequest, handleKuroMarketScheduledAiCompanies } from "./market-ai-companies-d1.js";
 import { handleKuroMarketScheduledEconomy } from "./market-economy-d1.js";
@@ -52,6 +54,42 @@ async function publishKuroMarketRealtime(env) {
   });
   if (!response.ok) throw new Error("KURO MARKET realtime event failed: HTTP " + response.status);
   return response.json().catch(() => ({ ok: true }));
+}
+
+function queueKuroMarketTursoUsage(ctx, env, scope) {
+  const report = snapshotKuroMarketTursoUsageScope(scope);
+  if (!report) return;
+  const namespace = env?.KURO_MARKET_REALTIME;
+  if (!namespace || typeof namespace.idFromName !== "function") {
+    console.warn("[KURO MARKET TURSO USAGE] Durable Object unavailable", report.source);
+    return;
+  }
+  const id = namespace.idFromName("global-market-feed");
+  const task = namespace.get(id).fetch("https://kuro-market-realtime.internal/turso-usage/record", {
+    method: "POST",
+    headers: {
+      "X-Kuro-Market-Event": "worker-internal",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(report)
+  }).then(response => {
+    if (!response.ok) throw new Error("HTTP " + response.status);
+  }).catch(error => {
+    console.error("[KURO MARKET TURSO USAGE] persistence failed", String(error?.message || error).slice(0, 160));
+  });
+  if (ctx?.waitUntil) ctx.waitUntil(task);
+  else return task;
+}
+
+async function withKuroMarketTursoUsage(request, env, ctx, handler) {
+  const source = String(request.method || "GET").toUpperCase() + " " + new URL(request.url).pathname;
+  const scope = createKuroMarketTursoUsageScope(source);
+  const scopedEnv = createKuroMarketTursoUsageEnv(env, scope);
+  try {
+    return await handler(scopedEnv);
+  } finally {
+    queueKuroMarketTursoUsage(ctx, env, scope);
+  }
 }
 
 function queueKuroMarketPublicSnapshot(ctx, env) {
@@ -5995,7 +6033,8 @@ export default {
 
     if (url.pathname === "/api/kuro-market/work") {
       try {
-        return await handleKuroMarketWorkRequest(request, env);
+        return await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+          handleKuroMarketWorkRequest(request, scopedEnv));
       } catch (error) {
         console.error("KURO Market work API failed", error?.message || error);
         return json({ error: error?.message || "マイワークを処理できませんでした。" }, Number(error?.status) || 503);
@@ -6003,7 +6042,8 @@ export default {
     }
 
     if (url.pathname === "/api/kuro-market/shop") {
-      const response = await handleKuroMarketShopRequest(request, env);
+      const response = await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+        handleKuroMarketShopRequest(request, scopedEnv));
       if (request.method === "POST" && response.ok) {
         const result = await response.clone().json().catch(() => null);
         if (result?.companySale === true) queueKuroMarketPublicSnapshot(ctx, env);
@@ -6013,11 +6053,16 @@ export default {
 
     if (url.pathname === "/api/kuro-market/company-auth") {
       try {
-        return await handleKuroMarketCompanyAuth(request, env);
+        return await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+          handleKuroMarketCompanyAuth(request, scopedEnv));
       } catch (error) {
         console.error("KURO Market company authentication failed", error?.message || error);
         return json({ error: "会社ログインを処理できませんでした。" }, 503);
       }
+    }
+
+    if (url.pathname === "/api/kuro-market/turso-usage") {
+      return await handleKuroMarketTursoUsageAdmin(request, env);
     }
 
     if (url.pathname === "/api/kuro-market/turso-migration") {
@@ -6034,7 +6079,8 @@ export default {
 
     if (url.pathname === "/api/kuro-market/turso-status") {
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-      const status = await getKuroMarketMigrationStatus(env);
+      return await withKuroMarketTursoUsage(request, env, ctx, async scopedEnv => {
+      const status = await getKuroMarketMigrationStatus(scopedEnv);
       return json({
         ok: true,
         migration: {
@@ -6044,13 +6090,15 @@ export default {
           updatedAt: status?.updated_at || null
         }
       });
+      });
     }
 
     if (url.pathname === "/api/kuro-market/public-snapshot") {
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
       const forceSnapshot = url.searchParams.get("force") === "1";
       try {
-        const snapshot = await readKuroMarketPublicSnapshot(env, { force: forceSnapshot });
+        return await withKuroMarketTursoUsage(request, env, ctx, async scopedEnv => {
+        const snapshot = await readKuroMarketPublicSnapshot(scopedEnv, { force: forceSnapshot });
         if (!snapshot) return json({ ok: false, error: "market_snapshot_unavailable" }, 503);
         return new Response(JSON.stringify({ ok: true, snapshot }), {
           status: 200,
@@ -6059,6 +6107,7 @@ export default {
             "Cache-Control": forceSnapshot ? "no-store" : "public, max-age=5, s-maxage=15, stale-while-revalidate=0",
             "Vary": "Accept-Encoding"
           }
+        });
         });
       } catch (error) {
         console.error("KURO Market public snapshot read failed", String(error?.message || error).slice(0, 180));
@@ -6090,7 +6139,8 @@ export default {
 
     if (url.pathname === "/api/kuro-market/company-site-image") {
       try {
-        return await handleKuroMarketRequest(request, env);
+        return await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+          handleKuroMarketRequest(request, scopedEnv));
       } catch (error) {
         console.error("KURO Market company-site image upload failed", error?.message || error);
         return json({ error: error?.message || "企業サイトのTOP画像を保存できませんでした。" }, Number(error?.status) || 503);
@@ -6105,7 +6155,8 @@ export default {
         const companyBodyPromise = request.method === "POST"
           ? request.clone().json().catch(() => null)
           : Promise.resolve(null);
-        const response = await handleKuroMarketRequest(request, env);
+        const response = await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+          handleKuroMarketRequest(request, scopedEnv));
         const companyBody = await companyBodyPromise;
         const publicStateChanged = response.headers.get("X-Kuro-Market-Public-Changed") === "1" ||
           (request.method === "POST" && isKuroMarketCompanyPublicWriteAction(companyBody?.action));
@@ -6118,20 +6169,23 @@ export default {
     }
 
     if (url.pathname === "/api/kuro-market/bots") {
-      const response = await handleKuroMarketBotsRequest(request, env);
+      const response = await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+        handleKuroMarketBotsRequest(request, scopedEnv));
       if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
       return response;
     }
 
     if (url.pathname === "/api/kuro-market/ai-companies") {
-      const response = await handleKuroMarketAiCompaniesRequest(request, env);
+      const response = await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+        handleKuroMarketAiCompaniesRequest(request, scopedEnv));
       if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
       return response;
     }
 
     if (["/api/kuro-market/state", "/api/kuro-market/trade", "/api/kuro-market/admin", "/api/kuro-market/admin/official-account", "/api/kuro-market/news", "/api/kuro-market/exchange"].includes(url.pathname)) {
       try {
-        const response = await handleKuroMarketRequest(request, env);
+        const response = await withKuroMarketTursoUsage(request, env, ctx, scopedEnv =>
+          handleKuroMarketRequest(request, scopedEnv));
         if (request.method !== "GET" || response.headers.get("X-Kuro-Market-Public-Changed") === "1") queueKuroMarketPublicSnapshot(ctx, env);
         return response;
       } catch (error) {
