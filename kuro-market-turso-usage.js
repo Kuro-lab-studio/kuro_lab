@@ -155,9 +155,25 @@ export async function storeKuroMarketTursoUsage(state, report) {
   daily.sources[source] = current;
   daily.updatedAt = new Date(now).toISOString();
   data.days[day] = daily;
+
+  if (!data.hours || typeof data.hours !== "object") data.hours = {};
+  const hour = new Date(recordedAt);
+  hour.setUTCMinutes(0, 0, 0);
+  const hourKey = hour.toISOString().slice(0, 13);
+  const hourly = data.hours[hourKey] || { sources: {} };
+  if (!hourly.sources || typeof hourly.sources !== "object") hourly.sources = {};
+  const hourCurrent = hourly.sources[source] || emptyTotals();
+  addTotals(hourCurrent, report);
+  hourly.sources[source] = hourCurrent;
+  data.hours[hourKey] = hourly;
+
   const minimum = new Date(now - USAGE_RETENTION_DAYS * 86400000).toISOString().slice(0, 10);
   for (const oldDay of Object.keys(data.days)) {
     if (oldDay < minimum) delete data.days[oldDay];
+  }
+  const minimumHour = new Date(now - USAGE_RETENTION_DAYS * 86400000).toISOString().slice(0, 13);
+  for (const oldHour of Object.keys(data.hours)) {
+    if (oldHour < minimumHour) delete data.hours[oldHour];
   }
   data.version = 1;
   await state.storage.put(USAGE_KEY, data);
@@ -187,6 +203,12 @@ export async function readKuroMarketTursoUsage(state, days = 7) {
       }
     }
   }
+  const minimumHour = new Date(Date.now() - 48 * 3600000).toISOString().slice(0, 13);
+  const hourly = Object.entries(data.hours || {}).filter(([hour]) => hour >= minimumHour).sort(([a], [b]) => a.localeCompare(b)).map(([hour, value]) => {
+    const hourTotals = emptyTotals();
+    for (const sourceValue of Object.values(value?.sources || {})) addTotals(hourTotals, sourceValue);
+    return { hour: hour + ":00:00.000Z", ...hourTotals };
+  });
   return {
     ok: true,
     days: count,
@@ -194,6 +216,7 @@ export async function readKuroMarketTursoUsage(state, days = 7) {
     trackingStartedAt: includedDays.length ? includedDays[0] + "T00:00:00.000Z" : null,
     totals,
     sources: [...sourceTotals.values()].sort((a, b) => b.rowsRead - a.rowsRead).slice(0, 30),
-    tables: [...tableTotals.values()].sort((a, b) => b.rowsRead - a.rowsRead).slice(0, 30)
+    tables: [...tableTotals.values()].sort((a, b) => b.rowsRead - a.rowsRead).slice(0, 30),
+    hourly
   };
 }
