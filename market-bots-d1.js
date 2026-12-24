@@ -192,8 +192,12 @@ export function mergeMarketBotAutopilotPlan(settings = {}, plan = {}, mode = "au
     next[key] = proposed;
     changes.push({ key, before, after: proposed });
   }
-  if (next.strategyMode !== current.strategyMode && plan?.strategyLevel == null) {
+  if (next.strategyMode !== current.strategyMode && plan?.strategyLevel == null &&
+      !(mode === "hybrid" && locked.has("strategyLevel"))) {
     next.strategyLevel = next.strategyLevels[next.strategyMode] || current.strategyLevel;
+  }
+  if (next.strategyLevel !== current.strategyLevel && !changes.some(item => item.key === "strategyLevel")) {
+    changes.push({ key: "strategyLevel", before: current.strategyLevel, after: next.strategyLevel });
   }
   next.strategyLevels[next.strategyMode] = next.strategyLevel;
   return { ...next, changes };
