@@ -2,6 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleKuroMarketRequest, handleKuroMarketScheduledNews, buildKuroMarketPublicSnapshot, processMarketNewsImageQueueMessage, enableKuroMarketNewsImageGeneration, marketExecutePendingOrders } from "../kuro-market-d1.js";
 import { handleKuroMarketBotsRequest } from "../market-bots-d1.js";
+import { ensureMarketTradeAggregationSchema } from "../market-trade-aggregation.js";
+
+test("Turso market history schema initialization is reused across request-scoped DB wrappers", async () => {
+  const url = "libsql://market-schema-cache-unit-test.turso.io";
+  let batchCount = 0;
+  const makeDb = () => ({
+    __kuroMarketDatabaseSource: "turso",
+    env: { TURSO_DATABASE_URL: url },
+    prepare(sql) { return { sql }; },
+    async batch(statements) { batchCount++; return statements.map(() => ({})); }
+  });
+  await ensureMarketTradeAggregationSchema(makeDb());
+  await ensureMarketTradeAggregationSchema(makeDb());
+  assert.equal(batchCount, 1, "the same Turso database receives the schema batch only once per warm isolate");
+});
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const ORIGIN = "https://kurolab.cc.cd";
