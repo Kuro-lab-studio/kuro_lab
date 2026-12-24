@@ -8,9 +8,11 @@ const payrollSource = readFileSync(new URL("../kuro-market-d1.js", import.meta.u
 const botSource = readFileSync(new URL("../market-bots-d1.js", import.meta.url), "utf8");
 
 test("market BOT gets first access to the scheduled invocation subrequest budget", () => {
-  const botIndex = workerSource.indexOf("marketBots = await handleKuroMarketScheduledBots(env");
-  const statusIndex = workerSource.indexOf("await runKuroStatusMonitor(env, scheduledAt)");
-  const newsIndex = workerSource.indexOf("marketNews = await handleKuroMarketScheduledNews(env");
+  const botDispatchIndex = workerSource.indexOf("const botRunnerNamespace = env?.KURO_MARKET_BOT_RUNNER");
+  const botFallbackIndex = workerSource.indexOf('marketBots = await withKuroMarketTursoUsageScope("SCHEDULED market bots fallback"');
+  const botIndex = Math.min(botDispatchIndex, botFallbackIndex);
+  const statusIndex = workerSource.indexOf('withKuroMarketTursoUsageScope("SCHEDULED status monitor"');
+  const newsIndex = workerSource.indexOf('withKuroMarketTursoUsageScope("SCHEDULED market news"');
   assert.ok(botIndex >= 0, "scheduled handler must call the market BOT");
   assert.ok(statusIndex > botIndex, "status maintenance must run after the market BOT");
   assert.ok(newsIndex > botIndex, "market news processing must run after the market BOT");
