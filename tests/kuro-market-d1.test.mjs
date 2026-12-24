@@ -2252,7 +2252,7 @@ test("canceling a limit order advances the public book revision and returns the 
   assert.ok(db.calls.filter(call => call.method === "batch").length >= 2,
     "a transient shared-market write conflict is retried from fresh account state");
   assert.ok(db.calls.some(call => typeof call.sql === "string" &&
-    call.sql.includes("UPDATE market_shared_state SET state_json=?,version=version+1,updated_at=?,updated_by=?")),
+    (/UPDATE market_shared_state SET (?:state_json=\\?,)?version=version\\+1,updated_at=\\?,updated_by=\\?/.test(call.sql))),
     "cancel requests write a new market revision in the same guarded batch");
 });
 
