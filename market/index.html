@@ -873,8 +873,8 @@ function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" 
  $('mnav').innerHTML=(mode==='fx'?T:T.filter(t=>['home','market','hold','hist','exchange'].includes(t[0]))).map(([k,l])=>`<button aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`).join('');
  $('m_s').setAttribute('aria-pressed',mode==='stock');$('m_f').setAttribute('aria-pressed',mode==='fx')}
 function table(rows,empty){return rows||`<tr><td colspan="9" style="text-align:center;color:var(--sub);padding:28px">${empty}</td></tr>`}
-function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${esc(c.s)}')"><td><span class="nm">${esc(c.n)}</span><span class="sec">${esc(c.s)} ・ ${esc(c.sec)}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,pct(c)):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
-const mhead='<thead><tr><th>銘柄</th><th>現在値 (KCO)</th><th>前日比</th><th>騰落率</th><th>発行済株式数</th><th>市場購入可能株数</th><th>新規発行残数</th><th>時価総額</th><th>推移</th></tr></thead>';
+function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s],book=S.orderBook?.[c.s];return`<tr class="row" onclick="pick('${esc(c.s)}')"><td><span class="nm">${esc(c.n)}</span><span class="sec">${esc(c.s)} ・ ${esc(c.sec)}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${book?f(Math.max(0,Math.floor(Number(book.askTotal)||0)),0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,pct(c)):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
+const mhead='<thead><tr><th>銘柄</th><th>現在値 (KCO)</th><th>前日比</th><th>騰落率</th><th>発行済株式数</th><th>市場売り板残数</th><th>新規発行残数</th><th>時価総額</th><th>推移</th></tr></thead>';
 const tabsHtml=(cur,fn)=>`<span class="tabs">${Object.keys(GR).map(r=>`<button aria-pressed="${r===cur}" onclick="${fn}('${r}')">${r}</button>`).join('')}</span>`;
 const typeHtml=()=>'<span class="tabs"><button data-chart-type="candle" aria-pressed="'+(ctype==='candle')+'" onclick="setType(this.dataset.chartType)">ローソク足</button><button data-chart-type="line" aria-pressed="'+(ctype==='line')+'" onclick="setType(this.dataset.chartType)">ライン</button></span>';
 function setType(t){ctype=t;if(tab==='market')render();else render()}
@@ -992,10 +992,12 @@ function mTradeHistory(c){
 }
 function mShares(c){
  const inv=S.shareInventory?.[c.s]||{};
+ const book=S.orderBook?.[c.s]||null;
+ const marketSellShares=book?Math.max(0,Math.floor(Number(book.askTotal)||0)):null;
  const held=S.hold?.[c.s]||{};
  const total=(value)=>value===null||value===undefined?"取得中":f(Math.max(0,Number(value)||0),0)+" 株";
  return `<div class="share-overview">
-  <div class="share-kpi featured"><small>市場で購入できる残数</small><strong>${total(inv.secondaryAvailableShares)}</strong><span>既に発行済みで、まだ市場参加者が保有していない株式</span></div>
+  <div class="share-kpi featured"><small>市場売り板残数</small><strong>${total(marketSellShares)}</strong><span>株主が市場に売り注文として出している既存株式。未約定の売り注文の合計</span></div>
   <div class="share-kpi featured"><small>新株発行・募集の残数</small><strong>${total(inv.primaryAvailableShares)}</strong><span>会社から直接購入できる新株。市場売買とは別枠</span></div>
   <div class="share-kpi"><small>発行済株式数</small><strong>${total(inv.issuedShares??c.sh)}</strong><span>会社が発行した株式の総数</span></div>
   <div class="share-kpi"><small>自分の保有株数</small><strong>${total(held.q??0)}</strong><span>自分の口座で保有している数量</span></div>
