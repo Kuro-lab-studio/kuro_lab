@@ -219,7 +219,7 @@ export class Room {
     this.tail = Promise.resolve();
     this.lifecycleTail = Promise.resolve();
     this.loaded = false;
-    this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null };
+    this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null, fpsDeadline: null };
     this.unonPrivateKey = null;
     this.unonCryptoPromise = null;
   }
@@ -233,7 +233,7 @@ export class Room {
   async load() {
     if (this.loaded) return;
     const saved = await this.state.storage.get("room-state");
-    if (saved && typeof saved === "object") this.data = { unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null, ...saved };
+    if (saved && typeof saved === "object") this.data = { unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null, fpsDeadline: null, ...saved };
     this.loaded = true;
   }
   async save() {
@@ -242,7 +242,7 @@ export class Room {
 
   async scheduleAlarm() {
     const departures = Array.isArray(this.data.disconnectDeadlines) ? this.data.disconnectDeadlines.map(item => item && item.deadline) : [];
-    const deadlines = [this.data.unoDeadline, this.data.idleDeadline, ...departures].filter(value => Number.isFinite(value) && value > 0);
+    const deadlines = [this.data.unoDeadline, this.data.idleDeadline, this.data.fpsDeadline, ...departures].filter(value => Number.isFinite(value) && value > 0);
     if (deadlines.length) await this.state.storage.setAlarm(Math.min(...deadlines));
     else await this.state.storage.deleteAlarm();
   }
@@ -877,6 +877,7 @@ export class Room {
       await this.load();
       await this.handleUnonDepartures();
       if (this.data.unoDeadline && this.data.unoDeadline <= Date.now()) await this.handleUnonAlarm();
+      if (this.data.fpsDeadline && this.data.fpsDeadline <= Date.now()) await this.handleFpsAlarm();
       if (this.sockets.size === 0 && this.data.idleDeadline && this.data.idleDeadline <= Date.now()) {
         await releaseKuroAiRoom(this.env?.KURO_GAME_ONLINE_DB, UNON_GAME_ID, this.roomId).catch(error => {
           console.warn("[kuro-online-room] AI slot idle cleanup failed", error?.message || error);
@@ -885,7 +886,7 @@ export class Room {
         this.loaded = false;
         this.unonPrivateKey = null;
         this.unonCryptoPromise = null;
-        this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null };
+        this.data = { state: null, updatedAt: null, unonGame: null, unonCrypto: null, unonActionIds: [], unoDeadline: null, idleDeadline: null, disconnectDeadlines: [], fpsGame: null, fpsDeadline: null };
         console.info("[kuro-online-room] cleared storage after idle timeout");
         return;
       }
@@ -919,6 +920,52 @@ export class Room {
         at: this.data.updatedAt,
       },
     });
+  }
+
+
+  async finishFpsMatch(reason) {
+    const state = this.data.state;
+    const match = this.data.fpsGame;
+    if (!state || state.phase !== "playing" || !match || match.matchId !== state.matchId) return false;
+    const roster = Array.isArray(state.players) ? state.players : [];
+    const rows = roster.map(item => {
+      const entry = match.players && match.players[item.id] || {};
+      return {
+        id: String(item.id),
+        name: String(item.name || "プレイヤー").slice(0, 24),
+        k: Math.max(0, Number(entry.kills) || 0),
+        d: Math.max(0, Number(entry.deaths) || 0),
+      };
+    }).sort((a, b) => b.k - a.k || a.d - b.d);
+    const top = rows[0] || null;
+    const tie = !!top && rows.filter(row => row.k === top.k).length > 1;
+    const nextState = {
+      ...state,
+      phase: "finished",
+      finishedAt: Date.now(),
+      finishReason: reason || "host",
+      winnerId: top && !tie ? top.id : null,
+      winnerName: top && !tie ? top.name : null,
+      fpsStats: rows,
+    };
+    this.data.state = nextState;
+    this.data.fpsDeadline = null;
+    this.data.updatedAt = Math.max(Date.now(), (Number(this.data.updatedAt) || 0) + 1);
+    await this.save();
+    await this.scheduleAlarm();
+    this.broadcast({ type: "state", state: nextState, updatedAt: this.data.updatedAt, from: "server" });
+    return true;
+  }
+
+  async handleFpsAlarm() {
+    const state = this.data.state;
+    if (!state || state.phase !== "playing" || !this.data.fpsDeadline || this.data.fpsDeadline > Date.now()) return;
+    const rules = state.rules && typeof state.rules === "object" ? state.rules : {};
+    if (rules.mode === "time") await this.finishFpsMatch("time");
+    else {
+      this.data.fpsDeadline = null;
+      await this.save();
+    }
   }
 
   async handleFpsMessage(ws, player, eventType, payload) {
@@ -1022,6 +1069,13 @@ export class Room {
           },
         });
         await this.updateFpsScoreboard();
+        const rules = state.rules && typeof state.rules === "object" ? state.rules : {};
+        if (rules.mode === "frag") {
+          const reached = Object.values(match.players).some(item =>
+            (Number(item && item.kills) || 0) >= Number(rules.limit || 20)
+          );
+          if (reached) await this.finishFpsMatch("frag");
+        }
       }
       return true;
     }
@@ -1029,37 +1083,16 @@ export class Room {
     if (eventType === "fps-finish") {
       if (!player.isHost) { fail("fps_host_required"); return true; }
       const rules = state.rules && typeof state.rules === "object" ? state.rules : { mode: "free", limit: 0 };
-      const roster = Array.isArray(state.players) ? state.players : [];
-      const rows = roster.map(item => {
-        const entry = match.players && match.players[item.id] || {};
-        return {
-          id: String(item.id),
-          name: String(item.name || "プレイヤー").slice(0, 24),
-          k: Math.max(0, Number(entry.kills) || 0),
-          d: Math.max(0, Number(entry.deaths) || 0),
-        };
-      }).sort((a, b) => b.k - a.k || a.d - b.d);
-      if (rules.mode === "frag" && !rows.some(row => row.k >= Number(rules.limit || 20))) {
-        fail("fps_frag_limit_not_reached"); return true;
+      if (rules.mode === "frag") {
+        const reached = Object.values(match.players).some(item =>
+          (Number(item && item.kills) || 0) >= Number(rules.limit || 20)
+        );
+        if (!reached) { fail("fps_frag_limit_not_reached"); return true; }
       }
-      if (rules.mode === "time" && Date.now() < Number(state.startedAt || Date.now()) + Number(rules.limit || 300) * 1000) {
+      if (rules.mode === "time" && (!this.data.fpsDeadline || Date.now() < this.data.fpsDeadline)) {
         fail("fps_time_limit_not_reached"); return true;
       }
-      const top = rows[0] || null;
-      const tie = !!top && rows.filter(row => row.k === top.k).length > 1;
-      const nextState = {
-        ...state,
-        phase: "finished",
-        finishedAt: Date.now(),
-        finishReason: rules.mode,
-        winnerId: top && !tie ? top.id : null,
-        winnerName: top && !tie ? top.name : null,
-        fpsStats: rows,
-      };
-      this.data.state = nextState;
-      this.data.updatedAt = Math.max(Date.now(), (Number(this.data.updatedAt) || 0) + 1);
-      await this.save();
-      this.broadcast({ type: "state", state: nextState, updatedAt: this.data.updatedAt, from: player.id });
+      await this.finishFpsMatch(rules.mode || "host");
       return true;
     }
 
@@ -1218,9 +1251,11 @@ export class Room {
             ? Math.max(60, Math.min(1800, Math.floor(Number(suppliedRules.limit) || 300)))
             : 0;
         this.data.fpsGame = { matchId: nextState.matchId, players: fpsPlayers };
+        const startedAt = Date.now();
+        this.data.fpsDeadline = mode === "time" ? startedAt + limit * 1000 : null;
         nextState = {
           ...nextState,
-          startedAt: Date.now(),
+          startedAt,
           rules: { mode, limit },
           fpsStats: roster.map(item => ({ id: String(item.id), name: String(item.name || "プレイヤー"), k: 0, d: 0 })),
         };
@@ -1247,6 +1282,7 @@ export class Room {
       }
       this.data = { ...this.data, state: nextState, updatedAt: Math.max(Date.now(), (Number(this.data.updatedAt) || 0) + 1) };
       await this.save();
+      await this.scheduleAlarm();
       this.loaded = true;
       const result = { state: this.data.state, updatedAt: this.data.updatedAt, conflict: false, roomStatus: "waiting" };
       this.send(ws, { type: "state-result", requestId, result });
