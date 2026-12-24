@@ -56,6 +56,37 @@ test("market order submission is single-flight and uses a stable idempotency key
   assert.match(marketApi, /idempotentReplay:\s*true/);
 });
 
+test("market order-book-only actions skip chart normalization and avoid rewriting shared market JSON", () => {
+  const stateNormalizer = marketApi.slice(
+    marketApi.indexOf("function normalizeMarketState(value"),
+    marketApi.indexOf("\nfunction ", marketApi.indexOf("function normalizeMarketState(value") + 20)
+  );
+  assert.match(stateNormalizer, /skipChartHistory = options\?\.skipChartHistory === true/);
+  assert.match(stateNormalizer, /skipChartHistory\s*\?\s*\(source\.priceHistory/);
+  assert.match(stateNormalizer, /skipChartHistory\s*\?\s*\(source\.priceBars/);
+
+  const tradeStart = marketApi.indexOf('if (url.pathname === "/api/kuro-market/trade" && request.method === "POST")');
+  const tradeEnd = marketApi.indexOf('if (url.pathname === "/api/kuro-market/admin" && request.method === "POST")', tradeStart);
+  assert.ok(tradeStart >= 0 && tradeEnd > tradeStart);
+  const trade = marketApi.slice(tradeStart, tradeEnd);
+  assert.match(trade, /orderBookOnlyAction = \["place_limit_order", "cancel_order", "edit_order"\]\.includes\(action\)/);
+  assert.match(trade, /skipChartHistory: orderBookOnlyAction/);
+  assert.match(trade, /const marketVersionOperation = sharedMarketChanged/);
+  assert.match(trade, /SET version=version\+1,updated_at=\?,updated_by=\? WHERE id=1 AND version=\?/);
+  assert.match(trade, /sharedMarketChanged \? db\.prepare\([\s\S]*SET state_json=\?/);
+
+  const matchingStart = marketApi.indexOf("async function executePendingOrders(");
+  const matchingEnd = marketApi.indexOf("\nasync function matchAggregateBotOrders", matchingStart);
+  const matching = marketApi.slice(matchingStart, matchingEnd);
+  assert.match(matching, /skipChartHistory: Boolean\(target\)/);
+
+  const immediateStart = marketApi.indexOf("async function executeImmediateMarketOrder(");
+  const immediateEnd = marketApi.indexOf("\nasync function executePendingOrders", immediateStart);
+  const immediate = marketApi.slice(immediateStart, immediateEnd);
+  assert.match(immediate, /marketAccountWithOpenOrders\(db\)/);
+  assert.doesNotMatch(immediate, /marketAccountAll\(db\)/);
+});
+
 test("public market snapshot caches and UI secondary refreshes use bounded intervals", () => {
   assert.match(publicReader, /const CACHE_MS = 5000/);
   assert.match(publicReader, /const STALE_CACHE_MS = 5 \* 60 \* 1000/);
