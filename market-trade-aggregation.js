@@ -1,6 +1,7 @@
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 
 const USER_LEDGER = "market_user_trade_ledger";
+const REQUESTS = "market_trade_requests";
 const USER_PARTS = "market_user_trade_daily_parts";
 const BOT_PARTS = "market_bot_trade_daily_stats";
 const ARCHIVE = "market_trade_archive";
@@ -52,6 +53,12 @@ export async function ensureMarketTradeAggregationSchema(db) {
 
   const setup = (async () => {
     const statements = [
+      `CREATE TABLE IF NOT EXISTS ${REQUESTS} (
+        user_id TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(user_id,request_id)
+      )`,
       `CREATE TABLE IF NOT EXISTS ${USER_LEDGER} (
         event_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,

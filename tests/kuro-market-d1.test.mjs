@@ -56,6 +56,7 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
   let simulateMarketTickConflict = Boolean(marketTickConflictOnce);
   let simulateMarketTradeWriteConflict = Boolean(marketTradeWriteConflictOnce);
   let simulatePendingMatcherFailure = Boolean(pendingMatcherFailureOnce);
+  const marketTradeRequests = new Map();
   let batchCalls = 0;
   return {
     calls,botPortfolioRows,botTradeRows,
@@ -64,6 +65,9 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
         sql,
         async first() {
           calls.push({ sql, values, method: "first" });
+          if (/FROM market_trade_requests/.test(sql)) {
+            return marketTradeRequests.get(String(values[0] || "") + "|" + String(values[1] || "")) || null;
+          }
           if (/FROM market_shared_state/.test(sql)) return sharedRow;
           if (/FROM market_news_runtime/.test(sql)) return runtimeValue ? { value_json: runtimeValue, updated_at: new Date().toISOString() } : null;
           if (/FROM market_user_accounts/.test(sql) && /SUM\(/i.test(sql)) {
@@ -159,6 +163,13 @@ function fakeDb({ role = "admin", account = null, accounts = [], botAccounts = [
         },
         async run() {
           calls.push({ sql, values, method: "run" });
+          if (/INSERT INTO market_trade_requests/.test(sql)) {
+            const key = String(values[0] || "") + "|" + String(values[1] || "");
+            if (marketTradeRequests.has(key)) {
+              throw new Error("UNIQUE constraint failed: market_trade_requests.user_id, market_trade_requests.request_id");
+            }
+            marketTradeRequests.set(key, { user_id: values[0], request_id: values[1], created_at: values[2] });
+          }
           if (/INSERT OR IGNORE INTO market_user_accounts/.test(sql) && !accountProvided) {
             accountExists = true;
             accountRow.user_id = values[0];
@@ -1163,6 +1174,46 @@ test("market trade retries a transient transaction guard conflict before saving 
     assert.equal(result.account.ord[0].q, 2);
     assert.equal(db.calls.filter(call => call.method === "batch").length, 3,
       "the guarded save fails once and the request succeeds on its single retry");
+  });
+});
+
+test("market trade request IDs replay the saved result without placing a duplicate order", async () => {
+  await withAuthFetch(async () => {
+    const seller = {
+      user_id: USER_ID, cash: 1000,
+      holdings_json: JSON.stringify({ KRTC: { q: 5, a: 100 } }),
+      wallets_json: "{}", orders_json: "[]", history_json: "[]", fx_history_json: "[]",
+      version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+    const db = fakeDb({
+      account: seller, accounts: [seller],
+      state: { ...STATE, orderPolicyVersion: 1, legacyOrderCleanupVersion: 1 }
+    });
+    const payload = {
+      action: "place_limit_order", side: "sell", symbol: "KRTC",
+      quantity: 2, limitPrice: 125, requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    };
+    const first = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", payload), { KURO_BACKEND_DB: db });
+    const firstResult = await first.json();
+    assert.equal(first.status, 200, JSON.stringify(firstResult));
+    assert.equal(firstResult.account.ord.length, 1);
+    const writesAfterFirst = db.calls.filter(call =>
+      call.method === "run" && typeof call.sql === "string" &&
+      call.sql.includes("UPDATE market_user_accounts SET cash=" &&
+      call.sql.includes("orders_json=")).length;
+
+    const second = await handleKuroMarketRequest(request("/api/kuro-market/trade", "POST", payload), { KURO_BACKEND_DB: db });
+    const secondResult = await second.json();
+    assert.equal(second.status, 200, JSON.stringify(secondResult));
+    assert.equal(secondResult.idempotentReplay, true);
+    assert.equal(secondResult.requestId, payload.requestId);
+    assert.equal(secondResult.account.ord.length, 1);
+    const writesAfterSecond = db.calls.filter(call =>
+      call.method === "run" && typeof call.sql === "string" &&
+      call.sql.includes("UPDATE market_user_accounts SET cash=" &&
+      call.sql.includes("orders_json=")).length;
+    assert.equal(writesAfterSecond, writesAfterFirst, "a replay must not write the account a second time");
+    assert.equal(db.calls.filter(call => call.method === "run" && /INSERT INTO market_trade_requests/.test(call.sql)).length, 1);
   });
 });
 

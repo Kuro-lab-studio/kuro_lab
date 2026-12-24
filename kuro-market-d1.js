@@ -2107,9 +2107,55 @@ async function guardedBatch(db, operations, optionalOperations = []) {
 function isRetryableMarketWriteConflict(error) {
   const code = String(error?.code || "").toUpperCase();
   const message = String(error?.message || error);
-  if (code === "SQLITE_BUSY" || code === "SQLITE_LOCKED" ||
-      /database is (?:locked|busy)/i.test(message)) return true;
+  if (/SQLITE_(?:BUSY|LOCKED)/.test(code) ||
+      /database (?:table )?is (?:locked|busy)|sqlite_(?:busy|locked)|transaction is busy/i.test(message)) return true;
   return /market_tx_guard|CHECK constraint failed.*\bok\b/i.test(message);
+}
+function isMarketTradeRequestConflict(error) {
+  const message = String(error?.message || error);
+  return /market_trade_requests.*(?:UNIQUE|PRIMARY KEY)|(?:UNIQUE|PRIMARY KEY).*market_trade_requests/i.test(message);
+}
+async function waitForMarketWriteRetry(attempt) {
+  const baseDelay = Math.min(120, 30 * (attempt + 1));
+  const jitter = Math.floor(Math.random() * 30);
+  await new Promise(resolve => setTimeout(resolve, baseDelay + jitter));
+}
+async function findMarketTradeRequest(db, userId, requestId) {
+  return await db.prepare(
+    "SELECT request_id FROM market_trade_requests WHERE user_id=? AND request_id=? LIMIT 1"
+  ).bind(userId, requestId).first();
+}
+async function buildMarketTradeReplayResponse(db, userId, requestId, origin) {
+  const accountRow = await marketAccountGet(db, userId);
+  if (!accountRow) return null;
+  const payload = {
+    ok: true,
+    account: safeAccountForClient(accountRow),
+    idempotentReplay: true,
+    requestId,
+    source: "cloudflare-d1"
+  };
+  try {
+    const sharedRow = await getSharedRow(db);
+    if (sharedRow) {
+      const latest = sharedStateForClient(sharedRow);
+      payload.state = latest.state;
+      payload.marketVersion = latest.version;
+      try {
+        payload.shareInventory = await getClientShareInventory(db, latest.state);
+      } catch (error) {
+        console.warn("[KURO MARKET] idempotent replay inventory refresh deferred", String(error?.message || error).slice(0, 160));
+      }
+      try {
+        payload.orderBook = await getClientOrderBook(db, latest.state);
+      } catch (error) {
+        console.warn("[KURO MARKET] idempotent replay order book refresh deferred", String(error?.message || error).slice(0, 160));
+      }
+    }
+  } catch (error) {
+    console.warn("[KURO MARKET] idempotent replay market refresh deferred", String(error?.message || error).slice(0, 160));
+  }
+  return json(payload, 200, origin);
 }
 function equalValue(left, right) {
   if (left === right || (left == null && right == null)) return true;
@@ -6334,6 +6380,18 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
       if (new TextEncoder().encode(raw).byteLength > 12000) throw Object.assign(new Error("リクエストが大きすぎます。"), { status: 413 });
       let body;
       try { body = raw ? JSON.parse(raw) : {}; } catch (_) { throw Object.assign(new Error("JSONが正しくありません。"), { status: 400 }); }
+      const requestId = String(body.requestId || "").trim();
+      if (requestId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+        throw Object.assign(new Error("注文リクエストIDが正しくありません。"), { status: 400 });
+      }
+      if (requestId) {
+        const previousRequest = await findMarketTradeRequest(db, auth.user.id, requestId);
+        if (previousRequest) {
+          const replay = await buildMarketTradeReplayResponse(db, auth.user.id, requestId, origin);
+          if (replay) return replay;
+          throw Object.assign(new Error("前回の注文結果を確認できません。画面を再読み込みしてください。"), { status: 503 });
+        }
+      }
       let sharedRow = await ensureSharedState(db);
       const orderRepair = await repairLegacyMarketOrders(db, sharedRow);
       sharedRow = orderRepair.sharedRow || sharedRow;
@@ -6562,14 +6620,27 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
         db.prepare("UPDATE market_ai_companies SET cash=cash+?,version=version+1,updated_at=? WHERE symbol=?")
           .bind(amount, now, symbol)
       );
+      const requestRegistration = requestId
+        ? db.prepare("INSERT INTO market_trade_requests(user_id,request_id,created_at) VALUES(?,?,?)")
+            .bind(auth.user.id, requestId, now)
+        : null;
       try {
         await guardedBatch(
           db,
-          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates],
+          [marketVersionOperation, accountUpdate, ...counterpartyAccountUpdates,
+            ...(requestRegistration ? [requestRegistration] : [])],
           companyCashUpdates
         );
       } catch (error) {
+        if (requestId && isMarketTradeRequestConflict(error)) {
+          const previousRequest = await findMarketTradeRequest(db, auth.user.id, requestId);
+          if (previousRequest) {
+            const replay = await buildMarketTradeReplayResponse(db, auth.user.id, requestId, origin);
+            if (replay) return replay;
+          }
+        }
         if (retryAttempt < 2 && isRetryableMarketWriteConflict(error)) {
+          await waitForMarketWriteRetry(retryAttempt);
           const retryRequest = new Request(request.url, {
             method: "POST", headers: request.headers, body: raw
           });

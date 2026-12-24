@@ -373,30 +373,57 @@ const previousCompanies=new Map((S?.cos||[]).map(company=>[company.s,company]));
  }catch(error){console.warn("KURO MARKET shared-state sync failed:",error);}
  finally{marketServerSyncing=false;}
 }
+const marketTradeRequestIds=new Map();
+const marketTradeInFlight=new Map();
+function marketTradeRequestSignature(payload){
+ return JSON.stringify(Object.keys(payload||{}).sort().map(key=>[key,payload[key]]));
+}
 async function marketTradeAction(payload){
- const token=await marketAccessToken();
- if(!token)return{error:"取引にはKURO共通アカウントへのログインが必要です。"};
- const response=await fetch("/api/kuro-market/trade",{
-  method:"POST",credentials:"same-origin",cache:"no-store",
-  headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
-  body:JSON.stringify(payload)
- });
- const data=await response.json().catch(()=>null);
- if(!response.ok||!data?.ok){
-   const statusLabel=response.status?("（HTTP "+response.status+"）"):"";
-   return{error:data?.error||("取引APIが正常な保存応答を返しませんでした"+statusLabel+"。画面を再読み込みして再試行してください。")};
-  }
- const marketVersion=Number(data.marketVersion);
- if(Number.isSafeInteger(marketVersion)&&marketVersion>0)S.marketVersion=marketVersion;
- applyMarketAccount(data.account);
- if(data.shareInventory&&typeof data.shareInventory==="object")S.shareInventory=data.shareInventory;
- if(data.orderBook&&typeof data.orderBook==="object")S.orderBook=data.orderBook;
- if(data.state&&typeof data.state==="object"){
-  S={...S,...data.state};
-  buildTape();
+ const signature=marketTradeRequestSignature(payload);
+ let requestId=marketTradeRequestIds.get(signature);
+ if(!requestId){
+  requestId=crypto.randomUUID();
+  marketTradeRequestIds.set(signature,requestId);
+  while(marketTradeRequestIds.size>100)marketTradeRequestIds.delete(marketTradeRequestIds.keys().next().value);
  }
- save();
- return{account:data.account,state:data.state||null,marketExecution:data.marketExecution||null};
+ const active=marketTradeInFlight.get(requestId);
+ if(active)return active;
+ const operation=(async()=>{
+  try{
+   const token=await marketAccessToken();
+   if(!token){marketTradeRequestIds.delete(signature);return{error:"取引にはKURO共通アカウントへのログインが必要です。"}}
+   const response=await fetch("/api/kuro-market/trade",{
+    method:"POST",credentials:"same-origin",cache:"no-store",
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
+    body:JSON.stringify({...payload,requestId})
+   });
+   const data=await response.json().catch(()=>null);
+   if(!response.ok||!data?.ok){
+    if(response.status>=400&&response.status<500&&response.status!==409)marketTradeRequestIds.delete(signature);
+    const statusLabel=response.status?("（HTTP "+response.status+"）"):"";
+    return{error:data?.error||("取引APIが正常な保存応答を返しませんでした"+statusLabel+"。同じ操作を再試行できます。")};
+   }
+   marketTradeRequestIds.delete(signature);
+   const marketVersion=Number(data.marketVersion);
+   if(Number.isSafeInteger(marketVersion)&&marketVersion>0)S.marketVersion=marketVersion;
+   applyMarketAccount(data.account);
+   if(data.shareInventory&&typeof data.shareInventory==="object")S.shareInventory=data.shareInventory;
+   if(data.orderBook&&typeof data.orderBook==="object")S.orderBook=data.orderBook;
+   if(data.state&&typeof data.state==="object"){
+    S={...S,...data.state};
+    buildTape();
+   }
+   save();
+   return{account:data.account,state:data.state||null,marketExecution:data.marketExecution||null,idempotentReplay:data.idempotentReplay===true};
+  }catch(error){
+   // Keep the same key after network failure: a retry must never execute the order twice.
+   return{error:error?.message||"取引を送信できませんでした。通信状態を確認して再試行してください。"};
+  }finally{
+   marketTradeInFlight.delete(requestId);
+  }
+ })();
+ marketTradeInFlight.set(requestId,operation);
+ return await operation;
 }
 
 let exchangeDirection='kc_to_kco',exchangeBusy=false,exchangeRequestId=null,exchangeLoadSequence=0;
@@ -1151,46 +1178,57 @@ exchange(){return `<div class="grid g2">
 /* ===== 操作 ===== */
 function setRg(r){rg=r;delete CS.ch;render()}
 function setIx(r){ixr=r;delete CS.ix;render()}
-function otc(){const l=$('x_ot').value==='l',e=$('x_lp');e.disabled=!l;const c=cur();if(l&&!e.value&&Number(c?.p)>0)e.value=Number(c.p).toFixed(2);const buy=$('market_buy_button'),sell=$('market_sell_button');if(buy)buy.textContent=l?'買い指値を出す':'成行で買う';if(sell)sell.textContent=l?'売りに出す':'成行で売る';est()}
+let marketOrderSubmitBusy=false;
+function setMarketOrderSubmitBusy(busy){
+ marketOrderSubmitBusy=Boolean(busy);
+ const type=$('x_ot'),quantity=$('x_q');
+ if(type)type.disabled=marketOrderSubmitBusy;
+ if(quantity)quantity.disabled=marketOrderSubmitBusy;
+ otc();
+}
+function otc(){const l=$('x_ot').value==='l',e=$('x_lp');e.disabled=!l||marketOrderSubmitBusy;const c=cur();if(l&&!e.value&&Number(c?.p)>0)e.value=Number(c.p).toFixed(2);const buy=$('market_buy_button'),sell=$('market_sell_button');if(buy){buy.textContent=marketOrderSubmitBusy?'送信中…':l?'買い指値を出す':'成行で買う';buy.disabled=marketOrderSubmitBusy}if(sell){sell.textContent=marketOrderSubmitBusy?'送信中…':l?'売りに出す':'成行で売る';sell.disabled=marketOrderSubmitBusy}est()}
 function setLp(p){$('x_ot').value='l';$('x_lp').disabled=false;$('x_lp').value=p;est()}
 function est(){const c=cur();if(!c||!$('x_est'))return;const lim=$('x_ot').value==='l',lp=lim?Number($('x_lp').value):Number(c.p),q=Math.floor($('x_q').value||0);if(!(lp>0)||!Number.isFinite(lp)){$('x_est').textContent=lim?'指値価格を入力してください':'初値未設定';return}
  $('x_est').textContent=f(lp*q)+' KCO（手数料 '+f(lp*q*FEE)+'）'}
 async function go(side){
+ if(marketOrderSubmitBusy)return;
  const c=cur(),q=Math.floor($('x_q').value),lim=$('x_ot').value==='l',lp=+$('x_lp').value,el=$('x_msg');
  if(!(Number(c?.sh)>0)){el.style.color='var(--error)';el.textContent='発行済株式数が未設定のため、注文できません。';return}
  if(!lim&&(!(Number(c?.p)>0)||!(Number(c?.o)>0))){el.style.color='var(--error)';el.textContent='初値未成立です。買い・売りの指値注文を出すと、最初の約定価格が初値になります。';return}
  if(!(q>0)){el.style.color='var(--error)';el.textContent='数量を1以上の整数で入力してください';return}
  if(lim&&!(lp>0)){el.style.color='var(--error)';el.textContent='指値価格を入力してください';return}
  el.style.color='var(--sub)';el.textContent='サーバーに注文を送信しています…';
- let result;
+ setMarketOrderSubmitBusy(true);
  try{
-  result=await marketTradeAction({action:lim?'place_limit_order':'stock_trade',side,symbol:c.s,quantity:q,limitPrice:lim?lp:null,tradeType:'secondary'});
- }catch(error){
-  el.style.color='var(--error)';el.textContent=error?.message||'取引を送信できませんでした。';return;
- }
- if(result.error){el.style.color='var(--error)';el.textContent=result.error;return}
- el.style.color='var(--sub)';
- const execution=result.marketExecution;
- if(lim){
-  const openOrder=(Array.isArray(result.account?.ord)?result.account.ord:[]).find(order=>
-   String(order?.sym||'').toUpperCase()===String(c.s||'').toUpperCase()&&
-   String(order?.side||'').toLowerCase()===side&&order?.treasurySale!==true);
-  if(openOrder){
-   el.textContent=(side==='sell'?'売り注文を板に掲載しました：':'買い注文を板に掲載しました：')+
-    f(openOrder.q,0)+'株／指値 '+f(openOrder.lp)+' KCO。注文一覧から編集・取消できます。';
+  const result=await marketTradeAction({action:lim?'place_limit_order':'stock_trade',side,symbol:c.s,quantity:q,limitPrice:lim?lp:null,tradeType:'secondary'});
+  if(result.error){el.style.color='var(--error)';el.textContent=result.error;return}
+  el.style.color='var(--sub)';
+  const execution=result.marketExecution;
+  if(lim){
+   const openOrder=(Array.isArray(result.account?.ord)?result.account.ord:[]).find(order=>
+    String(order?.sym||'').toUpperCase()===String(c.s||'').toUpperCase()&&
+    String(order?.side||'').toLowerCase()===side&&order?.treasurySale!==true);
+   if(openOrder){
+    el.textContent=(side==='sell'?'売り注文を板に掲載しました：':'買い注文を板に掲載しました：')+
+     f(openOrder.q,0)+'株／指値 '+f(openOrder.lp)+' KCO。注文一覧から編集・取消できます。';
+   }else{
+    el.textContent=(side==='sell'?'売り':'買い')+'指値注文は価格が合い、約定しました。売買履歴を確認してください。';
+   }
+  }else if(execution){
+   const filled=Math.max(0,Math.floor(Number(execution.filledQuantity)||0));
+   const remaining=Math.max(0,Math.floor(Number(execution.remainingQuantity)||0));
+   const label=side==='sell'?'売却':'購入';
+   el.textContent=label+'約定 '+f(filled,0)+'株／平均 '+f(execution.averagePrice)+' KCO'+
+    (remaining>0?'／未約定 '+f(remaining,0)+' 株（成行注文の残りは失効）':'');
   }else{
-   el.textContent=(side==='sell'?'売り':'買い')+'指値注文は価格が合い、約定しました。売買履歴を確認してください。';
+   el.textContent='成行注文を処理しました。売買履歴を確認してください。';
   }
- }else if(execution){
-  const filled=Math.max(0,Math.floor(Number(execution.filledQuantity)||0));
-  const remaining=Math.max(0,Math.floor(Number(execution.remainingQuantity)||0));
-  const label=side==='sell'?'売却':'購入';
-  el.textContent=label+'約定 '+f(filled,0)+'株／平均 '+f(execution.averagePrice)+' KCO'+
-   (remaining>0?'／未約定 '+f(remaining,0)+' 株（成行注文の残りは失効）':'');
- }else{
-  el.textContent='成行注文を処理しました。売買履歴を確認してください。';
+  refresh();
+ }catch(error){
+  el.style.color='var(--error)';el.textContent=error?.message||'取引を送信できませんでした。';
+ }finally{
+  setMarketOrderSubmitBusy(false);
  }
- refresh();
 }
 async function editOrd(id){
  const order=S.ord.find(item=>String(item?.id||'')===String(id));

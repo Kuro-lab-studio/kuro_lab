@@ -26,6 +26,19 @@ test("account-only market bootstrap does not load or calculate public market dat
   ]) assert.equal(fastPath.includes(expensive), false, "fast account path must not call " + expensive);
 });
 
+test("market order submission is single-flight and uses a stable idempotency key after network failure", () => {
+  assert.match(marketPage, /const marketTradeRequestIds=new Map\(\)/);
+  assert.match(marketPage, /marketTradeInFlight\.get\(requestId\)/);
+  assert.match(marketPage, /JSON\.stringify\(\{\.\.\.payload,requestId\}\)/);
+  assert.match(marketPage, /Keep the same key after network failure/);
+  assert.match(marketPage, /let marketOrderSubmitBusy=false/);
+  assert.match(marketPage, /if\(marketOrderSubmitBusy\)return/);
+  assert.match(marketPage, /finally\{\s*setMarketOrderSubmitBusy\(false\)/);
+  assert.match(marketApi, /CREATE TABLE IF NOT EXISTS market_trade_requests/);
+  assert.match(marketApi, /INSERT INTO market_trade_requests\(user_id,request_id,created_at\)/);
+  assert.match(marketApi, /idempotentReplay:true/);
+});
+
 test("public market snapshot caches and UI secondary refreshes use bounded intervals", () => {
   assert.match(publicReader, /const CACHE_MS = 30000/);
   assert.match(tursoSnapshot, /const PUBLIC_SNAPSHOT_CACHE_MS = 30000/);
