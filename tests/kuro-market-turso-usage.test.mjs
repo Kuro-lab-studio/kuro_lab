@@ -85,4 +85,7 @@ test("usage aggregation retains daily totals by source and table", async () => {
   assert.equal(result.sources.length, 2);
   assert.equal(result.tables.length, 2);
   assert.equal(result.sources[0].source, "GET /api/kuro-market/state");
+  assert.equal(result.hourly.length, 1);
+  assert.equal(result.hourly[0].rowsRead, 17);
+  assert.equal(result.hourly[0].rowsWritten, 5);
 });
