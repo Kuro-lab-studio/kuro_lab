@@ -21,9 +21,9 @@ async function runTursoPipeline(env, url, token, requests) {
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload || !Array.isArray(payload.results)) throw new Error("Turso HTTP request failed (" + response.status + ")");
+  recordKuroMarketTursoUsage(env, requests, payload.results);
   const failed = payload.results.find(item => item?.type === "error");
   if (failed) throw new Error(String(failed.error?.message || "Turso SQL operation failed").slice(0, 180));
-  recordKuroMarketTursoUsage(env, requests, payload.results);
   return payload.results;
 }
 const PUBLIC_SNAPSHOT_CACHE_MS = 30000;
