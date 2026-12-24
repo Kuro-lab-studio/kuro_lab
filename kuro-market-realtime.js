@@ -1,5 +1,12 @@
 import { getKuroMarketDb } from "./kuro-market-turso-db.js";
 import { publishKuroMarketPublicSnapshot } from "./kuro-market-turso.js";
+import {
+  createKuroMarketTursoUsageScope,
+  createKuroMarketTursoUsageEnv,
+  snapshotKuroMarketTursoUsageScope,
+  storeKuroMarketTursoUsage,
+  readKuroMarketTursoUsage
+} from "./kuro-market-turso-usage.js";
 
 const MARKET_ORIGINS = new Set(["https://kurolab.cc.cd", "https://kurolab.games"]);
 const PUBLISH_PATH = "/publish";
@@ -36,6 +43,22 @@ export class KuroMarketRealtime {
 
   async fetch(request) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/turso-usage/record" || url.pathname === "/turso-usage/read") {
+      if (request.method !== "POST" || request.headers.get("X-Kuro-Market-Event") !== "worker-internal") {
+        return Response.json({ error: "not_found" }, { status: 404 });
+      }
+      if (url.pathname === "/turso-usage/record") {
+        const report = await request.json().catch(() => null);
+        if (!report || typeof report !== "object" || !Number(report.statements)) {
+          return Response.json({ error: "invalid_usage_report" }, { status: 400 });
+        }
+        await storeKuroMarketTursoUsage(this.state, report);
+        return Response.json({ ok: true });
+      }
+      const body = await request.json().catch(() => ({}));
+      return Response.json(await readKuroMarketTursoUsage(this.state, body?.days));
+    }
 
     // Market writes request a snapshot refresh through the same DO. Requests are
     // coalesced for five seconds, including when no browser WebSocket is connected.
@@ -76,7 +99,9 @@ export class KuroMarketRealtime {
       return Response.json({ ok: true, service: "kuro-market-realtime", mode: "event-driven" });
     }
 
-    const db = await getKuroMarketDb(this.env);
+    const usageScope = createKuroMarketTursoUsageScope("WEBSOCKET /api/kuro-market/realtime");
+    const usageEnv = createKuroMarketTursoUsageEnv(this.env, usageScope);
+    const db = await getKuroMarketDb(usageEnv);
     if (!db) return Response.json({ error: "market_database_unavailable" }, { status: 503 });
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
@@ -89,13 +114,13 @@ export class KuroMarketRealtime {
         await this.state.storage.put("lastPublishedAt", lastPublishedAt);
       }
       const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
-      // The public browser snapshot may be up to 15 seconds behind. Backfill
-      // that small window for this new socket; chart history merging de-duplicates
-      // points already present in the browser cache.
       server.send(JSON.stringify(marketPayload(row, connectedAt, Math.max(0, connectedAt - 15000))));
     } catch (error) {
       server.close(1011, "market snapshot unavailable");
       return Response.json({ error: "market_snapshot_unavailable" }, { status: 503 });
+    } finally {
+      const report = snapshotKuroMarketTursoUsageScope(usageScope);
+      if (report) await storeKuroMarketTursoUsage(this.state, report);
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -119,10 +144,12 @@ export class KuroMarketRealtime {
       if (!sockets.length) return;
     }
 
+    const usageScope = createKuroMarketTursoUsageScope("INTERNAL realtime alarm");
+    const usageEnv = createKuroMarketTursoUsageEnv(this.env, usageScope);
     try {
       if (snapshotDue) {
         const sequence = Number(snapshotRequest.sequence) || 0;
-        await publishKuroMarketPublicSnapshot(this.env);
+        await publishKuroMarketPublicSnapshot(usageEnv);
         const latestRequest = await this.state.storage.get(SNAPSHOT_REFRESH_KEY);
         if (Number(latestRequest?.sequence) === sequence) {
           await this.state.storage.delete(SNAPSHOT_REFRESH_KEY);
@@ -138,7 +165,7 @@ export class KuroMarketRealtime {
       }
 
       if (!sockets.length) return;
-      const db = await getKuroMarketDb(this.env);
+      const db = await getKuroMarketDb(usageEnv);
       if (!db) throw new Error("market database unavailable");
       const row = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1 LIMIT 1").first();
       const lastPublishedAt = Number(await this.state.storage.get("lastPublishedAt")) || 0;
@@ -155,6 +182,9 @@ export class KuroMarketRealtime {
       // The pending snapshot key remains set so Cloudflare's alarm retry can
       // finish the publication; no periodic polling loop is created.
       throw error;
+    } finally {
+      const report = snapshotKuroMarketTursoUsageScope(usageScope);
+      if (report) await storeKuroMarketTursoUsage(this.state, report);
     }
   }
 
