@@ -8,7 +8,7 @@
   async function load(force) {
     const cacheAge = cachedSnapshot ? Math.max(0, Date.now() - cachedAt) : Infinity;
     if (cachedSnapshot && cacheAge < CACHE_MS) return cachedSnapshot;
-    if (!force && inflight) return inflight;
+    if (inflight) return inflight;
     inflight = (async function () {
       try {
         const response = await fetch(SNAPSHOT_PATH, {
