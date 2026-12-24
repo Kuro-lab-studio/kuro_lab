@@ -43,18 +43,41 @@ const MARKET_BOT_AI_CONTROL_MODES = new Set(["manual","auto","hybrid"]);
 const MARKET_BOT_AI_CONTROL_INTERVALS = new Set([5,10,15,30,60]);
 const MARKET_BOT_BLOCKED_INSTRUCTION = /(?:相場操縦|株価操作|価格操作|買い占め|売り崩し|吊り上げ|暴落させ|特定銘柄.{0,16}(?:上げ|下げ|固定|操作)|(?:株価|価格).{0,12}(?:強制的に|意図的に).{0,8}(?:上げ|下げ|固定))/i;
 
-function parseMarketBotInstructionModelOutput(value) {
-  const source = typeof value === "string" ? value : String(value?.response || value?.text || value?.output || "");
-  const start = source.indexOf("{");
-  const end = source.lastIndexOf("}");
-  if (start < 0 || end <= start) throw Object.assign(new Error("AIから有効な指令設定が返されませんでした。"), { status: 502 });
-  try {
-    const parsed = JSON.parse(source.slice(start, end + 1));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
-    return parsed;
-  } catch (_) {
-    throw Object.assign(new Error("AIの指令設定を読み取れませんでした。もう一度入力してください。"), { status: 502 });
-  }
+export function parseMarketBotInstructionModelOutput(value) {
+  const parseText = source => {
+    const text = String(source || "").trim();
+    if (!text) return null;
+    try {
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch (_) {
+      const start = text.indexOf("{");
+      const end = text.lastIndexOf("}");
+      if (start < 0 || end <= start) return null;
+      try {
+        const parsed = JSON.parse(text.slice(start, end + 1));
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+      } catch (_) { return null; }
+    }
+  };
+  const unwrap = (candidate, depth = 0) => {
+    if (depth > 5 || candidate == null) return null;
+    if (typeof candidate === "string") {
+      const parsed = parseText(candidate);
+      return parsed ? unwrap(parsed, depth + 1) : null;
+    }
+    if (typeof candidate !== "object" || Array.isArray(candidate)) return null;
+    if (["allowed","summary","strategyMode","strategyLevel","activityPercent","minIntervalMinutes","maxSymbolsPerTick","adaptiveFrequency","makerSpreadBps"].some(key => Object.prototype.hasOwnProperty.call(candidate, key))) return candidate;
+    for (const key of ["response","result","output","text","generated_text","content","data"]) {
+      if (candidate[key] == null) continue;
+      const parsed = unwrap(candidate[key], depth + 1);
+      if (parsed) return parsed;
+    }
+    return null;
+  };
+  const parsed = unwrap(value);
+  if (!parsed) throw Object.assign(new Error("AIから有効な指令設定が返されませんでした。JSON形式で再解析してください。"), { status: 502 });
+  return parsed;
 }
 
 export function normalizeMarketBotInstructionPlan(value) {
@@ -279,7 +302,7 @@ async function runMarketBotAutopilot(db, env, setting, state, botRows, scheduled
       ].join("\n") },
       { role:"user", content:JSON.stringify(snapshot) }
     ];
-    const generated=await env.AI.run(MARKET_BOT_AI_MODEL,{messages,temperature:0.15,max_tokens:650});
+    const generated=await env.AI.run(MARKET_BOT_AI_MODEL,{messages,temperature:0.15,max_tokens:650,response_format:{type:"json_object"}});
     const plan=normalizeMarketBotAutopilotPlan(parseMarketBotInstructionModelOutput(generated));
     const locks=marketParseJson(setting.ai_control_locks_json,[]);
     const merged=mergeMarketBotAutopilotPlan(setting,plan,mode,locks);
@@ -357,7 +380,7 @@ async function compileMarketBotInstruction(env, instruction, currentSettings = {
     ].join("\n") },
     { role: "user", content: "現在の基本設定: " + JSON.stringify(currentSettings) + "\n解析する指示: " + text }
   ];
-  const result = await env.AI.run(MARKET_BOT_AI_MODEL, { messages, temperature: 0.1, max_tokens: 420 });
+  const result = await env.AI.run(MARKET_BOT_AI_MODEL, { messages, temperature: 0.1, max_tokens: 420, response_format: { type: "json_object" } });
   return { instruction: text, plan: normalizeMarketBotInstructionPlan(parseMarketBotInstructionModelOutput(result)) };
 }
 
