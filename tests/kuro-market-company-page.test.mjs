@@ -855,7 +855,7 @@ test("market company names and sectors are escaped in every dynamic stock displa
   assert.deepEqual(rawCompanyText, [], "company-controlled labels must never be inserted into HTML without escaping");
   assert.ok(marketHtml.includes("esc(c.n)"));
   assert.ok(marketHtml.includes("esc(c.sec)"));
-  assert.ok(marketHtml.includes("esc(o.sym)"));
+  assert.ok(marketHtml.includes("esc(c?c.n:o.sym)"));
   assert.ok(marketHtml.includes("esc(c.n||'名称未設定')"), "company picker rows retain safe rendering");
 });
 
