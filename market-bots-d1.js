@@ -116,7 +116,7 @@ export function resolveMarketBotInstructionSettings(settings = {}, directive = {
 
 export function normalizeMarketBotAutopilotPlan(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) || value.allowed === false) {
-    const reason = String(value?.reason || "").replace(/[\\u0000-\\u001f<>]/g, " ").replace(/\\s+/g, " ").trim();
+    const reason = String(value?.reason || "").replace(/[\x00-\x1f<>]/g, " ").replace(/\s+/g, " ").trim();
     throw Object.assign(new Error((reason || "AIの自動運転設定を読み取れませんでした。").slice(0, 180)), { status: 422 });
   }
   const integerSetting = (key, min, max) => {
@@ -134,10 +134,10 @@ export function normalizeMarketBotAutopilotPlan(value) {
   const timeSetting = key => {
     if (value[key] == null || value[key] === "") return null;
     const time = String(value[key]);
-    if (!/^([01]\\d|2[0-3]):([0-5]\\d)$/.test(time)) throw Object.assign(new Error("AIが時刻設定を正しく返しませんでした。"), { status: 502 });
+    if (!/^([01][0-9]|2[0-3]):([0-5][0-9])$/.test(time)) throw Object.assign(new Error("AIが時刻設定を正しく返しませんでした。"), { status: 502 });
     return time;
   };
-  const summary = String(value.summary || "").replace(/[\\u0000-\\u001f<>]/g, " ").replace(/\\s+/g, " ").trim().slice(0, 180);
+  const summary = String(value.summary || "").replace(/[\x00-\x1f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
   const plan = {
     summary,
     strategyMode: textSetting("strategyMode", MARKET_BOT_STRATEGIES),
@@ -1618,7 +1618,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
   try{
     await ensureAggregateBotPortfolio(db);
     const [setting,botRows,runtime]=await Promise.all([
-      db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,ai_instruction_config_json,ai_instruction_active FROM market_bot_settings WHERE id=1").first(),
+      db.prepare("SELECT enabled,max_symbols_per_tick,min_interval_seconds,activity_percent,max_order_value_kco,level,timing_mode,adaptive_frequency,trading_start_minute,trading_end_minute,strategy_mode,strategy_levels_json,ai_instruction_config_json,ai_instruction_active,ai_control_mode,ai_control_locks_json,ai_control_goal,ai_control_interval_minutes,ai_control_last_run_at,ai_control_next_review_at,ai_control_last_summary,ai_control_last_error,ai_control_last_config_json,ai_control_last_changed_json,ai_control_lock_until,maker_spread_bps,maker_quote_size_percent,trader_order_size_percent FROM market_bot_settings WHERE id=1").first(),
       marketGetAll(db.prepare("SELECT bot_id,bot_name,role,cash,holdings_json,orders_json,trade_count,last_trade_at,version FROM market_bot_portfolios ORDER BY bot_id")),
       db.prepare("SELECT cursor_bot_id,last_run_at,last_batch_id,version FROM market_bot_runtime WHERE id=1").first()
     ]);
@@ -1650,7 +1650,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
     if(state.halt)return{skipped:true,reason:"market_halted"};
     if(!isContinuation)await runMarketBotAutopilot(db,env,setting,state,botRows,scheduledAt);
 
-    const storedDirective=Number(setting.ai_instruction_active)===1
+    const storedDirective=String(setting.ai_control_mode||"manual")==="manual"&&Number(setting.ai_instruction_active)===1
       ?marketParseJson(setting.ai_instruction_config_json,{})
       :{};
     const effective=resolveMarketBotInstructionSettings(setting,storedDirective);
