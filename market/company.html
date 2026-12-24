@@ -212,8 +212,14 @@ async function save(s,a){
     configVersion:marketSharedVersion,message:a
    });
    marketSharedVersion=Number(result.configVersion)||marketSharedVersion+1;
+   const previousState=S||{},savedState=result.state||{};
+   const savedCompany=Array.isArray(savedState.cos)?savedState.cos.find(item=>item.s===SYM):null;
+   const mergedCos=Array.isArray(previousState.cos)
+    ? previousState.cos.map(item=>item.s===SYM&&savedCompany?savedCompany:item)
+    : (Array.isArray(savedState.cos)?savedState.cos:[]);
+   const mergedCorp={...(previousState.corp||{}),...(savedState.corp||{})};
    const account=S?{cash:S.cash,hold:S.hold,wal:S.wal,ord:S.ord,hist:S.hist,fxh:S.fxh}:{};
-   S={...(result.state||{}),...account};
+   S={...previousState,...savedState,cos:mergedCos,corp:mergedCorp,...account};
    return true;
   }catch(error){toast(error?.message||'会社データをサーバーへ保存できませんでした',1);return false}
  };
