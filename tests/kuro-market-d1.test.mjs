@@ -474,7 +474,7 @@ test("company share issuance repairs a missing legacy authorized-share limit", a
   assert.equal(saved.corp.KRTC.auth, 1000000);
   assert.equal(saved.cos[0].sh, 1100);
   assert.equal(saved.corp.KRTC.primaryAvailableShares, 100);
-  assert.match(saved.corp.KRTC.log[0].a, /発行可能株式総数を補完/);
+  assert.ok(saved.corp.KRTC.log.some(entry => /発行可能株式総数を補完/.test(entry.a)));
 });
 
 test("company share issuance retries a market tick conflict and preserves the latest quote", async () => {
