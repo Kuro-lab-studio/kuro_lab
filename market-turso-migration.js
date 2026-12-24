@@ -1,4 +1,4 @@
-import { recordKuroMarketTursoUsage } from "./kuro-market-turso-usage.js";
+import { clearKuroMarketMigrationStatusCache } from "./kuro-market-turso-db.js";
 import { verifyKuroMarketAdmin } from "./kuro-market-admin-auth.js";
 import { MARKET_TURSO_SYSTEM_SCHEMA, MARKET_TURSO_SEEDED_ROW_COUNTS } from "./market-turso-schema.js";
 
@@ -60,7 +60,6 @@ async function tursoPipeline(env, requests) {
   if (!response.ok || !payload || !Array.isArray(payload.results)) {
     throw new Error("Turso pipeline request failed (" + response.status + ")");
   }
-  recordKuroMarketTursoUsage(env, requests, payload.results);
   const failed = payload.results.find(item => item?.type === "error");
   if (failed) throw new Error(String(failed.error?.message || "Turso SQL operation failed").slice(0, 180));
   return payload.results;
@@ -184,6 +183,7 @@ async function updateProgress(env, fields) {
     [status, fields.lastError == null ? null : String(fields.lastError).slice(0, 220), updatedAt,
       fields.cleanupStatus ?? null, fields.cleanupAt ?? null]
   );
+  clearKuroMarketMigrationStatusCache(env);
 }
 
 async function verifyInitialRowCounts(env, tables) {
@@ -271,6 +271,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       "cleanup_status='pending',cleanup_at=NULL",
       [JSON.stringify(tableNames), now, now]
     );
+    clearKuroMarketMigrationStatusCache(env);
 
     // Drop old market-only tables in one Hrana request batch, preserving the
     // migration ledger and all non-market objects.
@@ -443,6 +444,7 @@ export async function runKuroMarketTursoMigration(env, options = {}) {
       "updated_at=excluded.updated_at,cleanup_status='pending',cleanup_at=NULL",
       [JSON.stringify(tableNames), tables.length, tables.length, now, now]
     );
+    clearKuroMarketMigrationStatusCache(env);
 
     // Keep D1 intact during cutover and functional testing. Its rows are removed only
     // by the separate cleanup action after backup confirmation and explicit approval.
