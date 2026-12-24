@@ -159,6 +159,7 @@ export function buildFpsMapSolids() {
         addBuilding(cx, cz, w, d, h);
       } else if (kind === "container" || kind === "stack") {
         if (!free(cx, cz, alongX ? 3 : 1.2, alongX ? 1.2 : 3, 3.5)) continue;
+        R(); // Consume the client map's seeded container-colour draw.
         addContainer(cx, cz, alongX, kind === "stack");
       } else if (kind === "crate") {
         if (!free(cx, cz, 0.8, 0.8, 2.5)) continue;
@@ -169,6 +170,7 @@ export function buildFpsMapSolids() {
         addBarrier(cx, cz, alongX);
       } else if (kind === "barrels") {
         if (!free(cx, cz, 1.2, 1.2, 3)) continue;
+        R(); R(); R(); // Consume the three seeded barrel-colour draws.
         addBarrel(cx, cz); addBarrel(cx + 0.9, cz + 0.1); addBarrel(cx + 0.4, cz + 0.85);
         claim(cx, cz, 1.2, 1.2);
       } else if (kind === "tree") {
