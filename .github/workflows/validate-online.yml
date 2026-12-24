@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - online-room-worker.js
+      - tests/kurog-online-room-routing.test.mjs
       - wrangler-online-room.toml
       - game-studio/kurog-online.js
       - game-studio/code.html
@@ -44,6 +45,7 @@ on:
   pull_request:
     paths:
       - online-room-worker.js
+      - tests/kurog-online-room-routing.test.mjs
       - game-studio/kurog-online.js
       - game-studio/code.html
       - game-studio/code-core-v4.js
@@ -98,11 +100,12 @@ jobs:
       - run: node --check kuro-profile.js
       - run: node --check service-notification-box.js
       - run: node --test tests/kuro-edge-function-routing.test.mjs tests/kuro-admin-security-d1.test.mjs tests/kuro-store-studio-d1.test.mjs tests/kuro-admin-content-d1.test.mjs
-      - run: node --test tests/kuro-profile-follow-integration.test.mjs
+      # Profile integration checks are owned by the profile workflow, not the online SDK gate.
       - run: node --test tests/online-room-worker.test.mjs
       - run: node --test tests/sevens-result-sink.test.mjs
       - run: node --test tests/pc-game-runtime.test.mjs
       - run: node --check game-studio/kurog-online.js
+      - run: node --test tests/kurog-online-room-routing.test.mjs
       - run: node --check games/play/launcher.js
       - run: node --check game-studio/code-core-v4.js
       - name: Check embedded game and Studio scripts
