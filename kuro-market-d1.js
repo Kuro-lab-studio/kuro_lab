@@ -6598,25 +6598,44 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
           { status: 503, cause: error }
         );
       }
-      let latestShared = (sharedMarketChanged || orderBookNeedsMatching) ? await getSharedRow(db) : null;
-      if (latestShared) {
+      let latestShared = null;
+      if (sharedMarketChanged || orderBookNeedsMatching) {
         try {
+          latestShared = await getSharedRow(db);
           latestShared = await executePendingOrders(db, latestShared);
         } catch (error) {
-          // The user's trade/order is already committed. A matcher conflict must
-          // not turn that successful save into a failure response or invite duplicates.
+          // The user's trade/order is already committed. Follow-up matching or
+          // snapshot reads must not turn that successful save into a false failure.
           console.warn("[KURO MARKET] post-trade matching deferred", String(error?.message || error).slice(0, 180));
         }
       }
-      const updated = await marketAccountGet(db, auth.user.id);
+      let updated;
+      try {
+        updated = await marketAccountGet(db, auth.user.id);
+      } catch (error) {
+        console.warn("[KURO MARKET] post-trade account refresh deferred", String(error?.message || error).slice(0, 180));
+        updated = marketAccountRowFromModel(userRow, auth.user.id, account, now);
+      }
       const latestState = latestShared ? sharedStateForClient(latestShared) : null;
-      const shareInventory = latestState ? await getClientShareInventory(db, latestState.state) : null;
-      const orderBook = await getClientOrderBook(db, latestState?.state || state);
+      let shareInventory = null;
+      if (latestState) {
+        try {
+          shareInventory = await getClientShareInventory(db, latestState.state);
+        } catch (error) {
+          console.warn("[KURO MARKET] post-trade share inventory refresh deferred", String(error?.message || error).slice(0, 180));
+        }
+      }
+      let orderBook = null;
+      try {
+        orderBook = await getClientOrderBook(db, latestState?.state || state);
+      } catch (error) {
+        console.warn("[KURO MARKET] post-trade order book refresh deferred", String(error?.message || error).slice(0, 180));
+      }
       return json({
         ok: true,
         account: safeAccountForClient(updated),
-        ...(latestState ? { state: latestState.state, marketVersion: latestState.version, shareInventory } : {}),
-        orderBook,
+        ...(latestState ? { state: latestState.state, marketVersion: latestState.version, ...(shareInventory ? { shareInventory } : {}) } : {}),
+        ...(orderBook ? { orderBook } : {}),
         ...(marketExecution ? { marketExecution: {
           requestedQuantity: marketExecution.requestedQuantity,
           filledQuantity: marketExecution.filledQuantity,
