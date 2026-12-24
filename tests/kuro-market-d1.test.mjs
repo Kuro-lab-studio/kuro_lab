@@ -2104,7 +2104,7 @@ test("public market state aggregates pending limit orders into price-level buy a
   assert.ok(db.calls.some(call => call.method === "all" && /FROM market_user_accounts/.test(call.sql)));
 });
 
-test("public snapshot removes cash-unbacked buy orders even when no opposite order exists", async () => {
+test("explicit market matching removes cash-unbacked buy orders even when no opposite order exists", async () => {
   const buyer = {
     user_id: USER_ID, cash: 50, holdings_json: "{}", wallets_json: "{}",
     orders_json: JSON.stringify([{ id: "unfunded-bid", side: "buy", sym: "KRTC", q: 10, lp: 100 }]),
@@ -2112,6 +2112,8 @@ test("public snapshot removes cash-unbacked buy orders even when no opposite ord
     created_at: new Date().toISOString(), updated_at: new Date().toISOString()
   };
   const db = fakeDb({ accounts: [buyer], state: { ...STATE, orderPolicyVersion: 1 } });
+  const shared = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1").first();
+  await marketExecutePendingOrders(db, shared);
   const snapshot = await buildKuroMarketPublicSnapshot(db);
   assert.deepEqual(snapshot.orderBook.KRTC.bids, []);
   assert.deepEqual(JSON.parse(buyer.orders_json), [],
@@ -2640,7 +2642,7 @@ test("market news image queue generates one image and persists its Cloudinary UR
 
 
 
-test("public market snapshot runs the matcher before returning the order book", async () => {
+test("explicit order matching commits fills before a public snapshot read", async () => {
   const buyer = {
     user_id: USER_ID, cash: 10000, holdings_json: "{}", wallets_json: "{}",
     orders_json: JSON.stringify([{ id: "snapshot-bid", side: "buy", sym: "KRTC", q: 2, lp: 130, createdAtMs: 10 }]),
@@ -2655,6 +2657,8 @@ test("public market snapshot runs the matcher before returning the order book", 
     created_at: new Date().toISOString(), updated_at: new Date().toISOString()
   };
   const db = fakeDb({ account: buyer, accounts: [seller] });
+  const shared = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1").first();
+  await marketExecutePendingOrders(db, shared);
   const snapshot = await buildKuroMarketPublicSnapshot(db);
   assert.equal(snapshot.state.cos[0].p, 130);
   assert.equal(snapshot.state.cos[0].vol, STATE.cos[0].vol + 2);
@@ -2685,7 +2689,7 @@ test("limit buy orders reject quantities that exceed available cash including fe
   });
 });
 
-test("legacy buy orders are reduced to cash-backed quantity before matching", async () => {
+test("explicit market matching reduces legacy buy orders to cash-backed quantity", async () => {
   const buyer = {
     user_id: USER_ID, cash: 3050, holdings_json: "{}", wallets_json: "{}",
     orders_json: JSON.stringify([{
@@ -2704,6 +2708,8 @@ test("legacy buy orders are reduced to cash-backed quantity before matching", as
     created_at: new Date().toISOString(), updated_at: new Date().toISOString()
   };
   const db = fakeDb({ account: buyer, accounts: [seller] });
+  const shared = await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1").first();
+  await marketExecutePendingOrders(db, shared);
   const snapshot = await buildKuroMarketPublicSnapshot(db);
   assert.deepEqual(snapshot.orderBook.KRTC.bids, []);
   assert.deepEqual(snapshot.orderBook.KRTC.asks, [{ price: 3000, quantity: 1, orderCount: 1 }]);
@@ -2894,7 +2900,7 @@ test("public order book shows the aggregate BOT's cash-backed maker bid",async()
  assert.deepEqual(snapshot.orderBook.KRTC.asks,[]);
 });
 
-test("user sell order fills against the aggregate BOT's resting maker bid",async()=>{
+test("explicit market matching fills a user sell order against the aggregate BOT's resting maker bid",async()=>{
  const now=new Date().toISOString();
  const seller={
   user_id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",cash:100,
@@ -2908,6 +2914,8 @@ test("user sell order fills against the aggregate BOT's resting maker bid",async
   trade_count:0,last_trade_at:null,version:1,updated_at:now
  };
  const db=fakeDb({accounts:[seller],botPortfolio});
+ const shared=await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1").first();
+ await marketExecutePendingOrders(db,shared);
  const snapshot=await buildKuroMarketPublicSnapshot(db);
  assert.equal(botPortfolio.cash,9699.7);
  assert.equal(JSON.parse(botPortfolio.holdings_json).KRTC.q,3);
@@ -2921,7 +2929,7 @@ test("user sell order fills against the aggregate BOT's resting maker bid",async
  assert.ok(db.calls.some(call=>call.method==="bot-trade"),"BOT fills must be added to aggregate trade history");
 });
 
-test("user buy order fills against the aggregate BOT's inventory-backed maker ask",async()=>{
+test("explicit market matching fills a user buy order against the aggregate BOT's inventory-backed maker ask",async()=>{
  const now=new Date().toISOString();
  const buyer={
   user_id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",cash:2000,
@@ -2935,6 +2943,8 @@ test("user buy order fills against the aggregate BOT's inventory-backed maker as
   trade_count:0,last_trade_at:null,version:1,updated_at:now
  };
  const db=fakeDb({accounts:[buyer],botPortfolio,botAccounts:[{holdings_json:botPortfolio.holdings_json}]});
+ const shared=await db.prepare("SELECT state_json,version FROM market_shared_state WHERE id=1").first();
+ await marketExecutePendingOrders(db,shared);
  const snapshot=await buildKuroMarketPublicSnapshot(db);
  assert.ok(Math.abs(botPortfolio.cash-1302.697)<1e-8);
  assert.equal(JSON.parse(botPortfolio.holdings_json).KRTC.q,2);
