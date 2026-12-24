@@ -850,6 +850,15 @@ test("stock order book is placed immediately below the selected stock chart", ()
   assert.equal((marketHtml.match(/id="bd"/g) || []).length, 1);
 });
 
+test("market company names and sectors are escaped in every dynamic stock display", () => {
+  const rawCompanyText = marketHtml.match(/\$\{(?:c|company)\.(?:n|sec)\}/g) || [];
+  assert.deepEqual(rawCompanyText, [], "company-controlled labels must never be inserted into HTML without escaping");
+  assert.ok(marketHtml.includes("esc(c.n)"));
+  assert.ok(marketHtml.includes("esc(c.sec)"));
+  assert.ok(marketHtml.includes("esc(o.sym)"));
+  assert.ok(marketHtml.includes("esc(c.n||'名称未設定')"), "company picker rows retain safe rendering");
+});
+
 test("selected stock order book refreshes through the shared public snapshot cache while visible", () => {
   const start = marketHtml.indexOf("let marketOrderBookRefreshBusy=false;");
   const end = marketHtml.indexOf("function pickFirst()", start);
@@ -857,12 +866,16 @@ test("selected stock order book refreshes through the shared public snapshot cac
   const source = marketHtml.slice(start, end);
   assert.match(source, /document\.visibilityState!=='visible'/);
   assert.match(source, /tab!=='market'\|\|marketScreen!=='detail'/);
-  assert.match(source, /KuroMarketPublicData\?\.load\(\)/);
+  assert.match(source, /KuroMarketPublicData\?\.load\(force\)/);
+  assert.match(source, /function scheduleMarketOrderBookRefresh\(version,delayOverride\)/);
+  assert.match(source, /marketOrderBookPendingVersion/);
+  assert.match(source, /snapshotVersion<minimumVersion/);
   assert.doesNotMatch(source, /load\(\{force:true\}\)/);
   assert.match(source, /S\.orderBook=snapshot\.orderBook/);
   assert.match(source, /target\.innerHTML=mBoard\(company\)/);
   assert.match(source, /marketOrderBookRefreshBusy/);
   assert.match(marketHtml, /setInterval\(refreshMarketOrderBook,30000\)/);
+  assert.match(marketHtml, /scheduleMarketOrderBookRefresh\(marketVersion\)/);
   assert.match(marketHtml, /void refreshMarketOrderBook\(\)/);
   assert.match(marketHtml, /marketServerLastSyncAt>60000/);
   assert.match(marketHtml, /marketServerLastSyncAt=Date\.now\(\)/);

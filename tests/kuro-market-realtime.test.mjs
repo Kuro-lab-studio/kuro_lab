@@ -69,6 +69,8 @@ test("market realtime event coalesces notifications and broadcasts one current s
   assert.equal(second.status, 200);
   assert.equal(dbCalls.reads, 0, "event requests only schedule a coalesced alarm");
   assert.equal(calls.alarms.length, 1, "bursts share one pending publish alarm");
+  assert.equal(values.get("market-public-snapshot-refresh").sequence, 2,
+    "market ticks also coalesce the public order-book snapshot refresh");
 
   // Durable Object alarms are one-shot; Cloudflare clears the fired alarm before invoking alarm().
   await state.storage.deleteAlarm();

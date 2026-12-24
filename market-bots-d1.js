@@ -1415,7 +1415,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
           ));
         }
       };
-      addBotUpdate(roundMakerRow,makerAccount,seedTrades);
+      if(makerChanged)addBotUpdate(roundMakerRow,makerAccount,seedTrades);
       if(traderChanged)addBotUpdate(roundTraderRow,traderAccount,[]);
       if(makerChanged||traderChanged||seedTrades.length){
         operations.push(db.prepare(
@@ -1428,7 +1428,7 @@ export async function handleKuroMarketScheduledBots(env, options = {}) {
       marketMakerOrdersPlaced+=makerOrders.length;
       traderOrdersPlaced+=traderOrders.length;
       inventorySeedTrades+=seedTrades.length;
-      portfolioWrites+=1+(traderChanged?1:0);
+      portfolioWrites+=(makerChanged?1:0)+(traderChanged?1:0);
       marketMakerBidOrders+=makerBids.length;
       marketMakerAskOrders+=makerAsks.length;
       traderBuyOrders+=traderBuys.length;

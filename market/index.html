@@ -803,7 +803,7 @@ const reservedBuyCash=()=>S.ord.reduce((total,order)=>{
 const spendableCash=()=>Math.max(0,Number(S.cash||0)-reservedBuyCash());
 /* ===== ティッカー（流れる） ===== */
 function buildTape(){const sp=(a,t)=>`<span ${a}>${t} <b class="num"></b> <span></span></span>`;
- const it=sp('data-i="1"','KURO平均')+S.cos.map(c=>sp(`data-s="${c.s}"`,c.n)).join('')+S.fx.map(x=>sp(`data-f="${x.k}"`,x.k)).join('');
+ const it=sp('data-i="1"','KURO平均')+S.cos.map(c=>sp(`data-s="${esc(c.s)}"`,esc(c.n))).join('')+S.fx.map(x=>sp(`data-f="${x.k}"`,x.k)).join('');
  const t=$('tape');t.innerHTML='<div>'+it+it+'</div>';const d=t.firstChild;d.style.animationDuration=Math.max(20,d.scrollWidth/2/55)+'s';updTape()}
 function updTape(){$('tape').querySelectorAll('span[data-s],span[data-f],span[data-i]').forEach(e=>{let p=null,pc=null,dec=2;
  if(e.dataset.s){const c=S.cos.find(x=>x.s===e.dataset.s);if(!c)return;p=c.p;pc=pct(c)}
@@ -815,31 +815,46 @@ function srch(){const v=$('sq').value.trim().toLowerCase(),box=$('sr');if(!v){bo
  if(mode==='fx'){const m=S.fx.filter(x=>(x.k+(CN[ccy(x.k)]||'')+ccy(x.k)).toLowerCase().includes(v)).slice(0,6);
   box.innerHTML=m.length?m.map(x=>{const d=(x.v/x.o-1)*100;return`<button onclick="pickFx('${x.k}')"><span><b>${x.k}</b><small>${CN[ccy(x.k)]||''}</small></span><span class="num ${cls(d)}">${f(x.v,fd(x))}<small class="${cls(d)}">${sg(d)}%</small></span></button>`}).join(''):'<div class="e">該当する通貨ペアがありません</div>';box.hidden=false;return}
  const m=S.cos.filter(c=>(c.n+c.s+c.sec).toLowerCase().includes(v)).slice(0,6);
- box.innerHTML=m.length?m.map(c=>{const change=pct(c);return`<button onclick="pick('${c.s}')"><span><b>${c.n}</b><small>${c.s} ・ ${c.sec}</small></span><span class="num ${cls(change)}">${f(c.p)}<small class="${cls(change)}">${change===null?'—':sg(change)+'%'}</small></span></button>`}).join(''):'<div class="e">該当する銘柄がありません</div>';box.hidden=false}
-let marketOrderBookRefreshBusy=false;
-async function refreshMarketOrderBook(){
+ box.innerHTML=m.length?m.map(c=>{const change=pct(c);return`<button onclick="pick('${esc(c.s)}')"><span><b>${esc(c.n)}</b><small>${esc(c.s)} ・ ${esc(c.sec)}</small></span><span class="num ${cls(change)}">${f(c.p)}<small class="${cls(change)}">${change===null?'—':sg(change)+'%'}</small></span></button>`}).join(''):'<div class="e">該当する銘柄がありません</div>';box.hidden=false}
+let marketOrderBookRefreshBusy=false,marketOrderBookRefreshTimer=null,marketOrderBookLastPushRefreshAt=0,marketOrderBookPendingVersion=0;
+function scheduleMarketOrderBookRefresh(version,delayOverride){
+ const nextVersion=Math.max(0,Math.floor(Number(version)||0));
+ if(nextVersion>marketOrderBookPendingVersion)marketOrderBookPendingVersion=nextVersion;
+ if(!marketOrderBookPendingVersion||document.visibilityState!=='visible'||tab!=='market'||marketScreen!=='detail'||marketOrderBookRefreshTimer)return;
+ const elapsed=marketOrderBookLastPushRefreshAt?Date.now()-marketOrderBookLastPushRefreshAt:0;
+ const delay=Number.isFinite(Number(delayOverride))?Math.max(0,Number(delayOverride)):
+  (marketOrderBookLastPushRefreshAt?Math.max(0,5500-elapsed):5500);
+ marketOrderBookRefreshTimer=setTimeout(()=>{marketOrderBookRefreshTimer=null;void refreshMarketOrderBook(true)},delay);
+}
+async function refreshMarketOrderBook(force=false){
  if(marketOrderBookRefreshBusy||document.visibilityState!=='visible'||tab!=='market'||marketScreen!=='detail')return;
  const symbol=String(sel||'').trim().toUpperCase();if(!symbol)return;
  marketOrderBookRefreshBusy=true;
  try{
-  const snapshot=await window.KuroMarketPublicData?.load();
+  const snapshot=await window.KuroMarketPublicData?.load(force);
   if(!snapshot||!snapshot.orderBook||tab!=='market'||marketScreen!=='detail'||symbol!==String(sel||'').trim().toUpperCase())return;
   const snapshotVersion=Number(snapshot.version)||0;
-  // A delayed read must never roll the visible board back to an older revision.
-  if(snapshotVersion>0&&snapshotVersion<Number(S.marketVersion||0))return;
-  const previous= S.orderBook&&typeof S.orderBook==='object'?S.orderBook[symbol]||null:null;
-  const next= snapshot.orderBook[symbol]||null;
+  // Never apply an older cached book over a newer market event or committed revision.
+  const minimumVersion=Math.max(Number(S.marketVersion)||0,force?marketOrderBookPendingVersion:0);
+  if(snapshotVersion>0&&snapshotVersion<minimumVersion)return;
+  const previous=S.orderBook&&typeof S.orderBook==='object'?S.orderBook[symbol]||null:null;
+  const next=snapshot.orderBook[symbol]||null;
   S.orderBook=snapshot.orderBook;
   if(snapshotVersion>0)S.marketVersion=snapshotVersion;
+  if(snapshotVersion>=marketOrderBookPendingVersion)marketOrderBookPendingVersion=0;
+  if(force)marketOrderBookLastPushRefreshAt=Date.now();
   if(JSON.stringify(previous)!==JSON.stringify(next)){
    const company=S.cos.find(item=>String(item.s).toUpperCase()===symbol),target=$('bd');
    if(company&&target)target.innerHTML=mBoard(company);
   }
  }catch(error){console.warn('KURO MARKET live order book refresh failed:',error)}
- finally{marketOrderBookRefreshBusy=false}
+ finally{
+  marketOrderBookRefreshBusy=false;
+  if(marketOrderBookPendingVersion>Number(S.marketVersion||0))scheduleMarketOrderBookRefresh(marketOrderBookPendingVersion,5500);
+ }
 }
 function pickFirst(){const b=$('sr').querySelector('button');if(b)b.click()}
-function pick(s){sel=s;marketScreen='detail';tab='market';delete CS.ch;$('sq').value='';$('sr').hidden=true;render();void refreshMarketOrderBook();scrollTo(0,0)}
+function pick(s){sel=s;marketScreen='detail';tab='market';delete CS.ch;$('sq').value='';$('sr').hidden=true;render();void refreshMarketOrderBook();if(marketOrderBookPendingVersion>Number(S.marketVersion||0))scheduleMarketOrderBookRefresh(marketOrderBookPendingVersion);scrollTo(0,0)}
 addEventListener('click',e=>{if(!e.target.closest('.search'))$('sr').hidden=true});
 /* ===== 画面 ===== */
 const TABS=[['home','ホーム'],['market','市場'],['hold','保有資産'],['rank','ランキング'],['hist','履歴'],['exchange','ポイント交換']];
@@ -851,7 +866,7 @@ function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" 
  $('mnav').innerHTML=(mode==='fx'?T:T.filter(t=>['home','market','hold','hist','exchange'].includes(t[0]))).map(([k,l])=>`<button aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`).join('');
  $('m_s').setAttribute('aria-pressed',mode==='stock');$('m_f').setAttribute('aria-pressed',mode==='fx')}
 function table(rows,empty){return rows||`<tr><td colspan="9" style="text-align:center;color:var(--sub);padding:28px">${empty}</td></tr>`}
-function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${c.n}</span><span class="sec">${c.s} ・ ${c.sec}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,pct(c)):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
+function mrows(list){return list.map(c=>{const change=pct(c),hasQuote=Number(c.p)>0,shares=Number(c.sh)||0,cap=hasQuote&&shares>0?Number(c.p)*shares:null,inventory=S.shareInventory?.[c.s];return`<tr class="row" onclick="pick('${esc(c.s)}')"><td><span class="nm">${esc(c.n)}</span><span class="sec">${esc(c.s)} ・ ${esc(c.sec)}</span></td><td class="num">${hasQuote?f(c.p):'初値未成立'}</td><td class="num ${cls(change)}">${change===null?'—':sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(change)}">${change===null?'—':arw(change)+' '+f(Math.abs(change))+'%'}</td><td class="num">${shares>0?f(shares,0)+' 株':'—'}</td><td class="num">${inventory?f(inventory.secondaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${inventory?f(inventory.primaryAvailableShares,0)+' 株':'取得中'}</td><td class="num">${cap!==null?f(cap,0)+' KCO':'—'}</td><td>${hasQuote?spark(c.s,c.p,pct(c)):'<span class="note">未設定</span>'}</td></tr>`}).join('')}
 const mhead='<thead><tr><th>銘柄</th><th>現在値 (KCO)</th><th>前日比</th><th>騰落率</th><th>発行済株式数</th><th>市場購入可能株数</th><th>新規発行残数</th><th>時価総額</th><th>推移</th></tr></thead>';
 const tabsHtml=(cur,fn)=>`<span class="tabs">${Object.keys(GR).map(r=>`<button aria-pressed="${r===cur}" onclick="${fn}('${r}')">${r}</button>`).join('')}</span>`;
 const typeHtml=()=>'<span class="tabs"><button data-chart-type="candle" aria-pressed="'+(ctype==='candle')+'" onclick="setType(this.dataset.chartType)">ローソク足</button><button data-chart-type="line" aria-pressed="'+(ctype==='line')+'" onclick="setType(this.dataset.chartType)">ライン</button></span>';
@@ -869,7 +884,7 @@ function homeKpi(){const v=pv(),d=v-pvOpen(),reserved=reservedBuyCash(),availabl
   <div class="card kpi body"><small>本日の損益（保有株式）</small><div class="big num ${marketPublicStateReady?cls(d):'flat'}">${marketPublicStateReady?sg(d):'取得中'}<span class="unit">KCO</span></div><span class="${marketPublicStateReady?cls(d):'flat'} num">${marketPublicStateReady?(v?sg(d/(v-d||1)*100)+'%':'—'):'株価データ取得中'}</span></div>
   <div class="card kpi body"><small>KURO平均株価</small><div class="big num ${cls(ac)}">${marketPublicStateReady?f(ap):'取得中'}<span class="unit">KCO</span></div><small>${!marketPublicStateReady?'市場データを取得しています':ap===null?'実際の株式約定データはまだありません':`対象：実際に約定した銘柄 ／ 前日比 ${sg(ap-ao)}（${sg(ac)}%）`}</small></div>`}function homeMov(){const all=tradedCompanies(),L=[...all].filter(c=>pct(c)!==null).sort((a,b)=>pct(a)-pct(b)),u=L.filter(c=>pct(c)>0).length,dn=L.filter(c=>pct(c)<0).length;
  if(!L.length)return'<div class="note">実際の株式約定がある銘柄はまだありません。</div>';
- const row=c=>`<div class="mv" onclick="pick('${c.s}')"><span>${c.n}</span><span class="num ${cls(pct(c))}">${f(c.p)}　${sg(pct(c))}%</span></div>`;
+ const row=c=>`<div class="mv" onclick="pick('${esc(c.s)}')"><span>${esc(c.n)}</span><span class="num ${cls(pct(c))}">${f(c.p)}　${sg(pct(c))}%</span></div>`;
  return`<div class="sub">値上がり率上位</div>${L.slice(-3).reverse().map(row).join('')||'<div class="note">該当なし</div>'}<div class="sub">値下がり率上位</div>${L.slice(0,3).map(row).join('')||'<div class="note">該当なし</div>'}
  <div class="sub">上昇 <b class="up">${u}</b> ／ 下落 <b class="down">${dn}</b> ／ 変わらず ${L.length-u-dn}</div>`}
 function mHead(c){const change=pct(c);if(!(Number(c.p)>0))return'<div class="num" style="font-size:22px;color:var(--sub)">初値未設定 —</div>';return`<div class="num" style="font-size:30px">${f(c.p)} <small style="font-size:14px;color:var(--sub)">KCO</small><span class="${cls(change)}" style="font-size:16px;margin-left:10px">${change===null?'':`${arw(change)} ${sg(Number(c.p)-Number(c.o))}（${sg(change)}%）`}</span></div>`}
@@ -1161,7 +1176,7 @@ home(){return`<div class="grid g3" id="hk">${homeKpi()}</div>
  <p class="note">KURO COIN（KC）とKCOは「ポイント交換」から交換できます。レート：1 ポイント = 100 KCO。</p>`},
 market(){if(marketScreen!=='detail')return marketOverview();const c=cur();if(!c)return'<div class="card body">銘柄がありません。現在、表示できる銘柄はありません。</div>';
  const offers=primaryOffers(c),firstOffer=offers[0],initialPrimaryTotal=firstOffer?firstOffer.price:0;
- return`<div class="market-detail-toolbar"><button type="button" onclick="showMarketOverview()">← 銘柄一覧へ戻る</button><span>市場 ／ 銘柄詳細</span><a class="market-company-site-link" href="/market/company-site.html?symbol=${encodeURIComponent(c.s)}">企業公式サイト ↗</a></div><div class="grid g2"><div class="grid" style="align-content:start;min-width:0"><div class="card"><h2><span>${c.n}<span class="tag">${c.s}</span><span class="tag">${c.sec}</span></span>${tabsHtml(rg,'setRg')}</h2>
+ return`<div class="market-detail-toolbar"><button type="button" onclick="showMarketOverview()">← 銘柄一覧へ戻る</button><span>市場 ／ 銘柄詳細</span><a class="market-company-site-link" href="/market/company-site.html?symbol=${encodeURIComponent(c.s)}">企業公式サイト ↗</a></div><div class="grid g2"><div class="grid" style="align-content:start;min-width:0"><div class="card"><h2><span>${esc(c.n)}<span class="tag">${esc(c.s)}</span><span class="tag">${esc(c.sec)}</span></span>${tabsHtml(rg,'setRg')}</h2>
  <div class="body"><div id="hp">${mHead(c)}</div>${marketClockHtml()}${chartTools('ch')}<canvas id="ch"></canvas></div>
  ${hintTxt}</div>
  <div class="chart-orderbook card"><h2>株式注文板 <small>未約定の指値注文・各価格上位10段</small></h2><div id="bd">${mBoard(c)}</div></div>
@@ -1209,12 +1224,12 @@ market(){if(marketScreen!=='detail')return marketOverview();const c=cur();if(!c)
 hold(){const rows=Object.entries(S.hold).map(([k,h])=>{const c=S.cos.find(x=>x.s===k),quantity=Math.max(0,Number(h?.q)||0),average=Number(h?.a)||0;
   if(!c)return`<tr><td><span class="nm">${esc(k)}</span><span class="sec">株価データ取得中</span></td><td class="num">${f(quantity,0)}</td><td class="num">${f(average)}</td><td class="num">取得中</td><td class="num">取得中</td><td class="flat">取得中</td></tr>`;
   const val=quantity*c.p,pl=val-quantity*average;
-  return`<tr class="row" onclick="pick('${esc(k)}')"><td><span class="nm">${c.n}</span><span class="sec">${k}</span></td><td class="num">${f(quantity,0)}</td><td class="num">${f(average)}</td><td class="num">${f(c.p)}</td><td class="num">${f(val)}</td><td class="num ${cls(pl)}">${sg(pl)}<br>${sg(pl/(quantity*average||1)*100)}%</td></tr>`}).join('');
+  return`<tr class="row" onclick="pick('${esc(k)}')"><td><span class="nm">${esc(c.n)}</span><span class="sec">${esc(k)}</span></td><td class="num">${f(quantity,0)}</td><td class="num">${f(average)}</td><td class="num">${f(c.p)}</td><td class="num">${f(val)}</td><td class="num ${cls(pl)}">${sg(pl)}<br>${sg(pl/(quantity*average||1)*100)}%</td></tr>`}).join('');
   const valuation=marketPublicStateReady?f(pv())+' KCO':(Object.keys(S.hold).length?'取得中':'0 KCO');
   return`<div class="card"><h2>保有株式一覧<span class="num">評価額 ${valuation} ／ 現金 ${f(S.cash)} KCO</span></h2><div class="scroll"><table><thead><tr><th>銘柄</th><th>数量</th><th>平均取得</th><th>現在値</th><th>評価額</th><th>評価損益</th></tr></thead><tbody>${table(rows,'保有している株式はありません。「市場」から購入できます。')}</tbody></table></div></div>`},fx(){return`<div class="card"><h2>為替市場<span class="pill">実レート</span></h2><div class="scroll"><table><thead><tr><th>通貨ペア</th><th>レート</th><th>前日比</th><th>推移</th></tr></thead><tbody>${S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr><td class="nm">${x.k}</td><td class="num">${f(x.v,4)}</td><td class="num ${cls(d)}">${arw(d)} ${f(Math.abs(d))}%</td><td>${spark(x.k,x.v,d)}</td></tr>`}).join('')}</tbody></table></div><p class="note">実際の法定通貨とは交換できません。ゲーム内レートです。</p></div>`},
 rank(){const L=tradedCompanies().filter(c=>pct(c)!==null).sort((a,b)=>pct(b)-pct(a));
- return`<div class="card"><h2>株価ランキング（騰落率）</h2><div class="scroll"><table><thead><tr><th>順位／銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>推移</th></tr></thead><tbody>${L.length?L.map((c,i)=>`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${i+1}位　${c.n}</span><span class="sec">${c.s}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td><td>${spark(c.s,c.p,pct(c))}</td></tr>`).join(''):'<tr><td colspan="5" class="note">実際の約定データがまだありません。</td></tr>'}</tbody></table></div></div>`},
-hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${c?c.n:o.sym}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" ${marketAccountRefreshPending?'disabled':''} onclick="editOrd('${esc(o.id)}')">編集</button> <button class="mini" ${marketAccountRefreshPending?'disabled':''} onclick="cancelOrd('${esc(o.id)}')">取消</button></td></tr>`}).join('');
+ return`<div class="card"><h2>株価ランキング（騰落率）</h2><div class="scroll"><table><thead><tr><th>順位／銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>推移</th></tr></thead><tbody>${L.length?L.map((c,i)=>`<tr class="row" onclick="pick('${esc(c.s)}')"><td><span class="nm">${i+1}位　${esc(c.n)}</span><span class="sec">${esc(c.s)}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td><td>${spark(c.s,c.p,pct(c))}</td></tr>`).join(''):'<tr><td colspan="5" class="note">実際の約定データがまだありません。</td></tr>'}</tbody></table></div></div>`},
+hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${esc(c?c.n:o.sym)}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" ${marketAccountRefreshPending?'disabled':''} onclick="editOrd('${esc(o.id)}')">編集</button> <button class="mini" ${marketAccountRefreshPending?'disabled':''} onclick="cancelOrd('${esc(o.id)}')">取消</button></td></tr>`}).join('');
  const rows=S.hist.filter(h=>h.side==="salary"||h.tradeType==="salary")
   .concat(recentStockTradeRows)
   .sort((a,b)=>Date.parse(String(b.at||b.t||""))-Date.parse(String(a.at||a.t||"")))
@@ -1562,6 +1577,8 @@ function onMarketRealtime(payload){
  if(serverTimestamp>0){marketServerTimeOffset=serverTimestamp-Date.now();marketServerTimeSynced=true;updateMarketClocks()}
  const second=Math.floor(Number(payload.timestamp||Date.now())/1000)*1000;
  if(second<realtime.lastSecond)return;
+ const marketVersion=Number(payload.version)||0;
+ if(marketVersion>Number(S.marketVersion||0))scheduleMarketOrderBookRefresh(marketVersion);
  const trades=payload.trades&&typeof payload.trades==="object"?payload.trades:{};
  const quoteRows=Array.isArray(payload.quotes)?payload.quotes:[];
  // Persisted executions and WebSocket executions share one de-duplicated point list.
@@ -1612,11 +1629,12 @@ document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState==='hidden'){
   if(realtime.retryTimer){clearTimeout(realtime.retryTimer);realtime.retryTimer=null;}
   if(realtime.socket){try{realtime.socket.close(1000,'page hidden')}catch(_){}}
+  if(marketOrderBookRefreshTimer){clearTimeout(marketOrderBookRefreshTimer);marketOrderBookRefreshTimer=null;}
   return;
  }
  connectMarketRealtime();
  if(tab==='home')loadMarketNews();
- if(tab==='market'&&marketScreen==='detail')refreshMarketOrderBook();
+ if(tab==='market'&&marketScreen==='detail'){refreshMarketOrderBook();if(marketOrderBookPendingVersion>Number(S.marketVersion||0))scheduleMarketOrderBookRefresh(marketOrderBookPendingVersion);}
 });
 buildTape();render();updateMarketClocks();setInterval(updateMarketClocks,1000);syncServerMarketState(true);connectMarketRealtime();setInterval(refreshMarketOrderBook,30000);setInterval(loadMarketNews,600000);
 </script>

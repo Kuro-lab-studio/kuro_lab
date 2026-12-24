@@ -13,6 +13,14 @@ import {
 import { KuroMarketBotRunner } from "../market-bot-runner.js";
 
 const workerConfig = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+const botSource = readFileSync(new URL("../market-bots-d1.js", import.meta.url), "utf8");
+
+test("BOT portfolio rows are only persisted when their generated state changes", () => {
+  assert.match(botSource, /if\(makerChanged\)addBotUpdate\(roundMakerRow,makerAccount,seedTrades\)/);
+  assert.match(botSource, /if\(traderChanged\)addBotUpdate\(roundTraderRow,traderAccount,\[\]\)/);
+  assert.match(botSource, /portfolioWrites\+=\(makerChanged\?1:0\)\+\(traderChanged\?1:0\)/);
+  assert.doesNotMatch(botSource, /addBotUpdate\(roundMakerRow,makerAccount,seedTrades\);\s*if\(traderChanged\)/);
+});
 
 test("KURO MARKET high-activity scheduler stays within platform resource limits without custom overrides", () => {
   assert.equal(workerConfig.limits, undefined, "Cloudflare Worker subrequest limits are enforced by the platform");

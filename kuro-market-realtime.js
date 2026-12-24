@@ -76,18 +76,24 @@ export class KuroMarketRealtime {
     }
 
     // This route is invoked only through the Worker-owned Durable Object binding.
-    // It accepts a lightweight event signal and never reads Turso in the request.
+    // It queues one coalesced public snapshot rebuild for connected clients so
+    // their order book can follow the same committed version as market ticks.
     if (url.pathname === PUBLISH_PATH) {
       if (request.method !== "POST" || request.headers.get("X-Kuro-Market-Event") !== "worker-internal") {
         return Response.json({ error: "not_found" }, { status: 404 });
       }
       const sockets = this.state.getWebSockets();
       if (!sockets.length) return Response.json({ ok: true, skipped: "no_connected_clients" });
+      const current = await this.state.storage.get(SNAPSHOT_REFRESH_KEY);
+      const next = current && typeof current === "object"
+        ? { sequence: (Number(current.sequence) || 0) + 1, requestedAt: Number(current.requestedAt) || Date.now() }
+        : { sequence: 1, requestedAt: Date.now() };
+      await this.state.storage.put(SNAPSHOT_REFRESH_KEY, next);
       const alarm = await this.state.storage.getAlarm();
-      if (alarm === null || await this.state.storage.get(SNAPSHOT_REFRESH_KEY)) {
+      if (alarm === null || alarm > Date.now() + EVENT_DEBOUNCE_MS) {
         await this.state.storage.setAlarm(Date.now() + EVENT_DEBOUNCE_MS);
       }
-      return Response.json({ ok: true, queued: true });
+      return Response.json({ ok: true, queued: true, snapshotSequence: next.sequence });
     }
 
     const origin = request.headers.get("Origin") || "";
