@@ -6682,25 +6682,14 @@ export async function handleKuroMarketRequest(request, env, retryAttempt = 0) {
         updated = marketAccountRowFromModel(userRow, auth.user.id, account, now);
       }
       const latestState = latestShared ? sharedStateForClient(latestShared) : null;
-      let shareInventory = null;
-      if (latestState) {
-        try {
-          shareInventory = await getClientShareInventory(db, latestState.state);
-        } catch (error) {
-          console.warn("[KURO MARKET] post-trade share inventory refresh deferred", String(error?.message || error).slice(0, 180));
-        }
-      }
-      let orderBook = null;
-      try {
-        orderBook = await getClientOrderBook(db, latestState?.state || state);
-      } catch (error) {
-        console.warn("[KURO MARKET] post-trade order book refresh deferred", String(error?.message || error).slice(0, 180));
-      }
+      // The account is private and returned immediately. Public inventory and
+      // the aggregated order book are rebuilt once by the coalesced snapshot
+      // publisher; scanning every account again here duplicated that work and
+      // pushed trade requests over the Worker CPU ceiling.
       return json({
         ok: true,
         account: safeAccountForClient(updated),
-        ...(latestState ? { state: latestState.state, marketVersion: latestState.version, ...(shareInventory ? { shareInventory } : {}) } : {}),
-        ...(orderBook ? { orderBook } : {}),
+        ...(latestState ? { state: latestState.state, marketVersion: latestState.version } : {}),
         ...(action === "cancel_order" ? { orderAlreadyClosed } : {}),
         ...(marketExecution ? { marketExecution: {
           requestedQuantity: marketExecution.requestedQuantity,
