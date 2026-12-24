@@ -81,8 +81,7 @@ function queueKuroMarketTursoUsage(ctx, env, scope) {
   else return task;
 }
 
-async function withKuroMarketTursoUsage(request, env, ctx, handler) {
-  const source = String(request.method || "GET").toUpperCase() + " " + new URL(request.url).pathname;
+async function withKuroMarketTursoUsageScope(source, env, ctx, handler) {
   const scope = createKuroMarketTursoUsageScope(source);
   const scopedEnv = createKuroMarketTursoUsageEnv(env, scope);
   try {
@@ -90,6 +89,11 @@ async function withKuroMarketTursoUsage(request, env, ctx, handler) {
   } finally {
     queueKuroMarketTursoUsage(ctx, env, scope);
   }
+}
+
+async function withKuroMarketTursoUsage(request, env, ctx, handler) {
+  const source = String(request.method || "GET").toUpperCase() + " " + new URL(request.url).pathname;
+  return withKuroMarketTursoUsageScope(source, env, ctx, handler);
 }
 
 function queueKuroMarketPublicSnapshot(ctx, env) {
@@ -6862,7 +6866,7 @@ export default {
         }
 
         if (env?.KURO_MARKET_RUNTIME_START_ONCE === "true") {
-          const activation = await activateKuroMarketRuntimeOnce(env);
+          const activation = await withKuroMarketTursoUsageScope("SCHEDULED runtime activation", env, ctx, scopedEnv => activateKuroMarketRuntimeOnce(scopedEnv));
           console.log("KURO MARKET runtime activation completed", activation);
           return;
         }
@@ -6899,7 +6903,7 @@ export default {
             marketBots = await runnerResponse.json();
           } else {
             // Keep older preview environments operational until the new DO binding is deployed.
-            marketBots = await handleKuroMarketScheduledBots(env, { scheduledTime: scheduledAt });
+            marketBots = await withKuroMarketTursoUsageScope("SCHEDULED market bots fallback", env, ctx, scopedEnv => handleKuroMarketScheduledBots(scopedEnv, { scheduledTime: scheduledAt }));
           }
         } catch (marketBotError) {
           marketBots = {
@@ -6911,7 +6915,7 @@ export default {
         }
 
         try {
-          await runKuroStatusMonitor(env, scheduledAt);
+          await withKuroMarketTursoUsageScope("SCHEDULED status monitor", env, ctx, scopedEnv => runKuroStatusMonitor(scopedEnv, scheduledAt));
         } catch (statusMonitorError) {
           console.error("[KUROLAB STATUS] scheduled monitor failed", String(statusMonitorError?.message || statusMonitorError).slice(0, 180));
         }
@@ -6931,7 +6935,7 @@ export default {
             let tradeArchive = { skipped: true };
             try {
               // KURO_MARKET_TRADE_ARCHIVE_V1: archive aged individual ledgers while preserving daily totals.
-              tradeArchive = await runKuroMarketTradeArchiveMaintenance(env);
+              tradeArchive = await withKuroMarketTursoUsageScope("SCHEDULED trade archive", env, ctx, scopedEnv => runKuroMarketTradeArchiveMaintenance(scopedEnv));
             } catch (archiveError) {
               tradeArchive = { error: String(archiveError?.message || archiveError).slice(0, 180) };
               console.error("[KURO MARKET TRADE ARCHIVE] hourly maintenance failed", tradeArchive.error);
@@ -6944,21 +6948,21 @@ export default {
         }
 
         const marketAiCompanies = runMarketAiCompanies
-          ? await handleKuroMarketScheduledAiCompanies(env)
+          ? await withKuroMarketTursoUsageScope("SCHEDULED market AI companies", env, ctx, scopedEnv => handleKuroMarketScheduledAiCompanies(scopedEnv))
           : { skipped: true, reason: "not_this_scheduler_lane" };
         const marketPayroll = runMarketPayroll
-          ? await handleKuroMarketScheduledPayroll(env, scheduledAt)
+          ? await withKuroMarketTursoUsageScope("SCHEDULED market payroll", env, ctx, scopedEnv => handleKuroMarketScheduledPayroll(scopedEnv, scheduledAt))
           : { skipped: true, reason: "not_this_scheduler_lane" };
         const marketSupplyReview = runMarketSupplyReview
-          ? await handleKuroMarketSupplyReviewQueue(env)
+          ? await withKuroMarketTursoUsageScope("SCHEDULED market supply review", env, ctx, scopedEnv => handleKuroMarketSupplyReviewQueue(scopedEnv))
           : { skipped: true, reason: "not_this_scheduler_lane" };
         const marketEconomy = runMarketEconomy
-          ? await handleKuroMarketScheduledEconomy(env)
+          ? await withKuroMarketTursoUsageScope("SCHEDULED market economy", env, ctx, scopedEnv => handleKuroMarketScheduledEconomy(scopedEnv))
           : { skipped: true, reason: "not_this_scheduler_lane" };
 
         if (runMarketNews) {
           try {
-            marketNews = await handleKuroMarketScheduledNews(env, { periodic: isHourlyMaintenance });
+            marketNews = await withKuroMarketTursoUsageScope("SCHEDULED market news", env, ctx, scopedEnv => handleKuroMarketScheduledNews(scopedEnv, { periodic: isHourlyMaintenance }));
           } catch (newsError) {
             marketNews = { skipped: true, reason: "news_scheduler_error" };
             console.error("KURO MARKET scheduled news failed", String(newsError?.message || newsError).slice(0, 180));
@@ -6967,7 +6971,7 @@ export default {
 
         if (runMarketSnapshot) {
           try {
-            const published = await publishKuroMarketPublicSnapshot(env);
+            const published = await withKuroMarketTursoUsageScope("SCHEDULED public snapshot", env, ctx, scopedEnv => publishKuroMarketPublicSnapshot(scopedEnv));
             if (published?.published) {
               console.log("KURO MARKET public Turso snapshot refreshed", published.version);
               await publishKuroMarketRealtime(env);
