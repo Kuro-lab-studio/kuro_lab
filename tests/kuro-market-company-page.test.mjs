@@ -467,6 +467,7 @@ test("company share issue form calls the atomic market API", () => {
   assert.match(source, /go\(\{title:'新株を発行します'/);
   assert.match(source, /authorizedShareLimit\(c,k\)/);
   assert.match(html, /function authorizedShareLimit\(company,corp\)/);
+  assert.match(html, /k\.auth=authorizedShareLimit\(c,k\)/);
   assert.match(source, /発行時の会社入金：0 KCO/);
   assert.match(source, /初めて購入した時点で/);
   assert.match(source, /会社への入金は購入成立時に反映/);
