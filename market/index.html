@@ -299,6 +299,7 @@ function load(){
 function save(){}
 let marketServerSyncing=false,marketServerUserId=null,marketConfigVersion=null,marketServerLastSyncAt=0;
 let marketPublicStateReady=false,marketAccountSyncSequence=0;
+let marketAccountMutationSequence=0,marketAccountRefreshSequence=0,marketAccountRefreshPending=false;
 async function marketAccessToken(){
  const authDb=window.kuroGamesDB;
  if(!authDb?.auth?.getSession)return null;
@@ -319,12 +320,43 @@ function refreshMarketAccountPreview(repaint=true){
  const cash=$("cash");if(cash)cash.textContent=f(S.cash)+" KCO";
  if(!repaint)return;
  if(tab==="home"&&$("hk"))$("hk").innerHTML=homeKpi();
- else if(tab==="hold"&&$("view"))render();
+ else if((tab==="hold"||tab==="hist")&&$("view"))render();
+}
+async function refreshMarketAccountFromServer(repaint=true){
+ const refreshSequence=++marketAccountRefreshSequence;
+ const mutationSequence=marketAccountMutationSequence;
+ marketAccountRefreshPending=true;
+ if(repaint&&tab==="hist")render();
+ try{
+  const token=await marketAccessToken();
+  let data={account:null};
+  if(token){
+   const response=await fetch("/api/kuro-market/state?account=1",{
+    method:"GET",headers:{Accept:"application/json",Authorization:"Bearer "+token},
+    credentials:"same-origin",cache:"no-store"
+   });
+   data=await response.json().catch(()=>null);
+   if(!response.ok||!data)throw new Error(data?.error||"注文一覧を更新できませんでした。");
+  }
+  if(refreshSequence!==marketAccountRefreshSequence||mutationSequence!==marketAccountMutationSequence)return false;
+  applyMarketAccount(data?.account||null);
+  refreshMarketAccountPreview(repaint);
+  return true;
+ }catch(error){
+  console.warn("KURO MARKET latest private account refresh failed:",String(error?.message||error).slice(0,160));
+  return false;
+ }finally{
+  if(refreshSequence===marketAccountRefreshSequence){
+   marketAccountRefreshPending=false;
+   if(repaint&&tab==="hist")render();
+  }
+ }
 }
 async function syncServerMarketState(repaint=true){
  if(marketServerSyncing)return;
  marketServerSyncing=true;
  const syncSequence=++marketAccountSyncSequence;
+ const accountMutationSequence=marketAccountMutationSequence;
  let publicSnapshotReady=false,fallbackStateStarted=false,accountResult=null;
  try{
   // Public quotes and the private account are independent requests. Start both
@@ -343,7 +375,7 @@ async function syncServerMarketState(repaint=true){
    return{received:true,ok:response.ok,data:payload};
   }).then(result=>{
    accountResult=result;
-   if(syncSequence===marketAccountSyncSequence&&!fallbackStateStarted&&result.received){
+   if(syncSequence===marketAccountSyncSequence&&accountMutationSequence===marketAccountMutationSequence&&!fallbackStateStarted&&result.received){
     applyMarketAccount(result.ok?result.data?.account||null:null);
     refreshMarketAccountPreview(repaint);
    }
@@ -398,8 +430,10 @@ async function syncServerMarketState(repaint=true){
   S.shareInventory=data.shareInventory&&typeof data.shareInventory==="object"?data.shareInventory:{};
   S.orderBook=data.orderBook&&typeof data.orderBook==="object"?data.orderBook:{};
   if(nextConfigVersion!==null)marketConfigVersion=nextConfigVersion;
-  if(!publicSnapshotReady)applyMarketAccount(data.account||null);
-  else if(accountResult?.received)applyMarketAccount(accountResult.ok?accountResult.data?.account||null:null);
+  if(accountMutationSequence===marketAccountMutationSequence){
+   if(!publicSnapshotReady)applyMarketAccount(data.account||null);
+   else if(accountResult?.received)applyMarketAccount(accountResult.ok?accountResult.data?.account||null:null);
+  }
   marketServerLastSyncAt=Date.now();
   save();
   buildTape();
@@ -441,11 +475,12 @@ async function marketTradeAction(payload){
    if(!response.ok||!data?.ok){
     if(response.status>=400&&response.status<500&&response.status!==409)marketTradeRequestIds.delete(signature);
     const statusLabel=response.status?("（HTTP "+response.status+"）"):"";
-    return{error:data?.error||("取引APIが正常な保存応答を返しませんでした"+statusLabel+"。同じ操作を再試行できます。")};
+    return{error:data?.error||("取引APIが正常な保存応答を返しませんでした"+statusLabel+"。同じ操作を再試行できます。"),status:response.status};
    }
    marketTradeRequestIds.delete(signature);
    const marketVersion=Number(data.marketVersion);
    if(Number.isSafeInteger(marketVersion)&&marketVersion>0)S.marketVersion=marketVersion;
+   marketAccountMutationSequence++;
    applyMarketAccount(data.account);
    if(data.shareInventory&&typeof data.shareInventory==="object")S.shareInventory=data.shareInventory;
    if(data.orderBook&&typeof data.orderBook==="object")S.orderBook=data.orderBook;
@@ -454,7 +489,7 @@ async function marketTradeAction(payload){
     buildTape();
    }
    save();
-   return{account:data.account,state:data.state||null,marketExecution:data.marketExecution||null,idempotentReplay:data.idempotentReplay===true};
+   return{account:data.account,state:data.state||null,marketExecution:data.marketExecution||null,idempotentReplay:data.idempotentReplay===true,orderAlreadyClosed:data.orderAlreadyClosed===true};
   }catch(error){
    // Keep the same key after network failure: a retry must never execute the order twice.
    return{error:error?.message||"取引を送信できませんでした。通信状態を確認して再試行してください。"};
@@ -808,7 +843,7 @@ addEventListener('click',e=>{if(!e.target.closest('.search'))$('sr').hidden=true
 const TABS=[['home','ホーム'],['market','市場'],['hold','保有資産'],['rank','ランキング'],['hist','履歴'],['exchange','ポイント交換']];
 let mode='stock',fsel='KCO/USD',fr='1か月',tab='home',sel='KRTC',rg='1秒',ixr='1秒',ctype='candle',buyType='market';
 let archivedTradeDailyRows=[],recentStockTradeRows=[],archivedTradeHistoryLoadedAt=0,archivedTradeHistoryPromise=null;
-function setTab(t){if(t==='market')marketScreen='overview';tab=t;render();scrollTo(0,0)}
+function setTab(t){if(t==='market')marketScreen='overview';tab=t;if(t==='hist')void refreshMarketAccountFromServer(true);else render();scrollTo(0,0)}
 function chrome(){const T=mode==='fx'?FTABS:TABS,b=([k,l])=>`<button role="tab" aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`;
  $('nav').innerHTML=T.map(b).join('');
  $('mnav').innerHTML=(mode==='fx'?T:T.filter(t=>['home','market','hold','hist','exchange'].includes(t[0]))).map(([k,l])=>`<button aria-selected="${k===tab}" onclick="setTab('${k}')">${l}</button>`).join('');
@@ -1177,7 +1212,7 @@ hold(){const rows=Object.entries(S.hold).map(([k,h])=>{const c=S.cos.find(x=>x.s
   return`<div class="card"><h2>保有株式一覧<span class="num">評価額 ${valuation} ／ 現金 ${f(S.cash)} KCO</span></h2><div class="scroll"><table><thead><tr><th>銘柄</th><th>数量</th><th>平均取得</th><th>現在値</th><th>評価額</th><th>評価損益</th></tr></thead><tbody>${table(rows,'保有している株式はありません。「市場」から購入できます。')}</tbody></table></div></div>`},fx(){return`<div class="card"><h2>為替市場<span class="pill">実レート</span></h2><div class="scroll"><table><thead><tr><th>通貨ペア</th><th>レート</th><th>前日比</th><th>推移</th></tr></thead><tbody>${S.fx.map(x=>{const d=(x.v/x.o-1)*100;return`<tr><td class="nm">${x.k}</td><td class="num">${f(x.v,4)}</td><td class="num ${cls(d)}">${arw(d)} ${f(Math.abs(d))}%</td><td>${spark(x.k,x.v,d)}</td></tr>`}).join('')}</tbody></table></div><p class="note">実際の法定通貨とは交換できません。ゲーム内レートです。</p></div>`},
 rank(){const L=tradedCompanies().filter(c=>pct(c)!==null).sort((a,b)=>pct(b)-pct(a));
  return`<div class="card"><h2>株価ランキング（騰落率）</h2><div class="scroll"><table><thead><tr><th>順位／銘柄</th><th>現在値</th><th>前日比</th><th>騰落率</th><th>推移</th></tr></thead><tbody>${L.length?L.map((c,i)=>`<tr class="row" onclick="pick('${c.s}')"><td><span class="nm">${i+1}位　${c.n}</span><span class="sec">${c.s}</span></td><td class="num">${f(c.p)}</td><td class="num ${cls(pct(c))}">${sg(Number(c.p)-Number(c.o))}</td><td class="num ${cls(pct(c))}">${arw(pct(c))} ${f(Math.abs(pct(c)))}%</td><td>${spark(c.s,c.p,pct(c))}</td></tr>`).join(''):'<tr><td colspan="5" class="note">実際の約定データがまだありません。</td></tr>'}</tbody></table></div></div>`},
-hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${c?c.n:o.sym}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" onclick="editOrd('${esc(o.id)}')">編集</button> <button class="mini" onclick="cancelOrd('${esc(o.id)}')">取消</button></td></tr>`}).join('');
+hist(){const od=S.ord.map(o=>{const c=S.cos.find(x=>x.s===o.sym);return`<tr><td style="text-align:left">${c?c.n:o.sym}</td><td class="${o.side==='buy'?'buy':'sell'}" style="text-align:left">指値 ${o.side==='buy'?'買い':'売り'}</td><td class="num">${f(o.q,0)}</td><td class="num">${f(o.lp)}</td><td class="num">${c?f(c.p):'-'}</td><td><button class="mini" ${marketAccountRefreshPending?'disabled':''} onclick="editOrd('${esc(o.id)}')">編集</button> <button class="mini" ${marketAccountRefreshPending?'disabled':''} onclick="cancelOrd('${esc(o.id)}')">取消</button></td></tr>`}).join('');
  const rows=S.hist.filter(h=>h.side==="salary"||h.tradeType==="salary")
   .concat(recentStockTradeRows)
   .sort((a,b)=>Date.parse(String(b.at||b.t||""))-Date.parse(String(a.at||a.t||"")))
@@ -1288,8 +1323,19 @@ async function editOrd(id){
 }
 async function cancelOrd(id){
  const result=await marketTradeAction({action:"cancel_order",orderId:String(id)});
- if(result.error){alert(result.error);return}
+ if(result.error){
+  const refreshed=await refreshMarketAccountFromServer(false);
+  const stillOpen=S.ord.some(item=>String(item?.id||"")===String(id));
+  render();
+  if(refreshed&&!stillOpen){
+   alert("この注文はすでに約定または取消済みです。最新の注文一覧に更新しました。");
+   return;
+  }
+  alert(result.error+(refreshed?"\n最新の注文状態を読み直しました。":"\n最新の注文状態も取得できませんでした。履歴を開き直してください。"));
+  return;
+ }
  render();
+ if(result.orderAlreadyClosed)alert("この注文はすでに約定または取消済みです。最新の注文一覧に更新しました。");
 }
 /* ===== 描画・更新 ===== */
 function drawMain(){const c=cur();if(c)chart('ch',candles(c.s,rg,c.p,c.o),{h:380,vis:GR[rg].vis,type:ctype,r:rg})}
