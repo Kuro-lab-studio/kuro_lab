@@ -80,25 +80,126 @@ Deno.serve(async (req: Request) => {
       return json({ error: "VAPID public key mismatch", publicKeyMatches: false }, 409);
     }
 
-    const { response: targetResponse, payload: targetPayload } = await d1PushRequest(auth, {
-      action: "targets",
-      event: body
-    });
-    if (!targetResponse.ok || !targetPayload || targetPayload.success !== true) {
-      const error = targetPayload?.error as Record<string, unknown> | undefined;
-      return json({
-        error: String(error?.message || "Cloudflare D1 could not resolve push targets"),
-        code: String(error?.code || "D1_PUSH_TARGETS_FAILED"),
-        upstreamStatus: targetResponse.status
-      }, targetResponse.status >= 400 && targetResponse.status < 500 ? targetResponse.status : 502);
-    }
+    let cursor: string | null = null;
+    let registered = 0;
+    let sent = 0;
+    let failed = 0;
+    let pruned = 0;
+    let title = "KURO";
+    let message = "新しい通知が届きました";
+    let tag = "kuro-notification";
+    let targetUrl = "/kurosns/";
+    const failures: Array<{ statusCode?: number; message?: string }> = [];
+    let firstPage = true;
 
-    const subscriptions = Array.isArray(targetPayload.subscriptions)
-      ? targetPayload.subscriptions.filter((row): row is Record<string, unknown> =>
-          !!row && typeof row === "object" && typeof row.id === "string" &&
-          !!row.subscription && typeof row.subscription === "object")
-      : [];
-    if (!subscriptions.length) {
+    do {
+      const { response: targetResponse, payload: targetPayload } = await d1PushRequest(auth, {
+        action: "targets",
+        event: body,
+        ...(cursor ? { cursor } : {})
+      });
+      if (!targetResponse.ok || !targetPayload || targetPayload.success !== true) {
+        const error = targetPayload?.error as Record<string, unknown> | undefined;
+        const status = targetResponse.status >= 400 && targetResponse.status < 500 ? targetResponse.status : 502;
+        return json({
+          error: String(error?.message || "Cloudflare D1 could not resolve push targets"),
+          code: String(error?.code || "D1_PUSH_TARGETS_FAILED"),
+          upstreamStatus: targetResponse.status,
+          partial: registered > 0,
+          sent,
+          registered,
+          failed,
+          pruned,
+          failures,
+          failuresTruncated: failed > failures.length
+        }, status);
+      }
+
+      if (firstPage) {
+        title = String(targetPayload.title || "KURO").slice(0, 80);
+        message = String(targetPayload.message || "新しい通知が届きました").slice(0, 160);
+        tag = String(targetPayload.tag || "kuro-notification").slice(0, 120);
+        targetUrl = String(targetPayload.url || "/kurosns/");
+        firstPage = false;
+      }
+
+      const subscriptions = Array.isArray(targetPayload.subscriptions)
+        ? targetPayload.subscriptions.filter((row): row is Record<string, unknown> =>
+            !!row && typeof row === "object" && typeof row.id === "string" &&
+            typeof row.user_id === "string" && !!row.subscription && typeof row.subscription === "object")
+        : [];
+
+      if (subscriptions.length) {
+        const results = await Promise.all(subscriptions.map(async (row) => {
+          try {
+            await webpush.sendNotification(
+              row.subscription as webpush.PushSubscription,
+              JSON.stringify({ title, body: message, url: targetUrl, tag })
+            );
+            return { id: String(row.id), user_id: String(row.user_id), ok: true, statusCode: undefined, message: undefined, stale: false };
+          } catch (error) {
+            const code = (error as { statusCode?: number })?.statusCode;
+            const failureMessage = String((error as Error)?.message || "push failed").slice(0, 180);
+            console.warn("Web Push delivery failed", { statusCode: code, message: failureMessage });
+            return {
+              id: String(row.id),
+              user_id: String(row.user_id),
+              ok: false,
+              statusCode: code,
+              message: failureMessage,
+              stale: code === 404 || code === 410
+            };
+          }
+        }));
+
+        registered += results.length;
+        sent += results.filter(row => row.ok).length;
+        const failedRows = results.filter(row => !row.ok);
+        failed += failedRows.length;
+        for (const row of failedRows) if (failures.length < 100) failures.push({
+          statusCode: row.statusCode,
+          message: row.message
+        });
+
+        const stalePairs = results.filter(row => !row.ok && row.stale)
+          .map(row => ({ id: row.id, user_id: row.user_id }));
+        if (stalePairs.length) {
+          const { response: pruneResponse, payload: prunePayload } = await d1PushRequest(auth, {
+            action: "prune",
+            event: body,
+            subscriptionPairs: stalePairs
+          });
+          if (pruneResponse.ok && prunePayload?.success === true) {
+            pruned += Number(prunePayload.deleted) || 0;
+          } else {
+            console.warn("Stale D1 push subscriptions could not be removed", {
+              status: pruneResponse.status,
+              code: (prunePayload?.error as Record<string, unknown> | undefined)?.code || "UNKNOWN"
+            });
+          }
+        }
+      }
+
+      const nextCursor = typeof targetPayload.nextCursor === "string" && targetPayload.nextCursor
+        ? targetPayload.nextCursor
+        : null;
+      if (targetPayload.hasMore === true && !nextCursor) {
+        return json({
+          error: "Cloudflare D1 indicated more push targets but did not return a continuation cursor",
+          code: "D1_PUSH_CURSOR_MISSING",
+          partial: registered > 0,
+          sent,
+          registered,
+          failed,
+          pruned,
+          failures,
+          failuresTruncated: failed > failures.length
+        }, 502);
+      }
+      cursor = nextCursor;
+    } while (cursor);
+
+    if (registered === 0) {
       return json({
         sent: 0,
         registered: 0,
@@ -108,67 +209,16 @@ Deno.serve(async (req: Request) => {
       }, 200);
     }
 
-    const title = String(targetPayload.title || "KURO").slice(0, 80);
-    const message = String(targetPayload.message || "新しい通知が届きました").slice(0, 160);
-    const tag = String(targetPayload.tag || "kuro-notification").slice(0, 120);
-
-    webpush.setVapidDetails(subject!, pub!, priv!);
-    const results = await Promise.all(subscriptions.map(async (row) => {
-      try {
-        await webpush.sendNotification(
-          row.subscription as webpush.PushSubscription,
-          JSON.stringify({ title, body: message, url: String(targetPayload.url || "/kurosns/"), tag })
-        );
-        return { id: String(row.id), ok: true, statusCode: undefined, message: undefined, stale: false };
-      } catch (error) {
-        const code = (error as { statusCode?: number })?.statusCode;
-        const failureMessage = String((error as Error)?.message || "push failed").slice(0, 180);
-        console.warn("Web Push delivery failed", { statusCode: code, message: failureMessage });
-        return {
-          id: String(row.id),
-          ok: false,
-          statusCode: code,
-          message: failureMessage,
-          stale: code === 404 || code === 410
-        };
-      }
-    }));
-
-    const staleIds = results.filter(row => !row.ok && row.stale).map(row => row.id);
-    let pruned = 0;
-    if (staleIds.length) {
-      try {
-        const { response: pruneResponse, payload: prunePayload } = await d1PushRequest(auth, {
-          action: "prune",
-          event: body,
-          subscriptionIds: staleIds
-        });
-        if (pruneResponse.ok && prunePayload?.success === true) {
-          pruned = Number(prunePayload.deleted) || 0;
-        } else {
-          console.warn("Stale D1 push subscriptions could not be removed", {
-            status: pruneResponse.status,
-            code: (prunePayload?.error as Record<string, unknown> | undefined)?.code || "UNKNOWN"
-          });
-        }
-      } catch (pruneError) {
-        console.warn("Stale D1 push subscription cleanup skipped", String((pruneError as Error)?.message || pruneError));
-      }
-    }
-
-    const sent = results.filter(row => row.ok).length;
-    const failures = results.filter(row => !row.ok).map(row => ({
-      statusCode: row.statusCode,
-      message: row.message
-    }));
     return json({
       sent,
-      registered: results.length,
+      registered,
+      failed,
       failures,
+      failuresTruncated: failed > failures.length,
       pruned,
       source: "cloudflare-d1",
       ok: sent > 0
-    }, sent === 0 && results.length > 0 ? 502 : 200);
+    }, sent === 0 && registered > 0 ? 502 : 200);
   } catch (error) {
     console.error("send-chat-push error", error);
     return json({
