@@ -446,22 +446,112 @@ export function shouldAutoPushKuroSnsNotification(type, groupId = null) {
   ].includes(value) && (value !== "mention" || !groupId);
 }
 
-async function getTargetSubscriptions(db, recipientIds) {
-  const ids = [...new Set((recipientIds || []).map(String).filter(id => UUID_RE.test(id)))].slice(0, 200);
-  if (!ids.length) return [];
-  const placeholders = ids.map(() => "?").join(",");
-  const result = await db.prepare(
-    "SELECT id,user_id,subscription FROM push_subscriptions WHERE user_id IN (" + placeholders + ") LIMIT 500"
-  ).bind(...ids).all();
-  return (result?.results || []).flatMap(row => {
-    try {
-      const subscription = JSON.parse(String(row.subscription || ""));
-      if (!subscription || typeof subscription.endpoint !== "string") return [];
-      return [{ id: String(row.id), user_id: String(row.user_id), subscription }];
-    } catch (_) {
-      return [];
+const PUSH_TARGET_RECIPIENT_CHUNK = 100;
+const PUSH_TARGET_PAGE_SIZE = 500;
+
+async function pushTargetRecipientFingerprint(ids) {
+  const bytes = new TextEncoder().encode(ids.join(","));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function encodePushTargetCursor(value) {
+  return btoa(JSON.stringify(value)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+
+function decodePushTargetCursor(value) {
+  const raw = String(value || "");
+  if (!raw) return null;
+  if (!/^[A-Za-z0-9_-]{1,2048}$/.test(raw)) {
+    throw new KuroPushError(400, "通知配信カーソルが正しくありません。", "INVALID_PUSH_CURSOR");
+  }
+  try {
+    const base64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+    const json = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+    const parsed = JSON.parse(json);
+    if (!parsed || !Number.isInteger(parsed.chunk) || parsed.chunk < 0 ||
+        typeof parsed.lastId !== "string" || (parsed.lastId && !UUID_RE.test(parsed.lastId)) ||
+        typeof parsed.fingerprint !== "string") throw new Error("Invalid cursor fields");
+    return parsed;
+  } catch (_) {
+    throw new KuroPushError(400, "通知配信カーソルが正しくありません。", "INVALID_PUSH_CURSOR");
+  }
+}
+
+export async function getTargetSubscriptionsPage(db, recipientIds, cursorValue = null) {
+  if (!db || typeof db.prepare !== "function") {
+    throw new KuroPushError(503, "通知データベースに接続できません。", "D1_UNAVAILABLE");
+  }
+  const ids = [...new Set((recipientIds || []).map(String).filter(id => UUID_RE.test(id)))].sort();
+  if (!ids.length) return { subscriptions: [], nextCursor: null };
+  const chunks = [];
+  for (let index = 0; index < ids.length; index += PUSH_TARGET_RECIPIENT_CHUNK) {
+    chunks.push(ids.slice(index, index + PUSH_TARGET_RECIPIENT_CHUNK));
+  }
+  const fingerprint = await pushTargetRecipientFingerprint(ids);
+  const cursor = decodePushTargetCursor(cursorValue);
+  if (cursor && (cursor.chunk >= chunks.length || cursor.fingerprint !== fingerprint)) {
+    throw new KuroPushError(400, "通知配信対象が前回と一致しません。最初から再試行してください。", "PUSH_CURSOR_SCOPE_MISMATCH");
+  }
+
+  const subscriptions = [];
+  let scanned = 0;
+  for (let chunkIndex = cursor?.chunk || 0; chunkIndex < chunks.length; chunkIndex += 1) {
+    const chunk = chunks[chunkIndex];
+    const remaining = PUSH_TARGET_PAGE_SIZE - scanned;
+    const placeholders = chunk.map(() => "?").join(",");
+    const lastId = chunkIndex === (cursor?.chunk || 0) ? (cursor?.lastId || "") : "";
+    const result = await db.prepare(
+      "SELECT id,user_id,subscription FROM push_subscriptions WHERE user_id IN (" + placeholders + ") AND id>? ORDER BY id ASC LIMIT ?"
+    ).bind(...chunk, lastId, remaining + 1).all();
+    const rows = Array.isArray(result?.results) ? result.results : [];
+    const hasExtra = rows.length > remaining;
+    const consumed = hasExtra ? rows.slice(0, remaining) : rows;
+    for (const row of consumed) {
+      try {
+        const subscription = JSON.parse(String(row.subscription || ""));
+        if (!subscription || typeof subscription.endpoint !== "string") continue;
+        subscriptions.push({ id: String(row.id), user_id: String(row.user_id), subscription });
+      } catch (_) {}
     }
-  });
+    scanned += consumed.length;
+    if (hasExtra) {
+      return {
+        subscriptions,
+        nextCursor: encodePushTargetCursor({
+          chunk: chunkIndex,
+          lastId: String(consumed[consumed.length - 1]?.id || lastId),
+          fingerprint
+        })
+      };
+    }
+    if (scanned >= PUSH_TARGET_PAGE_SIZE) {
+      if (chunkIndex + 1 < chunks.length) {
+        return {
+          subscriptions,
+          nextCursor: encodePushTargetCursor({ chunk: chunkIndex + 1, lastId: "", fingerprint })
+        };
+      }
+      return { subscriptions, nextCursor: null };
+    }
+  }
+  return { subscriptions, nextCursor: null };
+}
+
+async function prunePushSubscriptionPairs(db, pairs) {
+  const valid = [...new Map((pairs || [])
+    .filter(row => row && UUID_RE.test(String(row.id || "")) && UUID_RE.test(String(row.user_id || "")))
+    .map(row => [String(row.id) + ":" + String(row.user_id), { id: String(row.id), user_id: String(row.user_id) }])).values()];
+  let deleted = 0;
+  for (let index = 0; index < valid.length; index += 50) {
+    const chunk = valid.slice(index, index + 50);
+    if (!chunk.length) continue;
+    const clause = chunk.map(() => "(id=? AND user_id=?)").join(" OR ");
+    const result = await db.prepare("DELETE FROM push_subscriptions WHERE " + clause)
+      .bind(...chunk.flatMap(row => [row.id, row.user_id])).run();
+    deleted += Number(result?.meta?.changes) || 0;
+  }
+  return deleted;
 }
 
 export async function sendKuroD1PushForNotification(env, row) {
