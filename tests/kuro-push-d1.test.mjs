@@ -484,19 +484,38 @@ test("push target pagination includes more than 200 recipients and 500 subscript
 });
 
 test("push target cursor cannot be reused for a different recipient set", async () => {
-  const db = {
-    prepare() {
-      return { bind() { return { async all() { return { results: [] }; } }; } };
-    }
-  };
   const firstId = "aaaa0000-0000-4000-8000-000000000001";
   const secondId = "aaaa0000-0000-4000-8000-000000000002";
-  const first = await getTargetSubscriptionsPage(db, [firstId]);
-  assert.equal(first.nextCursor, null);
-  const page = await getTargetSubscriptionsPage(db, [firstId, secondId]);
+  const rows = Array.from({ length: 501 }, (_, index) => ({
+    id: "bbbb0000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
+    user_id: firstId,
+    subscription: JSON.stringify({ endpoint: "https://push.example.test/" + (index + 1) })
+  }));
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async all() {
+              const limit = Number(args[args.length - 1]);
+              const afterId = String(args[args.length - 2] || "");
+              const recipientIds = new Set(args.slice(0, -2).map(String));
+              return {
+                results: rows
+                  .filter(row => recipientIds.has(row.user_id) && row.id > afterId)
+                  .slice(0, limit)
+              };
+            }
+          };
+        }
+      };
+    }
+  };
+  const page = await getTargetSubscriptionsPage(db, [firstId]);
+  assert.equal(page.subscriptions.length, 500);
+  assert.ok(page.nextCursor);
   await assert.rejects(
-    getTargetSubscriptionsPage(db, [firstId], page.nextCursor || "eyJjaHVuayI6MCwibGFzdElkIjoiIiw");
-    ,
-    /通知配信カーソル|通知配信対象/
+    getTargetSubscriptionsPage(db, [firstId, secondId], page.nextCursor),
+    /通知配信対象/
   );
 });
