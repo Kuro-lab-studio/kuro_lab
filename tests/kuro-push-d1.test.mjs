@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { createVapidJwt, encryptWebPushPayload, handleKuroD1Push, sendWebPush, shouldAutoPushKuroSnsNotification } from "../kuro-push-d1.js";
+import { createVapidJwt, encryptWebPushPayload, getTargetSubscriptionsPage, handleKuroD1Push, sendWebPush, shouldAutoPushKuroSnsNotification } from "../kuro-push-d1.js";
 
 if (!globalThis.crypto?.subtle) {
   Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
@@ -427,4 +427,76 @@ test("unsigned call push requests are rejected", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("push target pagination includes more than 200 recipients and 500 subscriptions without duplicates", async () => {
+  const recipients = Array.from({ length: 250 }, (_, index) =>
+    "aaaa0000-0000-4000-8000-" + String(index + 1).padStart(12, "0"));
+  const subscriptions = Array.from({ length: 750 }, (_, index) => ({
+    id: "bbbb0000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
+    user_id: recipients[Math.floor(index / 3)],
+    subscription: JSON.stringify({
+      endpoint: "https://push.example.test/" + (index + 1),
+      keys: { p256dh: "valid", auth: "valid" }
+    })
+  }));
+  const queries = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async all() {
+              queries.push({ sql, args });
+              const limit = Number(args[args.length - 1]);
+              const afterId = String(args[args.length - 2] || "");
+              const recipientIds = new Set(args.slice(0, -2).map(String));
+              return {
+                results: subscriptions
+                  .filter(row => recipientIds.has(row.user_id) && row.id > afterId)
+                  .sort((left, right) => left.id.localeCompare(right.id))
+                  .slice(0, limit)
+              };
+            }
+          };
+        }
+      };
+    }
+  };
+
+  const seen = new Set();
+  const pageSizes = [];
+  let cursor = null;
+  do {
+    const page = await getTargetSubscriptionsPage(db, recipients.concat(recipients[0]), cursor);
+    pageSizes.push(page.subscriptions.length);
+    for (const row of page.subscriptions) {
+      assert.equal(seen.has(row.id), false, "subscription must not repeat across pages");
+      seen.add(row.id);
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  assert.equal(seen.size, 750);
+  assert.deepEqual(pageSizes, [500, 250]);
+  assert.ok(queries.length >= 4, "recipient IDs are queried in bounded chunks across pages");
+  assert.ok(queries.every(query => query.sql.includes("ORDER BY id ASC") && query.sql.includes("id>?")));
+});
+
+test("push target cursor cannot be reused for a different recipient set", async () => {
+  const db = {
+    prepare() {
+      return { bind() { return { async all() { return { results: [] }; } }; } };
+    }
+  };
+  const firstId = "aaaa0000-0000-4000-8000-000000000001";
+  const secondId = "aaaa0000-0000-4000-8000-000000000002";
+  const first = await getTargetSubscriptionsPage(db, [firstId]);
+  assert.equal(first.nextCursor, null);
+  const page = await getTargetSubscriptionsPage(db, [firstId, secondId]);
+  await assert.rejects(
+    getTargetSubscriptionsPage(db, [firstId], page.nextCursor || "eyJjaHVuayI6MCwibGFzdElkIjoiIiw");
+    ,
+    /通知配信カーソル|通知配信対象/
+  );
 });
