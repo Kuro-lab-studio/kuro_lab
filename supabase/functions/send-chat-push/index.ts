@@ -1,6 +1,24 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  }));
+  return results;
+}
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -130,7 +148,7 @@ Deno.serve(async (req: Request) => {
         : [];
 
       if (subscriptions.length) {
-        const results = await Promise.all(subscriptions.map(async (row) => {
+        const results = await mapWithConcurrency(subscriptions, 20, async (row) => {
           try {
             await webpush.sendNotification(
               row.subscription as webpush.PushSubscription,
@@ -150,7 +168,7 @@ Deno.serve(async (req: Request) => {
               stale: code === 404 || code === 410
             };
           }
-        }));
+        });
 
         registered += results.length;
         sent += results.filter(row => row.ok).length;
