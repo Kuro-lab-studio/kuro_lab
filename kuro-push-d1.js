@@ -456,7 +456,7 @@ async function pushTargetRecipientFingerprint(ids) {
 }
 
 function encodePushTargetCursor(value) {
-  return btoa(JSON.stringify(value)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
 }
 
 function decodePushTargetCursor(value) {
@@ -561,8 +561,6 @@ export async function sendKuroD1PushForNotification(env, row) {
   if (!db || !UUID_RE.test(recipientId) || !UUID_RE.test(notificationId)) {
     return { sent: 0, registered: 0, skipped: "invalid_notification" };
   }
-  const subscriptions = await getTargetSubscriptions(db, [recipientId]);
-  if (!subscriptions.length) return { sent: 0, registered: 0, skipped: "no_subscription" };
 
   const kind = String(row?.type || "").toLowerCase();
   const labels = {
@@ -596,41 +594,48 @@ export async function sendKuroD1PushForNotification(env, row) {
     if (group?.name) title = String(group.name).slice(0, 80);
   }
   const body = String(details.message || labels[kind] || "新しい通知が届きました").slice(0, 160);
-  getVapidConfig(env);
-  const results = await mapWithConcurrency(subscriptions, 20, async subscription => {
-    try {
-      const payload = JSON.stringify({
-        title,
-        body,
-        url: pushClickUrl(subscription.subscription, "/kurosns/?notification=" + encodeURIComponent(notificationId)),
-        tag: "kuro-notification-" + notificationId
-      });
-      await sendWebPush(subscription.subscription, payload, env);
-      return { id: subscription.id, user_id: subscription.user_id, ok: true, stale: false };
-    } catch (error) {
-      const statusCode = Number(error?.statusCode) || 0;
-      console.warn("[kuro-push] notification bridge delivery failed", { statusCode, type: kind });
-      return { id: subscription.id, user_id: subscription.user_id, ok: false, statusCode, stale: statusCode === 404 || statusCode === 410 };
-    }
-  });
-  const staleIds = results.filter(result => !result.ok && result.stale).map(result => result.id);
-  let pruned = 0;
-  if (staleIds.length) {
-    const marks = staleIds.map(() => "?").join(",");
-    const cleanup = await db.prepare(
-      "DELETE FROM push_subscriptions WHERE user_id=? AND id IN (" + marks + ")"
-    ).bind(recipientId, ...staleIds).run();
-    pruned = Number(cleanup?.meta?.changes) || 0;
-  }
-  return {
-    sent: results.filter(result => result.ok).length,
-    registered: results.length,
-    failed: results.filter(result => !result.ok && !result.stale).length,
-    failureStatusCodes: results.filter(result => !result.ok).map(result => Number(result.statusCode) || 0).slice(0, 10),
-    pruned
-  };
-}
 
+  let cursor = null;
+  let registered = 0, sent = 0, failed = 0, pruned = 0;
+  const failureStatusCodes = [];
+  let vapidReady = false;
+  do {
+    const page = await getTargetSubscriptionsPage(db, [recipientId], cursor);
+    if (page.subscriptions.length) {
+      if (!vapidReady) {
+        getVapidConfig(env);
+        vapidReady = true;
+      }
+      const results = await mapWithConcurrency(page.subscriptions, 20, async subscription => {
+        try {
+          const payload = JSON.stringify({
+            title,
+            body,
+            url: pushClickUrl(subscription.subscription, "/kurosns/?notification=" + encodeURIComponent(notificationId)),
+            tag: "kuro-notification-" + notificationId
+          });
+          await sendWebPush(subscription.subscription, payload, env);
+          return { id: subscription.id, user_id: subscription.user_id, ok: true, stale: false };
+        } catch (error) {
+          const statusCode = Number(error?.statusCode) || 0;
+          console.warn("[kuro-push] notification bridge delivery failed", { statusCode, type: kind });
+          return { id: subscription.id, user_id: subscription.user_id, ok: false, statusCode, stale: statusCode === 404 || statusCode === 410 };
+        }
+      });
+      registered += results.length;
+      sent += results.filter(result => result.ok).length;
+      const failedResults = results.filter(result => !result.ok && !result.stale);
+      failed += failedResults.length;
+      for (const result of failedResults) if (failureStatusCodes.length < 10) failureStatusCodes.push(Number(result.statusCode) || 0);
+      const stalePairs = results.filter(result => !result.ok && result.stale);
+      if (stalePairs.length) pruned += await prunePushSubscriptionPairs(db, stalePairs);
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  if (!registered) return { sent: 0, registered: 0, skipped: "no_subscription" };
+  return { sent, registered, failed, failureStatusCodes, pruned };
+}
 
 const PUSH_TEXT_ENCODER = new TextEncoder();
 
@@ -1043,75 +1048,63 @@ export async function handleKuroD1Push(request, env) {
         }, 200, origin);
       }
       const resolved = await resolveEvent(snsDb, user, body.event, trustedCallRecipients);
-      const subscriptions = await getTargetSubscriptions(db, resolved.recipientIds);
-      if (!subscriptions.length) {
-        return json({
-          success: true,
-          sent: 0,
-          registered: 0,
-          failures: [],
-          pruned: 0,
-          skipped: "no_subscription",
-          source: "cloudflare-worker"
-        }, 200, origin);
-      }
-
-      // Read the VAPID bindings only after finding recipients with active subscriptions.
-      getVapidConfig(env);
       const title = String(resolved.title || "KURO").slice(0, 80);
       const message = String(resolved.message || "新しい通知が届きました").slice(0, 160);
       const tag = String(resolved.tag || "kuro-notification").slice(0, 120);
-      const results = await mapWithConcurrency(subscriptions, 20, async (row) => {
-        try {
-          const payload = JSON.stringify({
-            title,
-            body: message,
-            tag,
-            url: pushClickUrl(row.subscription, resolved.url || "/kurosns/"),
-            ...(resolved.closeTag ? { closeTag: String(resolved.closeTag).slice(0, 120) } : {})
-          });
-          await sendWebPush(row.subscription, payload, env);
-          return { id: String(row.id), ok: true, statusCode: null, stale: false };
-        } catch (error) {
-          const statusCode = Number(error?.statusCode) || 0;
-          console.warn("[kuro-push] delivery failed", { statusCode });
-          return {
-            id: String(row.id),
-            ok: false,
-            statusCode,
-            stale: statusCode === 404 || statusCode === 410
-          };
-        }
-      });
-
-      const staleIds = results.filter((row) => !row.ok && row.stale).map((row) => row.id).slice(0, 100);
-      let pruned = 0;
-      if (staleIds.length) {
-        const recipientIds = [...new Set((resolved.recipientIds || []).map(String).filter((id) => UUID_RE.test(id)))].slice(0, 200);
-        if (recipientIds.length) {
-          try {
-            const idMarks = staleIds.map(() => "?").join(",");
-            const userMarks = recipientIds.map(() => "?").join(",");
-            const result = await db.prepare(
-              "DELETE FROM push_subscriptions WHERE id IN (" + idMarks + ") AND user_id IN (" + userMarks + ")"
-            ).bind(...staleIds, ...recipientIds).run();
-            pruned = Number(result?.meta?.changes) || 0;
-          } catch (error) {
-            console.warn("[kuro-push] stale subscription cleanup failed", error?.message || "unknown_error");
+      let cursor = null;
+      let registered = 0, sent = 0, failed = 0, pruned = 0;
+      const failures = [];
+      let vapidReady = false;
+      do {
+        const currentPage = await getTargetSubscriptionsPage(db, resolved.recipientIds, cursor);
+        if (currentPage.subscriptions.length) {
+          if (!vapidReady) {
+            getVapidConfig(env);
+            vapidReady = true;
           }
+          const results = await mapWithConcurrency(currentPage.subscriptions, 20, async row => {
+            try {
+              const payload = JSON.stringify({
+                title,
+                body: message,
+                tag,
+                url: pushClickUrl(row.subscription, resolved.url || "/kurosns/"),
+                ...(resolved.closeTag ? { closeTag: String(resolved.closeTag).slice(0, 120) } : {})
+              });
+              await sendWebPush(row.subscription, payload, env);
+              return { id: String(row.id), user_id: String(row.user_id), ok: true, statusCode: null, stale: false };
+            } catch (error) {
+              const statusCode = Number(error?.statusCode) || 0;
+              console.warn("[kuro-push] delivery failed", { statusCode });
+              return { id: String(row.id), user_id: String(row.user_id), ok: false, statusCode, stale: statusCode === 404 || statusCode === 410 };
+            }
+          });
+          registered += results.length;
+          sent += results.filter(result => result.ok).length;
+          const failedResults = results.filter(result => !result.ok);
+          failed += failedResults.length;
+          for (const row of failedResults) if (failures.length < 100) failures.push({
+            statusCode: row.statusCode || null,
+            message: row.statusCode ? "HTTP " + row.statusCode : "Push送信に失敗しました"
+          });
+          const stalePairs = results.filter(result => !result.ok && result.stale);
+          if (stalePairs.length) pruned += await prunePushSubscriptionPairs(db, stalePairs);
         }
+        cursor = currentPage.nextCursor;
+      } while (cursor);
+      if (!registered) {
+        return json({
+          success: true, sent: 0, registered: 0, failures: [], pruned: 0,
+          skipped: "no_subscription", source: "cloudflare-worker"
+        }, 200, origin);
       }
-
-      const sent = results.filter((row) => row.ok).length;
-      const failures = results.filter((row) => !row.ok).map((row) => ({
-        statusCode: row.statusCode || null,
-        message: row.statusCode ? "HTTP " + row.statusCode : "Push送信に失敗しました"
-      }));
       return json({
         success: true,
         sent,
-        registered: results.length,
+        registered,
+        failed,
         failures,
+        failuresTruncated: failed > failures.length,
         pruned,
         source: "cloudflare-worker",
         ok: sent > 0
@@ -1122,10 +1115,12 @@ export async function handleKuroD1Push(request, env) {
       const event = body.event;
       const resolved = await resolveEvent(snsDb, user, event, trustedCallRecipients);
       if (action === "targets") {
-        const subscriptions = await getTargetSubscriptions(db, resolved.recipientIds);
+        const page = await getTargetSubscriptionsPage(db, resolved.recipientIds, body.cursor || null);
         return json({
           success: true,
-          subscriptions,
+          subscriptions: page.subscriptions,
+          nextCursor: page.nextCursor,
+          hasMore: !!page.nextCursor,
           title: resolved.title,
           message: resolved.message,
           tag: resolved.tag,
@@ -1135,18 +1130,39 @@ export async function handleKuroD1Push(request, env) {
         }, 200, origin);
       }
 
+      const allowedRecipients = new Set((resolved.recipientIds || []).map(String).filter(id => UUID_RE.test(id)));
+      if (Array.isArray(body.subscriptionPairs)) {
+        const pairs = body.subscriptionPairs
+          .filter(row => row && typeof row === "object")
+          .map(row => ({ id: String(row.id || ""), user_id: String(row.user_id || "") }))
+          .filter(row => UUID_RE.test(row.id) && allowedRecipients.has(row.user_id));
+        const deleted = await prunePushSubscriptionPairs(db, pairs);
+        return json({ success: true, deleted, source: "cloudflare-d1" }, 200, origin);
+      }
+
+      // Backward compatibility for older callers. Never silently truncate either
+      // dimension: reject oversized legacy payloads and require paged pair cleanup.
       const subscriptionIds = Array.isArray(body.subscriptionIds)
-        ? [...new Set(body.subscriptionIds.map(String).filter(id => UUID_RE.test(id)))].slice(0, 100)
+        ? [...new Set(body.subscriptionIds.map(String).filter(id => UUID_RE.test(id)))]
         : [];
-      if (!subscriptionIds.length) return json({ success: true, deleted: 0, source: "cloudflare-d1" }, 200, origin);
-      const recipientIds = [...new Set(resolved.recipientIds.filter(id => UUID_RE.test(String(id))))].slice(0, 200);
-      if (!recipientIds.length) return json({ success: true, deleted: 0, source: "cloudflare-d1" }, 200, origin);
-      const idMarks = subscriptionIds.map(() => "?").join(",");
-      const userMarks = recipientIds.map(() => "?").join(",");
-      const result = await db.prepare(
-        "DELETE FROM push_subscriptions WHERE id IN (" + idMarks + ") AND user_id IN (" + userMarks + ")"
-      ).bind(...subscriptionIds, ...recipientIds).run();
-      return json({ success: true, deleted: Number(result?.meta?.changes) || 0, source: "cloudflare-d1" }, 200, origin);
+      const recipientIds = [...allowedRecipients];
+      if (subscriptionIds.length > 500 || recipientIds.length > 10000) {
+        throw new KuroPushError(413, "削除対象が多すぎます。ページ単位で再試行してください。", "PUSH_PRUNE_BATCH_TOO_LARGE");
+      }
+      let deleted = 0;
+      for (let idOffset = 0; idOffset < subscriptionIds.length; idOffset += 100) {
+        const idChunk = subscriptionIds.slice(idOffset, idOffset + 100);
+        const idMarks = idChunk.map(() => "?").join(",");
+        for (let userOffset = 0; userOffset < recipientIds.length; userOffset += 100) {
+          const userChunk = recipientIds.slice(userOffset, userOffset + 100);
+          const userMarks = userChunk.map(() => "?").join(",");
+          const result = await db.prepare(
+            "DELETE FROM push_subscriptions WHERE id IN (" + idMarks + ") AND user_id IN (" + userMarks + ")"
+          ).bind(...idChunk, ...userChunk).run();
+          deleted += Number(result?.meta?.changes) || 0;
+        }
+      }
+      return json({ success: true, deleted, source: "cloudflare-d1" }, 200, origin);
     }
 
     throw new KuroPushError(400, "操作が正しくありません。", "INVALID_ACTION");
