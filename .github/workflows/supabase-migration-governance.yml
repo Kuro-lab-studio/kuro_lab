@@ -1,0 +1,39 @@
+name: Supabase migration governance
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/migrations/**/*.sql"
+      - "docs/SUPABASE_MIGRATION_GOVERNANCE.md"
+      - "docs/SUPABASE_SECURITY_DEFINER_AUDIT.md"
+      - "tests/supabase-migrations-governance.test.mjs"
+      - ".github/workflows/supabase-migration-governance.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "supabase/migrations/**/*.sql"
+      - "docs/SUPABASE_MIGRATION_GOVERNANCE.md"
+      - "docs/SUPABASE_SECURITY_DEFINER_AUDIT.md"
+      - "tests/supabase-migrations-governance.test.mjs"
+      - ".github/workflows/supabase-migration-governance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-governance:
+    name: Validate Supabase migration governance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate canonical migration set and security ACL migration
+        run: node --test tests/supabase-migrations-governance.test.mjs
