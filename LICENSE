@@ -1,0 +1,50 @@
+KUROLAB PROPRIETARY LICENSE (KPL-1.0)
+Copyright (c) 2026 KUROLAB. All Rights Reserved.
+
+日本語
+
+1. 適用範囲
+本ライセンスは、このリポジトリに含まれるうち、KUROLABが著作権その他の必要な権利を保有または管理するオリジナルのソースコード、文章、設計、デザイン、画像その他の制作物（以下「保護対象物」）に適用されます。
+この表示は、リポジトリ内のすべてのファイルについてKUROLABが権利者であると主張するものではありません。
+
+2. 無許可利用の禁止
+保護対象物について、権利者による事前の明示的な書面許可がある場合、GitHubの利用規約に基づく利用、または適用法令上認められる場合を除き、次の行為を許諾しません。
+- 複製、転載、再配布または公開
+- 改変、翻案または派生物の作成
+- 商用利用、販売、 sublicensing（再許諾）または第三者への提供
+- 自らの制作物であるかのような表示、著作者・権利者の表示の削除または変更
+- その他、保護対象物を利用する行為
+
+3. 第三者の素材
+第三者が権利を有するライブラリ、依存パッケージ、フォント、画像、音声、映像、文章その他の素材は保護対象物に含まれません。それらには各権利者のライセンス・利用条件が適用され、本ライセンスによって条件が変更されたり、権利がKUROLABへ移転したりすることはありません。各素材に付された個別の著作権表示およびライセンス表示を確認してください。
+
+4. 投稿・貢献物
+投稿者・貢献者は、自らが必要な権利を持つ、または本ライセンスの条件で提供する権限を持つ内容だけを追加してください。本ライセンスは、貢献物の著作権をKUROLABへ移転させるものではありません。著作権の帰属や別条件について合意がある場合は、その書面による合意が優先します。
+
+5. 法令・GitHub利用規約
+本ライセンスは、適用法令で認められる強行的な権利・例外を制限しません。また、GitHubの利用規約に基づくGitHub上での閲覧・フォーク等の権利や、GitHubに付与される利用許諾を変更するものではありません。公開リポジトリをGitHub上で公開することに伴う権利は、GitHubの利用規約に従います。
+
+6. 許可申請
+保護対象物の利用許可を希望する場合は、利用する対象、目的、範囲、期間を明記し、KUROLABおよび該当する権利者から事前に書面で許可を得てください。
+
+English
+
+1. Scope
+This license applies only to original source code, documentation, designs, artwork, and other materials in this repository for which KUROLAB owns or controls the necessary rights (the "Protected Materials"). This notice does not claim that KUROLAB owns every file in this repository.
+
+2. No unauthorized use
+Except for permission expressly granted in writing by the relevant rights holder in advance, rights granted under GitHub's Terms of Service, or rights and exceptions required by applicable law, no permission is granted to use the Protected Materials. Unauthorized reproduction, redistribution, publication, modification, adaptation, creation of derivative works, commercial use, sublicensing, or other exploitation is prohibited.
+
+3. Third-party materials
+Third-party libraries, dependencies, fonts, images, audio, video, text, and other materials are excluded from the Protected Materials. Their respective owners' licenses and terms continue to apply. Nothing in this license changes those terms or transfers third-party rights to KUROLAB. Follow the notices and licenses supplied with each component.
+
+4. Contributions
+Contributors must only submit material for which they hold the necessary rights or authority to provide it under this license. This license does not assign or transfer a contributor's copyright to KUROLAB. Any separate written agreement concerning ownership or different terms takes precedence.
+
+5. Applicable law and GitHub
+Nothing in this license limits non-waivable rights or exceptions under applicable law. This license does not override rights to view or fork content through GitHub as provided by GitHub's Terms of Service, or the licenses granted to GitHub under those terms. Public repository access remains subject to GitHub's Terms of Service.
+
+6. Permission requests
+Requests to use Protected Materials must identify the materials, purpose, scope, and duration, and must receive prior written approval from KUROLAB and the relevant rights holder.
+
+All rights reserved, to the extent of the rights held or controlled by KUROLAB.
