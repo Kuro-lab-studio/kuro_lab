@@ -25,3 +25,7 @@ KUROLAB（KURO Lab／クロラボ）は、オリジナルのWebサービスや�
 - サイトマップ： https://kurolab.cc.cd/sitemap.xml
 
 このリポジトリは、KUROLAB公式サイトと関連するWebサービス・ゲームの公開用コードを管理しています。
+
+## ライセンス
+
+このリポジトリのうち、KUROLABが権利を保有または管理するオリジナル素材には [KUROLAB Proprietary License (KPL-1.0)](LICENSE) が適用されます。第三者のライブラリ・素材・貢献物などは、それぞれの権利者および個別ライセンスが優先します。詳細は `LICENSE` を確認してください。
